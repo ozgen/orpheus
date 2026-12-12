@@ -1,0 +1,79 @@
+# Implementation Plan: Orpheus Foundation
+
+**Branch**: `001-orpheus-foundation` | **Date**: 2026-12-13 | **Spec**: [spec.md](./spec.md)
+
+Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec Kit's workflow later without rework if the CLI is adopted.
+
+## Summary
+
+Implement the Phase-1 MVP from `spec.md` (Stories 1–3: single Codex-bound agent chat, two agent aliases sharing one account, manual cross-provider delegation with receiving-agent permission re-evaluation) as a modular monolith inside a VS Code extension. Each provider (Codex first) is an out-of-process adapter behind a capability-discovery contract; agent identity, account credentials, and session state are kept as independent modules per `docs/architecture.md`'s module structure; delegation permission re-evaluation is a dedicated, multi-layered, non-escalating policy evaluation, never inherited from the delegating agent.
+
+## Technical Context
+
+- **Language/Version**: TypeScript, targeting the VS Code Extension API's supported Node.js runtime.
+- **Primary Dependencies**: VS Code Extension API; Node's `child_process` for provider process supervision (accepted — see `docs/architecture.md` §"Technical stack (decided)"). No provider CLI/SDK is vendored — each is a user-installed, separately-licensed external dependency invoked at runtime (constitution's license-discipline constraint).
+- **Storage**: flat JSON/JSONL files under the extension's global storage URI for Phase 1 (accepted — `docs/architecture.md`).
+- **Testing**: `NEEDS CLARIFICATION` — directory shape decided (`docs/architecture.md` §"tests/ tree shape"); framework itself not yet chosen.
+- **Target Platform**: VS Code desktop extension.
+- **Project Type**: single extension (modular monolith, no separate backend — constitution Principle V).
+- **Performance Goals**: not yet specified — no numeric targets exist in the discovery research; none invented here (constitution Principle IV).
+- **Constraints**: GPLv3 license discipline (dependencies must be GPLv3-compatible; proprietary provider tools depended on only as the user's own separately-installed executables, never vendored — `docs/technical-feasibility.md`); Anthropic's prohibition on offering claude.ai login/rate limits without prior approval (`docs/security.md`); no mandatory backend (Principle V).
+- **Scale/Scope**: single user, local machine, one VS Code window at a time for Phase 1 — no multi-window or remote-session scope in this plan.
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Principle | Check | Result |
+|---|---|---|
+| I. Orchestration, Not Provision | Every response in Stories 1–3 is attributed to a provider adapter's own output; Orpheus generates no completion itself | **Pass** |
+| II. Provider Terms Are Load-Bearing | Codex chosen first specifically because it's the only provider with a documented, open-source-sanctioned subscription path (SIWC); FR-008 is now resolved — Claude is deferred past this MVP rather than shipped under an unapproved pattern | **Pass** (FR-008 resolved, not left open) |
+| III. Runtime-Enforced Permissions | Delegation permission re-evaluation is a dedicated `permissions` module input, never the delegating agent's state; enforcement is via each provider's own approval mechanism, not a prompt | **Pass** |
+| IV. No Invented Facts | Provider-adapter contract uses capability discovery; Claude's lack of `readQuota` is a declared absence, not a placeholder; no performance/scale numbers invented above | **Pass** |
+| V. Local-First, No Mandatory Backend | Single extension, no server component in this plan | **Pass** |
+| VI. Minimal, Justified Abstraction | `context` module deliberately NOT founded in this plan (no Story 1–3 need yet crosses its threshold on its own — founding happens the moment implementation work hits one of its trigger conditions, tracked as a Phase 1 implementation note, not a pre-built module); provider-adapter contract sized to exactly the three real providers, no speculative methods | **Pass** |
+
+No violations — the Complexity Tracking table below is empty.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```
+specs/001-orpheus-foundation/
+├── spec.md       # already written (discovery phase)
+├── plan.md       # this file
+└── tasks.md      # Phase 1 task breakdown (this continuation)
+```
+
+### Source code (proposed; not scaffolded by this plan — documentation only per the current pass)
+
+```
+src/
+├── extension.ts         # activation/deactivation lifecycle only
+├── providers/
+│   ├── codex/            # Phase 1 — required
+│   ├── claude/            # Phase 2 — deferred per resolved FR-008
+│   └── copilot/           # Phase 2 — pending GitHub ToS text review
+├── accounts/
+├── agents/
+├── orchestration/
+├── sessions/
+├── permissions/
+├── storage/
+└── ui/
+    # context/ is intentionally absent — reserved, founded only when a concrete
+    # trigger (independent threads, optimization, handover, decision/checkpoint
+    # preservation, same- or cross-provider delegation) is actually hit during
+    # implementation, per docs/architecture.md.
+```
+
+**Structure Decision**: single-project modular monolith inside the VS Code extension, matching the module table in `docs/architecture.md`. No `src/` directories are created by this documentation pass — the tree above is the agreed target for when Phase 1 implementation begins, not a scaffold produced now.
+
+## Complexity Tracking
+
+*No entries — no Constitution Check violations in this plan.*
+
+| Violation | Why Needed | Simpler Alternative Rejected Because |
+|---|---|---|
+| — | — | — |

@@ -1,0 +1,24 @@
+# Node / TypeScript
+node_modules/
+out/
+dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# VS Code extension packaging
+*.vsix
+.vscode-test/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.log
+
+# Claude Code local settings/skills folder — may contain local credentials or
+# machine-specific settings; per Spec Kit's own "Agent Folder Security" notice.
+.claude/
+
+# Spec Kit machine-local state is handled by .specify/.gitignore (feature.json,
+# per-machine extension overrides, installed integration packages) — not
+# duplicated here; shared scaffolding (.specify/memory, templates, scripts)
+# stays committed.
