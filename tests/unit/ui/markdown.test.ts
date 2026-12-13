@@ -69,3 +69,54 @@ test('an incomplete streamed fence renders as code without interpreting its cont
   assert.equal(descendants(node, (entry) => entry.tagName === 'pre').length, 1);
   assert.ok(node.textContent.includes('<img src=x onerror=alert(1)>'));
 });
+
+test('content blocks label all languages, preserve raw whitespace and expose compact accessible copy controls', () => {
+  const types = ['', 'text', 'commit', 'ts', 'sh', 'json', 'yaml', 'xml', 'diff', 'patch'];
+  const labels = [
+    'Plain text',
+    'Plain text',
+    'commit',
+    'ts',
+    'Shell',
+    'JSON',
+    'YAML',
+    'XML',
+    'Diff',
+    'Patch',
+  ];
+  const raw = '  indented\n\tlong line <tag> & value';
+  const { node, actions } = render(
+    types.map((type) => `\`\`\`${type}\n${raw}\n\`\`\``).join('\n\n'),
+  );
+  const blocks = descendants(node, (entry) => entry.className === 'code-block');
+  assert.equal(blocks.length, types.length);
+  for (const [index, block] of blocks.entries()) {
+    assert.equal(
+      descendants(block, (entry) => entry.className === 'content-type')[0].textContent,
+      labels[index],
+    );
+    assert.equal(descendants(block, (entry) => entry.tagName === 'code')[0].textContent, raw);
+    const button = descendants(block, (entry) => entry.tagName === 'button')[0];
+    assert.equal(button.textContent, '');
+    assert.equal(button.attributes.get('aria-label'), 'Copy code to clipboard');
+    assert.equal(button.title, 'Copy code to clipboard');
+    button.dispatch('click');
+  }
+  assert.deepEqual(
+    actions,
+    types.map(() => ({ kind: 'copy', value: raw })),
+  );
+});
+
+test('proposed diff and patch blocks highlight only inert text and keep literal header-like additions', () => {
+  const raw = '--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n--- old text\n+++ new text';
+  for (const type of ['diff', 'patch']) {
+    const { node, actions } = render(`\`\`\`${type}\n${raw}\n\`\`\``);
+    assert.equal(descendants(node, (entry) => entry.tagName === 'code')[0].textContent, raw);
+    assert.equal(descendants(node, (entry) => entry.className === 'diff-file-header').length, 2);
+    assert.equal(descendants(node, (entry) => entry.className === 'diff-addition').length, 1);
+    assert.equal(descendants(node, (entry) => entry.className === 'diff-deletion').length, 1);
+    assert.ok(node.textContent.includes('Proposed patch'));
+    assert.deepEqual(actions, []);
+  }
+});

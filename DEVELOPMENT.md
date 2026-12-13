@@ -2,7 +2,71 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
-## Compact composer permissions and reusable content (current)
+## Content blocks and verified file changes (current)
+
+This increment refines the existing renderer and clipboard flow. It adds no
+framework, dependency, provider upgrade or Git management system.
+
+- Whole-response copying uses a compact icon and the original stored Markdown.
+  Every content block has a language/type header (or “Plain text”) and a top-right
+  copy icon. Raw content, whitespace and indentation are preserved; long lines
+  scroll horizontally. No commit-message-specific parsing is used.
+- Native buttons retain keyboard focus, accessible names/tooltips, text selection
+  and acknowledged clipboard confirmation. A temporary check icon and live-region
+  announcement appear only after a successful VS Code clipboard write.
+- Diff/patch fences have theme-based addition/deletion colors and a “Proposed
+  patch” label. They cannot apply patches or manufacture file-change summaries.
+- Native file-change events retain typed paths, kinds, full add/delete content and
+  unified update diffs. Collapsible summaries show concise filenames and verified
+  counts when the provider payload supports them. Malformed/unknown diffs omit
+  counts. Applied, pending, failed and declined events remain distinguishable.
+- Open-file actions reuse workspace-scoped file references. “Current Git diff”
+  resolves a stored task/activity/file identity in the host, refreshes the built-in
+  Git extension's read-only status and opens its existing comparison. It can include
+  other user edits and is explicitly separate from the historical provider patch.
+  Renames, deletions and staged/unstaged comparisons stay under native Git control.
+  No staging, resetting, patch application or repository writes are introduced.
+- Git-disabled, clean-file and unavailable-repository cases report that a current
+  comparison is unavailable. The historical provider content stays inspectable.
+  Workspace trust, canonical path and symlink checks guard diff targets, including
+  deleted paths. Full conversation history and provider identities survive reload.
+
+### Verification
+
+- Typecheck, lint and the full regression suite pass: **192 passed, 1 gated
+  live-provider test skipped** (193 total). The sandbox's loopback restriction
+  blocked the first full run; the full run then passed with loopback access.
+- Compile, formatting and packaging pass. Inspected the VSIX contents for the
+  copy controls, diff styles, generated Markdown renderer and native comparison
+  handler: 64 files, about 139.61 MB. Dependencies are unchanged.
+- New regressions cover language headers, whitespace/raw copying, icon feedback,
+  inert diff text, provider formats/count validation, event-stream normalization,
+  persisted identity resolution, applied/proposed provenance, deleted/renamed files,
+  untrusted/outside-workspace targets and unchanged repository data.
+- DOM and mocked host/Git tests do not verify visual layout, OS clipboard access or
+  actual native editor behavior. No live model inference was run.
+
+### Manual F5 acceptance checklist — content presentation
+
+- [ ] At narrow sidebar widths, inspect plain text, commit-message content, shell,
+      programming-language, JSON, YAML, XML, diff and patch fences. Confirm compact
+      headers, preserved indentation and horizontal scrolling for long lines.
+- [ ] Tab to code and response copy icons. Confirm visible focus, useful tooltips,
+      temporary check marks and exact OS clipboard content. Whole responses retain
+      original Markdown; individual blocks contain no fences or language labels.
+- [ ] Confirm response controls appear on hover/focus without disturbing selection,
+      file links, streaming boundaries, scroll position or conversation history.
+- [ ] Ask for a proposed patch without applying it. Confirm the proposed label and
+      addition/deletion colors; no applied summary or automatic edit appears.
+- [ ] In a disposable repository with staged and unstaged edits already present,
+      observe native add/update/delete/rename events. Expand file summaries, inspect
+      paths/counts/provider content, open files and “Current Git diff”. Confirm native
+      comparisons reflect current Git state and existing changes remain untouched.
+- [ ] Check pending/declined/failed change events, a clean file, disabled Git and a
+      reopened conversation. Confirm honest status labels and clear unavailable-diff
+      feedback while historical patches remain inspectable.
+
+## Compact composer permissions and reusable content (previous increment)
 
 The maintainer reported the previous UI functional but visually noisy. This pass
 refines that UI in place and adds no dependency, framework or provider upgrade.

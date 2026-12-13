@@ -456,8 +456,22 @@ test('native message IDs and command lifecycle/output survive the stream without
     assert.equal(responseText(parts), 'First paragraph.\n\nSecond paragraph.');
     assert.deepEqual(
       parts.map((part) => part.id),
-      ['message-1', 'command-1', 'message-2'],
+      ['message-1', 'command-1', 'change-1', 'message-2'],
     );
+    const fileChange = parts[2];
+    assert.equal(fileChange.type, 'activity');
+    if (fileChange.type === 'activity') {
+      assert.equal(fileChange.status, 'completed');
+      assert.deepEqual(fileChange.changes, [
+        {
+          path: '/repo/app.ts',
+          kind: 'update',
+          diff: '@@ -1 +1 @@\n-old\n+new\n',
+          additions: 1,
+          deletions: 1,
+        },
+      ]);
+    }
     const activity = parts[1];
     assert.equal(activity.type, 'activity');
     if (activity.type === 'activity') {

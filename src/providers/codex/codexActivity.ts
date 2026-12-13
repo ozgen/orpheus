@@ -1,4 +1,5 @@
-import type { ExecutionActivity } from '../provider.contract.ts';
+import { unifiedChangeCounts, contentLineCount } from '../changeCounts.ts';
+import type { ProviderFileChange, ExecutionActivity } from '../provider.contract.ts';
 
 function activityDescription(item: Record<string, unknown>, fallback: string): string {
   if (item.type === 'commandExecution' && Array.isArray(item.commandActions)) {
@@ -50,20 +51,46 @@ export function codexActivity(
           ? 'completed'
           : 'inProgress',
   };
+  if (item.type === 'fileChange' && Array.isArray(item.changes)) {
+    activity.changes = item.changes.flatMap((entry: unknown): ProviderFileChange[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const change = entry as {
+        path?: unknown;
+        diff?: unknown;
+        kind?: { type?: unknown; move_path?: unknown };
+      };
+      if (
+        typeof change.path !== 'string' ||
+        typeof change.diff !== 'string' ||
+        !['add', 'delete', 'update'].includes(String(change.kind?.type))
+      )
+        return [];
+      const kind = change.kind!.type as ProviderFileChange['kind'];
+      const counts =
+        kind === 'update'
+          ? unifiedChangeCounts(change.diff)
+          : {
+              additions: kind === 'add' ? contentLineCount(change.diff) : 0,
+              deletions: kind === 'delete' ? contentLineCount(change.diff) : 0,
+            };
+      return [
+        {
+          path: change.path,
+          diff: change.diff,
+          kind,
+          ...(typeof change.kind?.move_path === 'string'
+            ? { movePath: change.kind.move_path }
+            : {}),
+          ...counts,
+        },
+      ];
+    });
+  }
   if (typeof item.command === 'string') activity.command = item.command;
   if (typeof item.cwd === 'string') activity.cwd = item.cwd;
   if (typeof item.aggregatedOutput === 'string') activity.output = item.aggregatedOutput;
   const detail = Object.fromEntries(
-    [
-      'arguments',
-      'changes',
-      'server',
-      'environmentId',
-      'exitCode',
-      'error',
-      'result',
-      'contentItems',
-    ]
+    ['arguments', 'server', 'environmentId', 'exitCode', 'error', 'result', 'contentItems']
       .filter((key) => item[key] != null)
       .map((key) => [key, item[key]]),
   );

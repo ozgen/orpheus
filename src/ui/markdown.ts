@@ -1,3 +1,4 @@
+import { iconButton } from './contentControls.ts';
 import { marked, type Token, type Tokens } from 'marked';
 import { parseFileReference, fileReferenceLabel, externalLink } from './fileReferences.ts';
 
@@ -55,6 +56,26 @@ function highlight(code: HTMLElement, value: string, language: string): void {
   const supported = /^(?:json|javascript|js|typescript|ts|python|py|bash|sh|shell)$/i.test(
     language,
   );
+  if (/^(diff|patch)$/i.test(language)) {
+    let inHunk = false;
+    for (const line of value.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      const span = document.createElement('span');
+      if (line.startsWith('diff --git ')) inHunk = false;
+      span.className = line.startsWith('@@')
+        ? 'diff-hunk'
+        : !inHunk && (line.startsWith('+++ ') || line.startsWith('--- '))
+          ? 'diff-file-header'
+          : line.startsWith('+')
+            ? 'diff-addition'
+            : line.startsWith('-')
+              ? 'diff-deletion'
+              : 'diff-context';
+      if (line.startsWith('@@')) inHunk = true;
+      span.textContent = line;
+      code.appendChild(span);
+    }
+    return;
+  }
   if (!supported) {
     code.textContent = value;
     return;
@@ -79,25 +100,63 @@ function highlight(code: HTMLElement, value: string, language: string): void {
   code.appendChild(document.createTextNode(value.slice(start)));
 }
 
-export function codeBlock(value: string, language: string, actions: MarkdownActions): HTMLElement {
+export function codeBlock(
+  value: string,
+  language: string,
+  actions: MarkdownActions,
+  state?: 'added' | 'deleted' | 'reported' | 'proposed',
+): HTMLElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'code-block';
   const toolbar = document.createElement('div');
   toolbar.className = 'code-toolbar';
   const label = document.createElement('span');
-  label.textContent = language;
-  const copy = document.createElement('button');
-  copy.className = 'quiet copy-code';
-  copy.textContent = 'Copy';
-  copy.type = 'button';
-  copy.setAttribute('aria-label', 'Copy code to clipboard');
-  copy.title = 'Copy code to clipboard';
-  copy.addEventListener('mousedown', (event) => event.preventDefault());
+  const type = language.trim();
+  label.textContent =
+    (
+      {
+        text: 'Plain text',
+        txt: 'Plain text',
+        plaintext: 'Plain text',
+        sh: 'Shell',
+        shell: 'Shell',
+        bash: 'Shell',
+        json: 'JSON',
+        yaml: 'YAML',
+        yml: 'YAML',
+        xml: 'XML',
+        diff: 'Diff',
+        patch: 'Patch',
+      } as Record<string, string>
+    )[type.toLowerCase()] ??
+    (type || 'Plain text');
+  label.className = 'content-type';
+  toolbar.appendChild(label);
+  if (state || /^(diff|patch)$/i.test(type)) {
+    const status = document.createElement('span');
+    status.className = 'content-state';
+    status.textContent =
+      state === 'added'
+        ? 'Added content'
+        : state === 'deleted'
+          ? 'Deleted content'
+          : state === 'reported'
+            ? 'Provider patch'
+            : 'Proposed patch';
+    toolbar.appendChild(status);
+  }
+  const copy = iconButton('Copy code to clipboard');
+  copy.classList.add('copy-code');
   copy.addEventListener('click', () => actions.copyCode(value, copy));
-  toolbar.append(label, copy);
+  toolbar.appendChild(copy);
   const pre = document.createElement('pre');
   const code = document.createElement('code');
-  highlight(code, value, language);
+  if (state === 'added' || state === 'deleted') {
+    const content = document.createElement('span');
+    content.className = state === 'added' ? 'diff-addition' : 'diff-deletion';
+    content.textContent = value;
+    code.appendChild(content);
+  } else highlight(code, value, language);
   pre.appendChild(code);
   wrapper.append(toolbar, pre);
   return wrapper;

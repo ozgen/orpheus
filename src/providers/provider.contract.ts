@@ -39,7 +39,17 @@ export interface SubmitPromptResult {
   threadRef: string;
 }
 
+export interface ProviderFileChange {
+  path: string;
+  kind: 'add' | 'delete' | 'update';
+  diff: string;
+  movePath?: string;
+  additions?: number;
+  deletions?: number;
+}
+
 export interface ExecutionActivity {
+  changes?: ProviderFileChange[];
   type: 'activity';
   id: string;
   kind: string;

@@ -165,6 +165,23 @@ rl.on('line', (line) => {
             exitCode: 0,
           },
         });
+        for (const status of ['inProgress', 'completed']) {
+          notify(status === 'inProgress' ? 'item/started' : 'item/completed', {
+            threadId,
+            item: {
+              type: 'fileChange',
+              id: 'change-1',
+              status,
+              changes: [
+                {
+                  path: '/repo/app.ts',
+                  kind: { type: 'update', move_path: null },
+                  diff: '@@ -1 +1 @@\n-old\n+new\n',
+                },
+              ],
+            },
+          });
+        }
         notify('item/agentMessage/delta', {
           threadId,
           itemId: 'message-2',

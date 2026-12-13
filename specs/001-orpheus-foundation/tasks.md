@@ -180,6 +180,9 @@ full breakdown and what still needs a live F5 walkthrough.
 - [x] T064 [US1] Raw-code and original-Markdown clipboard actions with VS Code acknowledgement, temporary feedback, hover/focus accessibility and regression tests; never execute copied content.
 - [ ] T065 [US1] Run the new refinement F5 checklist: independent session permissions, full-access warning/cancellation, compact approvals, real OS clipboard, keyboard/selection, streaming and narrow layouts.
 
+- [x] T066 [US1] Compact acknowledged copy icons, reusable language headers, inert proposed diff colors and persisted provider file summaries/counts; workspace-scoped native Git comparisons and regression tests without repository mutation.
+- [ ] T067 [US1] Run the content-presentation F5 checklist: narrow headers, real clipboard, selection/keyboard/streaming, proposed/applied provenance and native Git add/update/delete/rename comparisons with existing staged and unstaged changes.
+
 ## Dependencies & Execution Order
 
 Phase 1 → Phase 2 (blocking) → Phase 3 (US1) → Phase 4 (US2, depends on US1's orchestration plumbing) → Phase 5 (US3, depends on US1+US2 — deferred past MVP per resolved FR-008 only insofar as it was originally cross-provider; rescoped to same-provider, so not blocked by FR-008 anymore) → Phase 6. **The real Codex transport (T014b) blocks T025/T026/T020 specifically, not the rest of Phases 2–5**, which proceed against the fake adapter.

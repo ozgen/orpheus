@@ -55,6 +55,13 @@ export type HostMessage =
 /** Webview -> extension host. */
 export type WebviewMessage =
   | { type: 'ready' }
+  | {
+      type: 'openChangeDiff';
+      sessionId: string;
+      taskId: string;
+      activityId: string;
+      fileIndex: number;
+    }
   | { type: 'openFile'; sessionId: string; reference: string }
   | { type: 'openExternal'; url: string }
   | { type: 'copyCode' | 'copyResponse'; text: string; requestId?: string }

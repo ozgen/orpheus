@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +49,27 @@ async function setup(failConnection = true) {
       this.end = { line: endLine, character: endColumn };
     }
   }
+  const diffCommands: unknown[][] = [];
+  const gitChanges: { uri: { fsPath: string }; originalUri: { fsPath: string } }[] = [];
   const api = {
+    commands: {
+      executeCommand: async (...args: unknown[]) => {
+        diffCommands.push(args);
+      },
+    },
+    extensions: {
+      getExtension: () => ({
+        isActive: true,
+        exports: {
+          getAPI: () => ({
+            getRepository: () => ({
+              status: async () => {},
+              state: { workingTreeChanges: gitChanges, indexChanges: [] },
+            }),
+          }),
+        },
+      }),
+    },
     env: {
       clipboard: {
         writeText: async (value: string) => {
@@ -153,6 +173,8 @@ async function setup(failConnection = true) {
     opened,
     clipboardWrites,
     clipboardReplies,
+    diffCommands,
+    gitChanges,
     picks,
     warnings,
     setWarningChoice: (choice: string) => {
@@ -395,6 +417,60 @@ test('full access requires explicit risk confirmation without changing the agent
     });
     assert.equal((await agents.get('coder'))?.permissionMode, undefined);
     assert.equal((await agents.get('coder'))?.approvalPolicy, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('diff messages resolve persisted provider identities and reject stale, forged and outside-workspace targets', async () => {
+  const { dir, repo, sessions, host, gitChanges, diffCommands } = await setup();
+  try {
+    await sessions.create('default');
+    await sessions.setWorkspacePath('default', repo);
+    const path = join(repo, 'changed.ts');
+    await writeFile(path, 'existing user content');
+    gitChanges.push({ uri: { fsPath: path }, originalUri: { fsPath: path } });
+    const parts: import('../../../src/providers/provider.contract.ts').ResponsePart[] = [
+      {
+        type: 'activity',
+        id: 'apply',
+        kind: 'fileChange',
+        title: 'Changes',
+        status: 'completed',
+        changes: [
+          { path, kind: 'add', diff: 'provider content' },
+          { path: join(dir, 'private.ts'), kind: 'delete', diff: 'secret' },
+        ],
+      },
+    ];
+    await sessions.appendHistory('default', {
+      taskId: 'task',
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'Done',
+      timestamp: 'time',
+      responseParts: parts,
+    });
+    const reopened = new SessionStore(new FileStorage(dir));
+    assert.deepEqual((await reopened.get('default'))?.history[0].responseParts, parts);
+    const message = {
+      type: 'openChangeDiff' as const,
+      sessionId: 'default',
+      taskId: 'task',
+      activityId: 'apply',
+      fileIndex: 0,
+    };
+    await host.handleMessage({ ...message, sessionId: 'stale' });
+    await assert.rejects(
+      host.handleMessage({ ...message, activityId: 'forged' }),
+      /no longer available/,
+    );
+    await assert.rejects(host.handleMessage({ ...message, fileIndex: 10 }), /no longer available/);
+    await assert.rejects(host.handleMessage({ ...message, fileIndex: 1 }), /outside/);
+    assert.equal(diffCommands.length, 0);
+    await host.handleMessage(message);
+    assert.deepEqual(diffCommands, [['git.openChange', { fsPath: path }]]);
+    assert.equal(await readFile(path, 'utf8'), 'existing user content');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

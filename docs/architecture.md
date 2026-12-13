@@ -230,3 +230,16 @@ confirmation, never an implicit policy change or a pending-approval resolution.
 Clipboard actions use VS Code's clipboard API and a request-ID acknowledgement;
 visual success is shown only after the write completes. Whole-response copying
 uses stored Markdown, while code copying uses raw block content.
+
+## Content blocks and change presentation
+
+Content blocks retain the safe DOM renderer and acknowledged clipboard path.
+Diff fences are proposed content, never evidence that a workspace changed. Native
+file-change items carry typed paths/kinds/diffs; only those items supply file
+summaries and counts. Add/delete payloads are complete contents and update payloads
+are unified diffs in pinned 0.177.4. Unparseable update counts remain unavailable.
+The current native Git comparison is delegated to VS Code's built-in Git extension
+using its public v1 repository API and `git.openChange`; no Git mutation or patch
+application is introduced. This comparison can include existing user changes and
+is labeled separately from the historical provider patch. Existing workspace path
+checks also guard file and diff actions, including deleted paths and symlinks.

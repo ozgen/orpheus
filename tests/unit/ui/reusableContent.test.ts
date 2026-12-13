@@ -60,18 +60,19 @@ test('completed responses copy original Markdown while all fenced block types co
     const request = ui.messages.at(-1)!;
     assert.equal(request.type, 'copyResponse');
     assert.equal(request.text, original);
-    assert.equal(copy.textContent, 'Copy response');
+    assert.equal(descendants(copy, (node) => node.className.includes('icon-copy')).length, 1);
     assert.equal(copy.disabled, false);
     const pendingCount = ui.messages.length;
     copy.dispatch('click');
     assert.equal(ui.messages.length, pendingCount);
     ui.send({ type: 'clipboardResult', requestId: 'unknown', ok: true });
-    assert.equal(copy.textContent, 'Copy response');
+    assert.equal(descendants(copy, (node) => node.className.includes('icon-copy')).length, 1);
     ui.send({ type: 'clipboardResult', requestId: request.requestId, ok: true });
-    assert.equal(copy.textContent, 'Copied');
+    assert.equal(descendants(copy, (node) => node.className.includes('icon-done')).length, 1);
+    assert.equal(copy.attributes.get('aria-label'), 'Copied to clipboard');
     assert.equal(ui.doc.getElementById('clipboard-status').textContent, 'Copied to clipboard');
     ui.timers.at(-1)!();
-    assert.equal(copy.textContent, 'Copy response');
+    assert.equal(descendants(copy, (node) => node.className.includes('icon-copy')).length, 1);
     const codeButtons = descendants(history, (node) => node.className.includes('copy-code'));
     assert.equal(codeButtons.length, 4);
     const expected = ['fix: repair parsing', 'npm test', '{"enabled":true}', '# Documentation'];
@@ -83,7 +84,10 @@ test('completed responses copy original Markdown while all fenced block types co
     }
     const failed = ui.messages.at(-1)!;
     ui.send({ type: 'clipboardResult', requestId: failed.requestId, ok: false });
-    assert.equal(codeButtons.at(-1)?.textContent, 'Copy');
+    assert.equal(
+      descendants(codeButtons.at(-1)!, (node) => node.className.includes('icon-copy')).length,
+      1,
+    );
     assert.equal(
       ui.doc.getElementById('clipboard-status').textContent,
       'Could not copy to clipboard',
@@ -197,6 +201,102 @@ test('agent selection updates the shield, completed activity groups collapse and
         .className,
       'execution-activity',
     );
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('provider file summaries stay collapsible, separate applied/pending/proposed patches and route recorded change identities', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 'session',
+      accounts: [],
+      agents: [],
+      pendingApprovals: [],
+      view: 'chat',
+      history: [
+        {
+          taskId: 'task',
+          agentId: 'coder',
+          role: 'assistant',
+          timestamp: 'time',
+          content: 'Suggested patch',
+          responseParts: [
+            {
+              type: 'activity',
+              id: 'apply',
+              kind: 'fileChange',
+              title: 'Change app.ts',
+              status: 'completed',
+              changes: [
+                {
+                  path: '/repo/app.ts',
+                  kind: 'update',
+                  diff: '@@ -1 +1 @@\n-old\n+new',
+                  additions: 1,
+                  deletions: 1,
+                },
+                { path: '/repo/gone.ts', kind: 'delete', diff: 'old', additions: 0, deletions: 1 },
+              ],
+            },
+            {
+              type: 'activity',
+              id: 'pending',
+              kind: 'fileChange',
+              title: 'Change new.ts',
+              status: 'inProgress',
+              changes: [{ path: '/repo/new.ts', kind: 'add', diff: 'new' }],
+            },
+            { type: 'text', id: 'suggestion', text: '```diff\n@@ -1 +1 @@\n-old\n+proposal\n```' },
+          ],
+        },
+      ],
+    };
+    ui.send({ type: 'state', state });
+    const history = ui.doc.getElementById('history');
+    const files = descendants(history, (node) => node.className === 'file-change');
+    assert.equal(files.length, 3);
+    assert.ok(files.every((node) => !node.open));
+    assert.equal(files[0].firstElementChild?.textContent, 'app.ts +1 −1');
+    assert.equal(files[0].firstElementChild?.title, '/repo/app.ts');
+    assert.equal(descendants(files[2], (node) => node.className === 'change-additions').length, 0);
+    assert.ok(history.textContent.includes('Applied · provider event'));
+    assert.ok(history.textContent.includes('Pending · not confirmed applied'));
+    assert.ok(history.textContent.includes('Proposed patch'));
+    assert.equal(
+      descendants(files[1], (node) => node.tagName === 'button' && node.textContent === 'Open file')
+        .length,
+      0,
+    );
+    const open = descendants(
+      files[0],
+      (node) => node.tagName === 'button' && node.textContent === 'Open file',
+    )[0];
+    open.dispatch('click');
+    assert.equal(ui.messages.at(-1)?.reference, '/repo/app.ts:1');
+    const diff = descendants(
+      files[0],
+      (node) => node.tagName === 'button' && node.textContent === 'Current Git diff',
+    )[0];
+    diff.dispatch('click');
+    assert.equal(
+      JSON.stringify(ui.messages.at(-1)),
+      JSON.stringify({
+        type: 'openChangeDiff',
+        sessionId: 'session',
+        taskId: 'task',
+        activityId: 'apply',
+        fileIndex: 0,
+      }),
+    );
+    assert.ok(diff.title.includes('other existing changes'));
+    const copy = descendants(files[1], (node) => node.className.includes('copy-code'))[0];
+    copy.dispatch('click');
+    assert.equal(ui.messages.at(-1)?.text, 'old');
+    assert.ok(!ui.messages.some((message) => message.type === 'submitPrompt'));
   } finally {
     globalThis.document = previous;
   }

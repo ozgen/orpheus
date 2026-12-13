@@ -1,3 +1,4 @@
+import { openNativeGitDiff } from './nativeGitDiff.ts';
 import { effectiveAgentPermissions } from '../permissions/agentPermissions.ts';
 import {
   codexPermissionModes,
@@ -155,6 +156,38 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (message.sessionId === this.sessionId && typeof message.agentAlias === 'string')
           await this.configurePermissions(message.agentAlias);
         return;
+      case 'openChangeDiff': {
+        if (
+          message.sessionId !== this.sessionId ||
+          typeof message.taskId !== 'string' ||
+          typeof message.activityId !== 'string' ||
+          !Number.isInteger(message.fileIndex) ||
+          message.fileIndex < 0
+        )
+          return;
+        const session = await this.sessions.get(this.sessionId);
+        if (!session?.workspacePath)
+          throw new Error('Select a conversation workspace before opening repository diffs');
+        const parts =
+          session.tasks?.find((task) => task.id === message.taskId)?.responseParts ??
+          session.history.find(
+            (entry) => entry.taskId === message.taskId && entry.role === 'assistant',
+          )?.responseParts;
+        const activity = parts?.find(
+          (part) =>
+            part.type === 'activity' &&
+            part.kind === 'fileChange' &&
+            part.id === message.activityId,
+        );
+        if (activity?.type !== 'activity')
+          throw new Error('The file-change activity is no longer available');
+        const change = activity.changes?.[message.fileIndex];
+        if (!change) throw new Error('The file change is no longer available');
+        const path =
+          activity.status === 'completed' ? (change.movePath ?? change.path) : change.path;
+        await openNativeGitDiff(path, session.workspacePath);
+        return;
+      }
       case 'openExternal': {
         const url = typeof message.url === 'string' ? externalLink(message.url) : undefined;
         if (url) await vscode.env.openExternal(vscode.Uri.parse(url));

@@ -73,7 +73,6 @@
     if (button && [...clipboardRequests.values()].includes(button)) return;
     const requestId = `copy-${clipboardScope}-${++nextClipboardRequest}`;
     if (button) {
-      button.dataset.copyLabel ||= button.textContent;
       button.dataset.copyTitle ||= button.title;
       if (copyTimers.has(button)) clearTimeout(copyTimers.get(button));
       button.setAttribute('aria-busy', 'true');
@@ -92,13 +91,13 @@
     if (!button) return;
     button.setAttribute('aria-busy', 'false');
     button.dataset.copyState = message.ok ? 'copied' : 'failed';
-    button.textContent = message.ok ? 'Copied' : button.dataset.copyLabel;
+    OrpheusMarkdown.setButtonIcon(button, message.ok ? 'done' : 'copy');
     button.title = message.ok ? 'Copied to clipboard' : 'Copy failed; try again';
     button.setAttribute('aria-label', button.title);
     copyTimers.set(
       button,
       setTimeout(() => {
-        button.textContent = button.dataset.copyLabel;
+        OrpheusMarkdown.setButtonIcon(button, 'copy');
         button.title = button.dataset.copyTitle;
         button.setAttribute('aria-label', button.title);
         delete button.dataset.copyState;
@@ -238,8 +237,79 @@
     approvalCache.set(approval.requestId, card);
     return card;
   }
-  function renderPart(part, key) {
-    const signature = JSON.stringify(part);
+  function renderFileChanges(part, taskId) {
+    const group = document.createElement('div');
+    group.className = 'file-changes';
+    const state =
+      part.status === 'completed'
+        ? 'Applied · provider event'
+        : part.status === 'inProgress'
+          ? 'Pending · not confirmed applied'
+          : `${part.status === 'declined' ? 'Declined' : 'Failed'} · not confirmed applied`;
+    const source = document.createElement('div');
+    source.className = 'change-provenance';
+    source.textContent = state;
+    group.appendChild(source);
+    for (const [index, change] of part.changes.entries()) {
+      const name = change.path.split(/[\\/]/).at(-1);
+      const target = part.status === 'completed' ? change.movePath || change.path : change.path;
+      const file = details(
+        `file:${taskId}:${part.id}:${index}`,
+        change.movePath ? `${name} → ${change.movePath.split(/[\\/]/).at(-1)}` : name,
+      );
+      file.className = 'file-change';
+      file.firstElementChild.title = change.path;
+      if (typeof change.additions === 'number' && typeof change.deletions === 'number') {
+        const added = document.createElement('span');
+        added.className = 'change-additions';
+        added.textContent = ` +${change.additions}`;
+        const removed = document.createElement('span');
+        removed.className = 'change-deletions';
+        removed.textContent = ` −${change.deletions}`;
+        file.firstElementChild.append(added, removed);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'file-change-actions';
+      if (change.kind !== 'delete' || part.status !== 'completed') {
+        const open = document.createElement('button');
+        open.className = 'quiet';
+        open.textContent = 'Open file';
+        open.title = target;
+        open.addEventListener('click', () => markdownActions.openFile(`${target}:1`));
+        actions.appendChild(open);
+      }
+      if (taskId) {
+        const diff = document.createElement('button');
+        diff.className = 'quiet';
+        diff.textContent = 'Current Git diff';
+        diff.title =
+          'Open VS Code’s current Git comparison. It may include other existing changes.';
+        diff.addEventListener('click', () =>
+          vscode.postMessage({
+            type: 'openChangeDiff',
+            sessionId: currentState.sessionId,
+            taskId,
+            activityId: part.id,
+            fileIndex: index,
+          }),
+        );
+        actions.appendChild(diff);
+      }
+      file.appendChild(actions);
+      file.appendChild(
+        OrpheusMarkdown.codeBlock(
+          change.diff,
+          change.kind === 'update' ? 'diff' : 'text',
+          markdownActions,
+          change.kind === 'add' ? 'added' : change.kind === 'delete' ? 'deleted' : 'reported',
+        ),
+      );
+      group.appendChild(file);
+    }
+    return group;
+  }
+  function renderPart(part, key, taskId) {
+    const signature = JSON.stringify([part, taskId]);
     const cached = partCache.get(key);
     if (cached?.signature === signature) return cached.node;
     let node;
@@ -251,6 +321,8 @@
       node = details(key, part.title);
       node.className = 'execution-activity';
       const summary = node.firstElementChild;
+      if (part.kind === 'fileChange' && part.changes?.length)
+        node.appendChild(renderFileChanges(part, taskId));
       if (part.status !== 'completed') {
         const status = document.createElement('span');
         status.className = 'activity-status';
@@ -308,6 +380,7 @@
   }
   function renderResponse(row, parts, task, approvals, used) {
     const children = [];
+    const taskId = task?.id || row.taskId;
     for (let index = 0; index < parts.length; index++) {
       const part = parts[index];
       const key = `${task?.id || row.node.dataset.key}:${part.type}:${part.id}`;
@@ -333,12 +406,16 @@
           reconcile(container, [
             container.firstElementChild,
             ...group.map((activity) =>
-              renderPart(activity, `${task?.id || row.node.dataset.key}:activity:${activity.id}`),
+              renderPart(
+                activity,
+                `${taskId || row.node.dataset.key}:activity:${activity.id}`,
+                taskId,
+              ),
             ),
           ]);
           children.push(container);
-        } else children.push(renderPart(part, key));
-      } else children.push(renderPart(part, key));
+        } else children.push(renderPart(part, key, taskId));
+      } else children.push(renderPart(part, key, taskId));
       for (const approval of approvals.filter((entry) => entry.itemId === part.id)) {
         children.push(renderApproval(approval));
         used.add(approval.requestId);
@@ -392,6 +469,7 @@
         entry.role === 'user' ? 'You' : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
       row.node.dataset.key = key;
+      row.taskId = entry.taskId;
       if (entry.role === 'user') {
         if (row.content !== entry.content) {
           row.body.textContent = entry.content;
@@ -408,13 +486,8 @@
         if (!row.actions) {
           const actions = document.createElement('div');
           actions.className = 'response-actions';
-          const copy = document.createElement('button');
-          copy.className = 'quiet copy-response';
-          copy.type = 'button';
-          copy.textContent = 'Copy response';
-          copy.title = 'Copy response as Markdown';
-          copy.setAttribute('aria-label', copy.title);
-          copy.addEventListener('mousedown', (event) => event.preventDefault());
+          const copy = OrpheusMarkdown.iconButton('Copy response as Markdown');
+          copy.classList.add('copy-response');
           copy.addEventListener('click', () => copyText('copyResponse', row.markdown, copy));
           actions.appendChild(copy);
           row.node.appendChild(actions);

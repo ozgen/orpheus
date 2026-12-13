@@ -762,3 +762,123 @@ footer {
 .response-actions:has([data-copy-state='copied']) {
   opacity: 1;
 }
+
+/* Shared, keyboard-accessible copy controls. Icons contain no model markup. */
+button.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  flex: 0 0 24px;
+}
+.content-icon {
+  position: relative;
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+}
+.icon-copy::before,
+.icon-copy::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 1px;
+}
+.icon-copy::before {
+  top: 0;
+  left: 0;
+}
+.icon-copy::after {
+  bottom: 0;
+  right: 0;
+  background: var(--vscode-editor-background);
+}
+.icon-done::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  width: 5px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+button[data-copy-state='copied'] {
+  color: var(--vscode-testing-iconPassed);
+}
+.code-toolbar {
+  gap: 8px;
+}
+.content-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.content-state {
+  margin-left: auto;
+  font-size: 10px;
+  text-align: right;
+}
+.code-toolbar .copy-code {
+  margin-left: auto;
+}
+.code-toolbar .content-state + .copy-code {
+  margin-left: 0;
+}
+.code-block pre code {
+  display: block;
+  padding: 0;
+  background: transparent;
+}
+.approval .code-block pre {
+  white-space: pre;
+}
+.diff-addition {
+  background: var(--vscode-diffEditor-insertedTextBackground);
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.diff-deletion {
+  background: var(--vscode-diffEditor-removedTextBackground);
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.diff-hunk,
+.diff-file-header {
+  color: var(--vscode-descriptionForeground);
+}
+.file-changes {
+  min-width: 0;
+}
+.change-provenance {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  margin: 6px 0;
+}
+.file-change {
+  margin: 5px 0;
+  min-width: 0;
+}
+.file-change > summary {
+  overflow-wrap: anywhere;
+}
+.change-additions {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+  white-space: nowrap;
+}
+.change-deletions {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+  white-space: nowrap;
+}
+.file-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.file-change-actions button {
+  padding: 2px 5px;
+  font-size: 11px;
+}
