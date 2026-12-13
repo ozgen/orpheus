@@ -12,14 +12,134 @@
   },
   "private": true,
   "engines": {
-    "vscode": "^1.90.0",
+    "vscode": "^1.106.0",
     "node": ">=22.6.0"
   },
   "main": "./dist/extension.js",
   "activationEvents": [
     "onStartupFinished"
   ],
-  "contributes": {},
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "orpheus",
+          "title": "Orpheus",
+          "icon": "media/orpheus-activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "orpheus": [
+        {
+          "type": "webview",
+          "id": "orpheus.chatView",
+          "name": "Chat",
+          "icon": "media/orpheus-activitybar.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "orpheus.signIn",
+        "title": "Orpheus: Sign in with ChatGPT"
+      },
+      {
+        "command": "orpheus.disconnectAccount",
+        "title": "Orpheus: Disconnect Account"
+      },
+      {
+        "command": "orpheus.configureAgent",
+        "title": "Orpheus: Configure Agent"
+      },
+      {
+        "command": "orpheus.delegateTask",
+        "title": "Orpheus: Delegate Task"
+      },
+      {
+        "command": "orpheus.openChat",
+        "title": "Orpheus: Open Chat",
+        "icon": "media/orpheus-icon.png"
+      },
+      {
+        "command": "orpheus.manageAgents",
+        "title": "Orpheus: Manage Agents & Accounts"
+      },
+      {
+        "command": "orpheus.history",
+        "title": "Orpheus: Conversation History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "orpheus.newChat",
+        "title": "Orpheus: New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "orpheus.settings",
+        "title": "Orpheus: Settings",
+        "icon": "$(gear)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "orpheus.openChat",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "orpheus.history",
+          "when": "view == orpheus.chatView",
+          "group": "navigation@0"
+        },
+        {
+          "command": "orpheus.newChat",
+          "when": "view == orpheus.chatView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "orpheus.settings",
+          "when": "view == orpheus.chatView",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Orpheus",
+      "properties": {
+        "orpheus.executionTimeoutSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Maximum task execution time. Zero disables the execution timeout; agents can override this setting.",
+          "maximum": 2147483
+        },
+        "orpheus.connectionTimeoutSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Timeout for the App Server initialization handshake. Zero disables this timeout.",
+          "maximum": 2147483
+        },
+        "orpheus.protocolRequestTimeoutSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Timeout for individual App Server protocol requests. Zero disables this timeout. This is separate from task execution time.",
+          "maximum": 2147483
+        },
+        "orpheus.inactivityTimeoutSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Timeout while waiting for provider output with no activity. Zero disables this timeout. This is separate from task execution time.",
+          "maximum": 2147483
+        }
+      }
+    }
+  },
   "scripts": {
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
@@ -31,11 +151,13 @@
     "package": "npm run compile && vsce package"
   },
   "dependencies": {
-    "@openai/codex": "0.177.4"
+    "@openai/codex": "0.177.4",
+    "jose": "6.3.1",
+    "marked": "18.4.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "@types/vscode": "^1.90.0",
+    "@types/vscode": "^1.106.0",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
     "@vscode/vsce": "^3.0.0",
@@ -44,5 +166,12 @@
     "eslint-config-prettier": "^9.0.0",
     "prettier": "^3.0.0",
     "typescript": "^5.6.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Orpheus runs a local Codex agent and requires a trusted workspace."
+    },
+    "virtualWorkspaces": false
   }
 }

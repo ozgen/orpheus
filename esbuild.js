@@ -14,9 +14,22 @@ async function main() {
     minify: false,
   });
 
+  const markdown = await esbuild.context({
+    entryPoints: ['src/ui/markdownBrowser.ts'],
+    bundle: true,
+    outfile: 'media/markdown.js',
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'OrpheusMarkdown',
+    minify: true,
+  });
+
   if (watch) {
+    await markdown.watch();
     await ctx.watch();
   } else {
+    await markdown.rebuild();
+    await markdown.dispose();
     await ctx.rebuild();
     await ctx.dispose();
   }

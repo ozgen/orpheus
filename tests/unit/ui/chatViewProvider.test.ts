@@ -1,0 +1,401 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
+import { FileStorage } from '../../../src/storage/storage.ts';
+import { AccountStore } from '../../../src/accounts/accounts.ts';
+import { AgentStore } from '../../../src/agents/agents.ts';
+import { SessionStore } from '../../../src/sessions/sessions.ts';
+import { createFakeCodexAdapter } from '../orchestration/fakes/fakeCodexAdapter.ts';
+import { Orchestration } from '../../../src/orchestration/orchestration.ts';
+import type { HostMessage } from '../../../src/ui/chatProtocol.ts';
+import type { WebviewMessage } from '../../../src/ui/chatProtocol.ts';
+import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
+import type { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
+
+const entry = fileURLToPath(new URL('../../../src/ui/chatViewProvider.ts', import.meta.url));
+
+async function setup(failConnection = true) {
+  const adapter = createFakeCodexAdapter();
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-host-'));
+  const repo = join(dir, 'repo');
+  await mkdir(join(repo, '.git'), { recursive: true });
+  const storage = new FileStorage(dir);
+  const accounts = new AccountStore(storage);
+  const agents = new AgentStore(storage, accounts);
+  const sessions = new SessionStore(storage);
+  await accounts.create({
+    id: 'account',
+    label: 'Account',
+    provider: 'codex',
+    credentialHandle: {},
+  });
+  await agents.create({ id: 'coder', alias: 'coder', provider: 'codex', accountId: 'account' });
+  const states: ChatRenderState[] = [];
+  const clipboardWrites: string[] = [];
+  const clipboardReplies: HostMessage[] = [];
+  const picks: Record<string, unknown>[] = [];
+  const warnings: { message: string; detail?: string }[] = [];
+  let warningChoice = 'Delete';
+  const opened: { document: unknown; options: unknown }[] = [];
+  class Range {
+    start: { line: number; character: number };
+    end: { line: number; character: number };
+    constructor(line: number, column: number, endLine: number, endColumn: number) {
+      this.start = { line, character: column };
+      this.end = { line: endLine, character: endColumn };
+    }
+  }
+  const api = {
+    env: {
+      clipboard: {
+        writeText: async (value: string) => {
+          clipboardWrites.push(value);
+        },
+      },
+    },
+    Uri: { file: (path: string) => ({ fsPath: path }) },
+    Range,
+    workspace: {
+      isTrusted: true,
+      workspaceFolders: [{ uri: { fsPath: repo }, name: 'Repo' }],
+      openTextDocument: async (uri: { fsPath: string }) => ({
+        uri,
+        lineCount: 100,
+        lineAt: () => ({ text: 'some source text' }),
+      }),
+    },
+    window: {
+      showTextDocument: async (document: unknown, options: unknown) => {
+        opened.push({ document, options });
+      },
+      showQuickPick: async () => picks.shift() ?? { mode: 'conversation' },
+      showInformationMessage: async () => undefined,
+      showInputBox: async () => 'Renamed',
+      showWarningMessage: async (message: string, options?: { detail?: string }) => {
+        warnings.push({ message, detail: options?.detail });
+        return warningChoice;
+      },
+    },
+  };
+  const { ChatViewProvider } = await loadHostModule<
+    typeof import('../../../src/ui/chatViewProvider.ts')
+  >(entry, api);
+  let provider: InstanceType<typeof ChatViewProvider>;
+  const registry = {
+    isConnected: () => false,
+    ensureConnected: async () => {
+      const session = await new SessionStore(new FileStorage(dir)).get('default');
+      assert.equal(session?.history.length, 1);
+      assert.equal(session?.workspacePath, repo);
+      assert.equal(states.at(-1)?.history.length, 1);
+      assert.equal(states.at(-1)?.busy, true);
+      if (failConnection) throw new Error('Connection refused');
+      return adapter;
+    },
+  } as unknown as CodexAdapterRegistry;
+  const orchestration = new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+    undefined,
+    {
+      prepare: async () => {
+        await provider.refresh();
+        const cwd = await provider.prepareWorkspace('default');
+        await registry.ensureConnected('account');
+        return { cwd };
+      },
+    },
+  );
+  provider = new ChatViewProvider(
+    {} as never,
+    accounts,
+    agents,
+    sessions,
+    orchestration,
+    registry,
+    {
+      get: (_key: string, fallback: unknown) => fallback,
+      update: async () => {},
+    } as never,
+  );
+  const host = provider as unknown as {
+    view: unknown;
+    handleMessage: (message: WebviewMessage) => Promise<void>;
+    submitPrompt: (alias: string, text: string) => Promise<void>;
+    selectWorkspace: () => Promise<void>;
+    renameSession: (id: string) => Promise<void>;
+    deleteSession: (id: string) => Promise<void>;
+  };
+  host.view = {
+    webview: {
+      postMessage: (message: HostMessage) => {
+        if (message.type === 'state') states.push(message.state);
+        else clipboardReplies.push(message);
+      },
+    },
+  };
+  return {
+    dir,
+    repo,
+    sessions,
+    agents,
+    provider,
+    host,
+    states,
+    api,
+    adapter,
+    opened,
+    clipboardWrites,
+    clipboardReplies,
+    picks,
+    warnings,
+    setWarningChoice: (choice: string) => {
+      warningChoice = choice;
+    },
+  };
+}
+
+test('host persists the auto-selected repository and submitted message before a failed connection', async () => {
+  const { dir, host, sessions, states, repo } = await setup();
+  try {
+    await host.submitPrompt('coder', 'Keep my message');
+    const session = await sessions.get('default');
+    assert.equal(session?.workspacePath, repo);
+    assert.deepEqual(
+      session?.history.map((entry) => entry.content),
+      ['Keep my message'],
+    );
+    assert.equal(states.at(-1)?.history.length, 1);
+    assert.equal(states.at(-1)?.busy, false);
+    assert.match(states.at(-1)?.error ?? '', /Connection refused/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('host supports persisted general-conversation selection and native rename/delete dialogs', async () => {
+  const { dir, host, sessions, states } = await setup();
+  try {
+    await host.selectWorkspace();
+    assert.equal((await sessions.get('default'))?.workspacePath, null);
+    await host.renameSession('default');
+    assert.equal((await sessions.get('default'))?.title, 'Renamed');
+    await host.deleteSession('default');
+    assert.equal(await sessions.get('default'), undefined);
+    assert.equal(states.at(-1)?.history.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('host rejects untrusted submissions before writing history or starting a provider', async () => {
+  const { dir, host, sessions, states, api } = await setup();
+  try {
+    api.workspace.isTrusted = false;
+    await host.submitPrompt('coder', 'Blocked');
+    assert.equal(await sessions.get('default'), undefined);
+    assert.match(states.at(-1)?.error ?? '', /Trust this workspace/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('parent streaming keeps newly persisted delegation history visible without duplicating messages', async () => {
+  const { dir, host, sessions, states, adapter } = await setup(false);
+  try {
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'Before ' };
+      await sessions.appendHistory('default', {
+        agentId: 'reviewer',
+        role: 'assistant',
+        content: 'Delegated result',
+        timestamp: new Date().toISOString(),
+      });
+      yield { type: 'delta', text: 'after' };
+      yield { type: 'done' };
+    };
+    await host.submitPrompt('coder', 'Delegate this');
+    const resumed = states.find((state) => state.streaming?.partialText === 'Before after');
+    assert.equal(
+      resumed?.history.some((entry) => entry.content === 'Delegated result'),
+      true,
+    );
+    assert.equal(
+      states.at(-1)?.history.filter((entry) => entry.content === 'Delegate this').length,
+      1,
+    );
+    assert.equal(
+      states.at(-1)?.history.filter((entry) => entry.content === 'Before after').length,
+      1,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a clicked file reference opens the selected workspace file at the requested line and column', async () => {
+  const { dir, repo, sessions, host, opened } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.setWorkspacePath('default', repo);
+    await writeFile(join(repo, 'app.ts'), 'some source text');
+    await host.handleMessage({ type: 'openFile', sessionId: 'default', reference: 'app.ts:42:3' });
+    assert.equal(opened.length, 1);
+    const selection = (
+      opened[0].options as { selection: { start: { line: number; character: number } } }
+    ).selection;
+    assert.equal(selection.start.line, 41);
+    assert.equal(selection.start.character, 2);
+    await host.handleMessage({
+      type: 'openFile',
+      sessionId: 'other-session',
+      reference: 'app.ts:1',
+    });
+    assert.equal(opened.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('clipboard handlers copy raw code and original response Markdown using VS Code and acknowledge only successful writes', async () => {
+  const { dir, host, api, adapter, clipboardWrites, clipboardReplies } = await setup(false);
+  try {
+    const code = 'git status\nprintf "done"';
+    const markdown = '## Summary\n\n- Item\n\n```sh\ngit status\n```\n[source](/repo/app.ts:42)';
+    await host.handleMessage({ type: 'copyCode', text: code, requestId: 'code-1' });
+    await host.handleMessage({ type: 'copyResponse', text: markdown, requestId: 'response-1' });
+    assert.deepEqual(clipboardWrites, [code, markdown]);
+    assert.deepEqual(JSON.parse(JSON.stringify(clipboardReplies)), [
+      { type: 'clipboardResult', requestId: 'code-1', ok: true },
+      { type: 'clipboardResult', requestId: 'response-1', ok: true },
+    ]);
+    api.env.clipboard.writeText = async () => {
+      throw new Error('Clipboard unavailable');
+    };
+    await host.handleMessage({ type: 'copyCode', text: code, requestId: 'failed-1' });
+    assert.deepEqual(JSON.parse(JSON.stringify(clipboardReplies.at(-1))), {
+      type: 'clipboardResult',
+      requestId: 'failed-1',
+      ok: false,
+    });
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('clipboard acknowledgement waits for write completion and rejects invalid message payloads', async () => {
+  const { dir, host, api, clipboardReplies } = await setup(false);
+  try {
+    let complete!: () => void;
+    let calls = 0;
+    api.env.clipboard.writeText = () => {
+      calls++;
+      return new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+    };
+    const pending = host.handleMessage({
+      type: 'copyResponse',
+      text: '**original**',
+      requestId: 'pending',
+    });
+    assert.equal(clipboardReplies.length, 0);
+    complete();
+    await pending;
+    assert.equal(clipboardReplies.length, 1);
+    await host.handleMessage({
+      type: 'copyCode',
+      text: 42,
+      requestId: 'invalid',
+    } as unknown as WebviewMessage);
+    await host.handleMessage({
+      type: 'copyResponse',
+      text: 'text',
+      requestId: {},
+    } as unknown as WebviewMessage);
+    assert.equal(calls, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('permission selector changes only the selected agent in this conversation and can restore defaults', async () => {
+  const { dir, sessions, agents, host, picks, states } = await setup(false);
+  try {
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      accountId: 'account',
+      provider: 'codex',
+      permissionMode: 'workspaceWrite',
+      approvalPolicy: 'never',
+    });
+    picks.push({ action: 'mode' }, { value: 'workspaceWrite' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    const restored = await new SessionStore(new FileStorage(dir)).get('default');
+    assert.equal(restored?.agentPermissions?.coder.permissionMode, 'workspaceWrite');
+    assert.equal(restored?.agentPermissions?.reviewer, undefined);
+    assert.equal((await agents.get('coder'))?.permissionMode, undefined);
+    assert.equal(
+      states.at(-1)?.agents.find((agent) => agent.id === 'coder')?.permissionMode,
+      'workspaceWrite',
+    );
+    assert.equal(
+      states.at(-1)?.agents.find((agent) => agent.id === 'reviewer')?.approvalPolicy,
+      'never',
+    );
+    picks.push({ action: 'reset' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    assert.equal((await sessions.get('default'))?.agentPermissions?.coder, undefined);
+    assert.equal(
+      states.at(-1)?.agents.find((agent) => agent.id === 'coder')?.permissionMode,
+      'readOnly',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('full access requires explicit risk confirmation without changing the agent default or approval policy', async () => {
+  const { dir, sessions, agents, host, picks, warnings, setWarningChoice } = await setup(false);
+  try {
+    picks.push({ action: 'mode' }, { value: 'dangerFullAccess' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    assert.equal((await sessions.get('default'))?.agentPermissions?.coder, undefined);
+    assert.ok(warnings[0].detail?.includes('outside the workspace'));
+    assert.ok(warnings[0].detail?.includes('network'));
+    setWarningChoice('Allow full access');
+    picks.push({ action: 'mode' }, { value: 'dangerFullAccess' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    assert.deepEqual((await sessions.get('default'))?.agentPermissions?.coder, {
+      permissionMode: 'dangerFullAccess',
+    });
+    assert.equal((await agents.get('coder'))?.permissionMode, undefined);
+    assert.equal((await agents.get('coder'))?.approvalPolicy, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

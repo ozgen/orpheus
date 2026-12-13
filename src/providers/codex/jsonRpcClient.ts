@@ -27,9 +27,16 @@ interface JsonRpcFailure {
   error: { code: number; message: string; data?: unknown };
 }
 
-type IncomingMessage = JsonRpcSuccess | JsonRpcFailure | JsonRpcNotification;
+export interface ServerRequest {
+  id: number | string;
+  method: string;
+  params?: unknown;
+}
+
+type IncomingMessage = JsonRpcSuccess | JsonRpcFailure | JsonRpcNotification | ServerRequest;
 
 interface PendingRequest {
+  timer?: ReturnType<typeof setTimeout>;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
 }
@@ -41,15 +48,19 @@ interface PendingRequest {
  * about request/response correlation to observe a stream.
  */
 export class JsonRpcClient extends EventEmitter {
+  requestTimeoutMs = 0;
   private child: ChildProcessWithoutNullStreams | undefined;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private disconnected = false;
 
-  spawn(command: string, args: string[], env: NodeJS.ProcessEnv): void {
-    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env });
+  spawn(command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string): void {
+    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, cwd });
     this.child = child;
 
+    // Drain diagnostic output so a full stderr pipe cannot block the server.
+    child.stderr.resume();
+    child.stdin.on('error', (err) => this.rejectAllPending(err));
     const rl = createInterface({ input: child.stdout });
     rl.on('line', (line) => this.handleLine(line));
 
@@ -77,10 +88,16 @@ export class JsonRpcClient extends EventEmitter {
       return;
     }
 
+    if ('id' in message && 'method' in message) {
+      this.emit('serverRequest', message);
+      return;
+    }
+
     if ('id' in message && typeof message.id === 'number') {
       const pending = this.pending.get(message.id);
       if (!pending) return;
       this.pending.delete(message.id);
+      if (pending.timer) clearTimeout(pending.timer);
       if ('error' in message) {
         pending.reject(
           new Error(`Codex app-server error ${message.error.code}: ${message.error.message}`),
@@ -104,9 +121,16 @@ export class JsonRpcClient extends EventEmitter {
     const id = this.nextId++;
     const payload: JsonRpcRequest = { jsonrpc: '2.0', id, method, params };
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      const pending: PendingRequest = { resolve: resolve as (value: unknown) => void, reject };
+      if (this.requestTimeoutMs > 0)
+        pending.timer = setTimeout(() => {
+          this.rejectAllPending(new Error(`Codex protocol request timed out: ${method}`));
+          this.child?.kill();
+        }, this.requestTimeoutMs);
+      this.pending.set(id, pending);
       this.child!.stdin.write(`${JSON.stringify(payload)}\n`, (err) => {
         if (err) {
+          if (pending.timer) clearTimeout(pending.timer);
           this.pending.delete(id);
           reject(err);
         }
@@ -124,15 +148,29 @@ export class JsonRpcClient extends EventEmitter {
     this.child.stdin.write(`${JSON.stringify(payload)}\n`);
   }
 
+  respond(id: number | string, result: unknown): void {
+    if (this.disconnected || !this.child) throw new Error('Codex app-server disconnected');
+    this.child.stdin.write(`${JSON.stringify({ id, result })}\n`);
+  }
+
+  rejectRequest(id: number | string): void {
+    if (this.disconnected || !this.child) return;
+    this.child.stdin.write(
+      `${JSON.stringify({ id, error: { code: -32601, message: 'Unsupported server request' } })}\n`,
+    );
+  }
+
   private rejectAllPending(err: Error): void {
     this.disconnected = true;
     for (const pending of this.pending.values()) {
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(err);
     }
     this.pending.clear();
   }
 
   dispose(): void {
+    this.rejectAllPending(new Error('Codex app-server disposed'));
     this.child?.kill();
   }
 }

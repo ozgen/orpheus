@@ -12,6 +12,7 @@ export class AgentStore {
   }
 
   async create(agent: Agent): Promise<void> {
+    this.validateTimeout(agent);
     const account = await this.accounts.get(agent.accountId);
     if (!account) {
       throw new Error(
@@ -25,6 +26,51 @@ export class AgentStore {
       throw new Error(`Agent alias already in use: ${agent.alias}`);
     }
     await this.storage.write(`agents/${agent.id}`, agent);
+  }
+
+  async update(agent: Agent): Promise<void> {
+    this.validateTimeout(agent);
+    const existing = await this.get(agent.id);
+    if (!existing) throw new Error(`Unknown agent: ${agent.id}`);
+    const account = await this.accounts.get(agent.accountId);
+    if (!account) {
+      throw new Error(
+        `Cannot update agent "${agent.alias}": account ${agent.accountId} does not exist`,
+      );
+    }
+    const all = await this.list();
+    if (all.some((a) => a.id !== agent.id && a.alias === agent.alias)) {
+      throw new Error(`Agent alias already in use: ${agent.alias}`);
+    }
+    await this.storage.write(`agents/${agent.id}`, agent);
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.storage.remove(`agents/${id}`);
+  }
+
+  async updateModel(
+    id: string,
+    model: string | undefined,
+    reasoningEffort: string | undefined,
+  ): Promise<void> {
+    const agent = await this.get(id);
+    if (!agent) throw new Error(`Unknown agent: ${id}`);
+    await this.storage.write(`agents/${id}`, { ...agent, model, reasoningEffort });
+  }
+
+  private validateTimeout(agent: Agent): void {
+    const seconds = agent.executionTimeoutSeconds;
+    if (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0 || seconds > 2147483))
+      throw new Error('Execution timeout must be between 0 and 2147483 seconds');
+  }
+
+  async validateBinding(agent: Agent): Promise<void> {
+    const account = await this.accounts.get(agent.accountId);
+    if (!account || account.provider !== agent.provider)
+      throw new Error(
+        `Account binding for @${agent.alias} is unavailable or has a different provider`,
+      );
   }
 
   async get(id: string): Promise<Agent | undefined> {

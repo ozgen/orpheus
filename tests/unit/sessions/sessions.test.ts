@@ -43,3 +43,95 @@ test('getThreadRef throws for an unknown session', async () => {
     await assert.rejects(() => sessions.getThreadRef('missing', 'agent-1'), /Unknown session/);
   });
 });
+
+test('list returns every stored session', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.create('session-2');
+    const all = await sessions.list();
+    assert.deepEqual(all.map((s) => s.id).sort(), ['session-1', 'session-2']);
+  });
+});
+
+test('rename sets the session title', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.rename('session-1', 'My renamed chat');
+    const session = await sessions.get('session-1');
+    assert.equal(session?.title, 'My renamed chat');
+  });
+});
+
+test('rename throws for an unknown session', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await assert.rejects(() => sessions.rename('missing', 'title'), /Unknown session/);
+  });
+});
+
+test('remove deletes the session', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.remove('session-1');
+    assert.equal(await sessions.get('session-1'), undefined);
+  });
+});
+
+test('setWorkspacePath persists and restores across a simulated restart', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.setWorkspacePath('session-1', '/repo/root');
+
+    const reopened = new SessionStore(storage);
+    const session = await reopened.get('session-1');
+    assert.equal(session?.workspacePath, '/repo/root');
+  });
+});
+
+test('setWorkspacePath can clear a previously-set path', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.setWorkspacePath('session-1', '/repo/root');
+    await sessions.setWorkspacePath('session-1', undefined);
+    const session = await sessions.get('session-1');
+    assert.equal(session?.workspacePath, undefined);
+  });
+});
+
+test('setWorkspacePath throws for an unknown session', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await assert.rejects(() => sessions.setWorkspacePath('missing', '/repo'), /Unknown session/);
+  });
+});
+
+test('restart recovery preserves partial results once and marks abandoned tasks interrupted', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-recovery-'));
+  try {
+    const sessions = new SessionStore(new FileStorage(dir));
+    await sessions.create('session');
+    await sessions.saveTask('session', {
+      id: 'task',
+      agentId: 'agent',
+      description: 'Work',
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      partialResult: 'Saved partial',
+    });
+    const restarted = new SessionStore(new FileStorage(dir));
+    await restarted.recoverInterruptedTasks();
+    await restarted.recoverInterruptedTasks();
+    const session = await restarted.get('session');
+    assert.equal(session?.tasks?.[0].status, 'interrupted');
+    assert.equal(session?.tasks?.[0].partialResult, 'Saved partial');
+    assert.equal(session?.history.length, 1);
+    assert.equal(session?.history[0].content, 'Saved partial');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -63,9 +63,9 @@ Modular monolith, one module per concrete, documented concern. No module is a ge
 
 **"Task" stays folded into `sessions`'s state** for Phase 1 (per the spec's Key Entities list: task state, delegations, as session fields) rather than becoming its own module — promote it only if task lifecycle (status transitions, retries, independent persistence queries) grows real complexity beyond "a field on session state."
 
-### `context` — reserved, not founded, for Phase 1
+### `context` — founded (`src/context/context.ts`)
 
-`context`'s eventual responsibility surface, stated now so it isn't forgotten and isn't founded early:
+Founded for exactly two concrete needs, both hit in the same pass: team-awareness introduction text (`buildAgentIntroduction`, net-new scope with no prior design decision in this doc) and delegation's task-relevant summary (`buildTaskRelevantSummary`, below). Its original reserved responsibility surface:
 
 - Task-relevant context sharing for delegation — **same-provider and cross-provider alike**, not cross-provider-only.
 - Context optimization.
@@ -73,7 +73,7 @@ Modular monolith, one module per concrete, documented concern. No module is a ge
 - Preservation of important decisions and checkpoints.
 - Supporting multiple logical agents on the same provider/account that must maintain **independent** conversation threads without leaking context between them.
 
-It is founded the moment _any one_ of these has a concrete implementation need — that could surface as early as the two-aliases-one-account story (independent threads) or as late as cross-provider delegation; no story number is pre-assigned as "the" trigger. Standing it up now, before any concrete need exists, would itself be the "empty module for a hypothetical feature" the constitution's Principle VI forbids. Until founded, provider-native compaction is invoked directly from `orchestration` via the adapter's own capability (see below) — a one-line call, not a module.
+Only the first item is actually implemented so far (`buildTaskRelevantSummary` — deliberately minimal: task description + a one-line attribution, never the delegating agent's transcript). Context optimization, agent handover, and checkpoint preservation remain unbuilt until their own concrete need arrives — founding this module did not mean building its entire eventual surface speculatively. Provider-native compaction still goes directly from `orchestration` via the adapter's own capability, unchanged.
 
 ### The one justified shared abstraction: provider-adapter contract via capability discovery
 
@@ -101,7 +101,7 @@ Callers (`orchestration`) check a capability before calling it (`if (adapter.cap
 
 ### Delegation permission re-evaluation — multi-layered, never escalating
 
-`permissions`, invoked by `orchestration`, evaluates a delegated action against **all** applicable layers, not the receiving agent's policy alone:
+`permissions` (founded: `src/permissions/permissions.ts`), invoked by `orchestration`, is specified to evaluate a delegated action against **all** applicable layers, not the receiving agent's policy alone:
 
 1. Global (Orpheus-wide policy, e.g. from an engineering-policy file).
 2. Workspace (per-repository trust/policy).
@@ -111,7 +111,7 @@ Callers (`orchestration`) check a capability before calling it (`if (adapter.cap
 6. Task (any restriction scoped to the specific task being delegated).
 7. The **receiving** agent's own configured permission policy — never the delegating agent's run-state.
 
-The effective decision is the most restrictive outcome across all seven layers. **Delegation can only narrow permissions, never escalate them** — a delegated action is never granted a permission the receiving agent, session, account, workspace, or global policy would not independently allow. This is what makes "an agent must never approve its own request or grant permissions to another agent" (constitution Principle III) structurally true rather than a convention: the delegating agent's state is never one of the seven inputs, and no single layer being permissive can override another layer being restrictive.
+**v1 implements only layer 7** (`evaluateDelegatedAction(toAgent)`): layers 1–6 have no corresponding configuration surface anywhere in this codebase yet, and implementing them now would mean faking enforcement for settings that don't exist — a clearer violation of "no invented facts" than simply not building them yet. The one real, tested invariant is preserved exactly as specified: **delegation can only narrow permissions, never escalate them** — a delegated action is never granted more than the receiving agent's own baseline allows, and the delegating agent's run-state is never one of the inputs. Layers 1–6 are each a future increment's concrete trigger (e.g. a workspace-trust setting, an account-level policy file) — not scaffolded speculatively ahead of that need.
 
 ### Request traces through the module structure
 
@@ -128,7 +128,7 @@ Testing framework: Node's built-in `node:test`/`node:assert` via `--experimental
 ```
 tests/
   unit/
-    agents/ accounts/ permissions/ sessions/ orchestration/   # context/ added once founded
+    agents/ accounts/ permissions/ sessions/ orchestration/ context/
   integration/
     providers-codex/ providers-claude/ providers-copilot/ storage/
   e2e/
@@ -165,3 +165,68 @@ Codex's own VS Code extension is not open source and exposes no documented exten
 ## Design-for-testability note
 
 Each provider adapter is a natural seam: it talks only to its provider's documented protocol (app-server JSON-RPC, CLI subprocess + NDJSON, SDK calls) and nothing else, which makes each independently fakeable in tests without needing live provider credentials for most of Orpheus's own orchestration logic.
+
+## Takeover implementation update — 2026-12-13
+
+The composition root in `extension.ts` now registers the chat view and native
+commands. `ui/` is implemented as a webview with host-owned state; persistent
+session selection uses workspace state and existing SessionStore JSON records.
+New conversations do not erase old threads. Header actions use native `view/title`
+contributions. The approved minimum VS Code version is 1.106, with a default
+`secondarySidebar` container; the extension does not move views after registration.
+
+Provider wire shapes are checked against the installed 0.177.4 schema generator.
+The adapter installs per-thread event buffers before submitting turns, tracks turn
+IDs for cancellation, and resumes persisted threads in a new process. Native
+approval requests use bidirectional JSON-RPC responses, not `permission/respond`.
+The composition root supplies the user approval dialog; the adapter translates
+that explicit decision and does not approve requests itself. Unhandled requests
+fail closed. The selected initial security mode is read-only/on-request.
+
+SIWC explicitly selects the documented ChatGPT-plan Responses provider. Separate
+runtime homes live under extension global storage, indexed by account ID. OAuth
+identity validation uses the user-approved MIT `jose` dependency (bundled by
+esbuild), while all tokens remain in VS Code SecretStorage. Runtime initialization
+has been tested without inference; real sign-in, turns, approvals and refresh
+remain pending interactive verification. Historical claims above about placeholder
+methods and absent UI are superseded by this implementation note and DEVELOPMENT.md.
+
+## Runtime regression corrections — 2026-12-13
+
+Initialization opts into the pinned runtime's experimental API before registering
+dynamic tools. Unsupported experimental features produce a visible collaboration
+warning while retaining ordinary chat. Tool failures use the generated
+`DynamicToolCallResponse` content-items schema. Resuming a thread does not send
+`dynamicTools`, which is absent from `ThreadResumeParams`.
+
+Workspace-free turns use an application-owned directory and a named native
+permission profile with minimal system reads, reads of that directory only,
+network disabled, and no escalation. A working directory alone is not an access
+control. Workspace selection persists per session and applies equally to delegated
+turns. User messages persist before provider connection. Running tasks carry
+cancellation signals, linked parentage, and persisted outcomes/partial output.
+Execution timeouts default to disabled and are configured separately from protocol
+request and stream inactivity timeouts. Delegation cannot revisit an active agent.
+
+## Chat presentation increment
+
+The existing webview remains the UI surface. Provider item IDs identify response
+segments and execution activity; normalized events and persisted task response parts
+preserve their order and boundaries. Approval responses remain inside the Codex
+adapter. The host gives the webview opaque, request-scoped option IDs; only the
+adapter maps a validated choice to a native response. No model-supplied content
+can invoke VS Code commands directly. File links use a host-validated open-file
+message, and external links are limited to HTTP(S). The owner approved marked 18.4.1 as the sole new runtime dependency. Its lexer
+feeds an allowlisted DOM renderer, never model HTML or `innerHTML`. No UI framework or proprietary extension code is used.
+
+## Composer permissions and reusable content refinement
+
+The composer permission control edits session settings keyed by agent ID, separate
+from persistent Agent records. Effective settings combine the existing adapter
+defaults, that agent's settings and its current session override; workspace-free
+native restrictions still take precedence. Only pinned Codex sandbox/approval
+values are offered. Full access is a deliberate user selection with a risk
+confirmation, never an implicit policy change or a pending-approval resolution.
+Clipboard actions use VS Code's clipboard API and a request-ID acknowledgement;
+visual success is shown only after the write completes. Whole-response copying
+uses stored Markdown, while code copying uses raw block content.

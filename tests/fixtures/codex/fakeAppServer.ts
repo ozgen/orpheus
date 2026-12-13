@@ -12,6 +12,11 @@ import { createInterface } from 'node:readline';
 const rl = createInterface({ input: process.stdin });
 const threads = new Map<string, number>();
 let nextThreadId = 1;
+let experimentalApi = false;
+let initialized = false;
+const pendingResponses = new Map<number, { threadId: string; tool: boolean }>();
+let nextServerId = -1;
+let lastThreadParams: unknown;
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -25,14 +30,93 @@ rl.on('line', (line) => {
   if (!line.trim()) return;
   const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
 
+  if (!req.method) {
+    const pending = pendingResponses.get(req.id);
+    if (!pending) return;
+    pendingResponses.delete(req.id);
+    const response = JSON.parse(line) as {
+      result?: { contentItems?: unknown[]; success?: boolean };
+      error?: unknown;
+    };
+    if (
+      pending.tool &&
+      (!Array.isArray(response.result?.contentItems) ||
+        typeof response.result?.success !== 'boolean')
+    )
+      throw new Error('Invalid DynamicToolCallResponse');
+    notify('item/agentMessage/delta', {
+      threadId: pending.threadId,
+      delta: JSON.stringify(response.result ?? response.error),
+    });
+    notify('turn/completed', { threadId: pending.threadId, turn: { status: 'completed' } });
+    return;
+  }
+  if (['thread/start', 'thread/resume', 'turn/start'].includes(req.method) && !initialized) {
+    send({ id: req.id, error: { code: -32002, message: 'Not initialized' } });
+    return;
+  }
+  if (req.method === 'thread/start' && req.params?.dynamicTools && !experimentalApi) {
+    send({
+      id: req.id,
+      error: {
+        code: -32600,
+        message: 'thread/start.dynamicTools requires experimentalApi capability',
+      },
+    });
+    return;
+  }
+  if (req.method === 'turn/start' && req.params?.additionalContext && !experimentalApi) {
+    send({
+      id: req.id,
+      error: {
+        code: -32600,
+        message: 'turn/start.additionalContext requires experimentalApi capability',
+      },
+    });
+    return;
+  }
   switch (req.method) {
+    case 'test/inspect':
+      send({ id: req.id, result: { lastThreadParams, cwd: process.cwd() } });
+      break;
+    case 'model/list':
+      send({
+        id: req.id,
+        result: {
+          data: [
+            {
+              model: 'fake-model',
+              displayName: 'Fake model',
+              isDefault: true,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+      break;
+    case 'initialized':
+      initialized = true;
+      break;
     case 'initialize':
+      experimentalApi =
+        (req.params?.capabilities as { experimentalApi?: boolean })?.experimentalApi === true;
+      if (experimentalApi && process.argv.includes('--reject-experimental')) {
+        experimentalApi = false;
+        send({
+          id: req.id,
+          error: { code: -32602, message: 'Unsupported experimentalApi capability' },
+        });
+        break;
+      }
       send({ id: req.id, result: { userAgent: 'fake/0.0.0', codexHome: '/fake/.codex' } });
       break;
     case 'thread/start': {
+      lastThreadParams = req.params;
       const threadId = `fake-thread-${nextThreadId++}`;
       threads.set(threadId, 0);
-      send({ id: req.id, result: { threadId } });
+      send({ id: req.id, result: { thread: { id: threadId } } });
       break;
     }
     case 'thread/resume':
@@ -40,13 +124,124 @@ rl.on('line', (line) => {
       break;
     case 'turn/start': {
       const threadId = req.params?.threadId as string;
-      send({ id: req.id, result: { turnId: `fake-turn-${threadId}` } });
-      notify('turn/output_delta', { threadId, delta: 'Hello ' });
-      notify('turn/output_delta', { threadId, delta: 'from fake app-server' });
-      notify('turn/completed', { threadId });
+      if (!Array.isArray(req.params?.input)) {
+        send({ id: req.id, error: { code: -32602, message: 'input is required' } });
+        break;
+      }
+      const input = req.params.input as { text: string }[];
+      if (input[0].text === 'presentation') {
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('item/agentMessage/delta', {
+          threadId,
+          itemId: 'message-1',
+          delta: 'First paragraph.',
+        });
+        notify('item/started', {
+          threadId,
+          startedAtMs: 1000,
+          item: {
+            type: 'commandExecution',
+            id: 'command-1',
+            command: 'npm test',
+            cwd: '/repo',
+            status: 'inProgress',
+          },
+        });
+        notify('item/commandExecution/outputDelta', {
+          threadId,
+          itemId: 'command-1',
+          delta: 'Tests passed',
+        });
+        notify('item/completed', {
+          threadId,
+          completedAtMs: 1400,
+          item: {
+            type: 'commandExecution',
+            id: 'command-1',
+            command: 'npm test',
+            cwd: '/repo',
+            status: 'completed',
+            durationMs: 400,
+            exitCode: 0,
+          },
+        });
+        notify('item/agentMessage/delta', {
+          threadId,
+          itemId: 'message-2',
+          delta: 'Second paragraph.',
+        });
+        notify('item/completed', {
+          threadId,
+          item: { type: 'agentMessage', id: 'message-2', text: 'Second paragraph.' },
+        });
+        notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        break;
+      }
+      if (input[0].text.startsWith('approval:')) {
+        const serverId = nextServerId--;
+        pendingResponses.set(serverId, { threadId, tool: false });
+        send({
+          id: serverId,
+          method: input[0].text.slice(9),
+          params: {
+            threadId,
+            turnId: `fake-turn-${threadId}`,
+            itemId: 'command-approval',
+            startedAtMs: 1000,
+            command: 'echo example',
+            cwd: '/repo',
+            permissions: { network: { enabled: true }, fileSystem: null },
+          },
+        });
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        break;
+      }
+      if (input[0].text.startsWith('toolcall:')) {
+        const serverId = nextServerId--;
+        pendingResponses.set(serverId, { threadId, tool: true });
+        send({
+          id: serverId,
+          method: 'item/tool/call',
+          params: {
+            threadId,
+            turnId: `fake-turn-${threadId}`,
+            callId: 'call-1',
+            namespace: null,
+            tool: input[0].text.slice(9),
+            arguments: { alias: 'reviewer', task: 'Check this' },
+          },
+        });
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        break;
+      }
+      if (input[0].text === 'inspect') {
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('item/agentMessage/delta', {
+          threadId,
+          delta: JSON.stringify({ thread: lastThreadParams, turn: req.params }),
+        });
+        notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        break;
+      }
+      if (input[0].text === 'stall') {
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        break;
+      }
+      // Deliberately emit output before the start response to detect event loss.
+      notify('item/agentMessage/delta', { threadId, delta: 'Hello ' });
+      send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+      notify('item/agentMessage/delta', { threadId, delta: 'from fake app-server' });
+      notify('turn/completed', {
+        threadId,
+        turn: { id: `fake-turn-${threadId}`, status: 'completed', error: null },
+      });
       break;
     }
     case 'turn/interrupt':
+      if (!req.params?.turnId) {
+        send({ id: req.id, error: { code: -32602, message: 'turnId is required' } });
+        break;
+      }
       send({ id: req.id, result: {} });
       break;
     case 'thread/compact/start':
@@ -62,6 +257,8 @@ rl.on('line', (line) => {
           },
         },
       });
+      break;
+    case 'test/stall':
       break;
     case 'permission/respond':
       send({ id: req.id, result: { acknowledged: true } });

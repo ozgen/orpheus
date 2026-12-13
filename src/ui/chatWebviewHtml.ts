@@ -1,0 +1,71 @@
+export interface ChatHtmlOptions {
+  cssUri: string;
+  jsUri: string;
+  cspSource: string;
+  logoUri: string;
+  markdownUri: string;
+}
+
+export function renderChatHtml({
+  cssUri,
+  jsUri,
+  cspSource,
+  logoUri,
+  markdownUri,
+}: ChatHtmlOptions): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource}; style-src ${cspSource}; script-src ${cspSource};" />
+  <link rel="stylesheet" href="${cssUri}" />
+  <title>Orpheus Chat</title>
+</head>
+<body>
+  <header><span class="brand"><img src="${logoUri}" alt="" />Orpheus</span><span id="status" role="status">Not connected</span></header>
+  <div id="workspace-bar">
+    <span id="workspace-label"></span>
+    <button id="change-workspace" class="quiet" title="Change workspace for this conversation">Change</button>
+  </div>
+  <div id="error" role="alert" hidden></div>
+
+  <section id="history-list" hidden>
+    <div id="history-toolbar">
+      <button id="history-back" class="quiet" title="Back to conversation" aria-label="Back">←</button>
+      <input id="history-search" type="search" placeholder="Search conversations…" aria-label="Search conversations" />
+    </div>
+    <div id="history-items" aria-label="Conversations"></div>
+  </section>
+
+  <main id="history" aria-label="Conversation"></main>
+  <section id="welcome">
+    <h2>Your agents.<br>Your accounts. Your rules.</h2>
+    <p>Start a conversation with your engineering team.</p>
+    <button id="sign-in">Sign in with ChatGPT</button>
+    <button id="configure-agent">Configure agent</button>
+  </section>
+  <footer>
+    <div id="composer">
+      <ul id="mentions" hidden></ul>
+      <textarea id="prompt" rows="1" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
+      <div id="composer-controls">
+        <select id="agent-select" aria-label="Agent"></select>
+        <button id="permissions" class="quiet permissions-button" title="Permissions for the selected agent" aria-label="Configure permissions for this conversation">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13 3.5v4c0 3-2.5 5.5-5 7-2.5-1.5-5-4-5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
+          <span id="permission-label">Read-only</span>
+        </button>
+        <button id="model" class="quiet" title="Select model">Model</button>
+        <button id="reasoning" class="quiet" title="Select reasoning effort">Reasoning</button>
+        <span class="spacer"></span>
+        <button id="send" title="Send message (Enter)" aria-label="Send message">↑</button>
+        <button id="stop" title="Stop response" aria-label="Stop response" hidden>■</button>
+      </div>
+    </div>
+    <span id="clipboard-status" class="sr-only" role="status" aria-live="polite"></span>
+  </footer>
+  <script src="${markdownUri}"></script>
+  <script src="${jsUri}"></script>
+</body>
+</html>`;
+}

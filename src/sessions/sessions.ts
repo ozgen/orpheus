@@ -1,8 +1,10 @@
+import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
-import type { Session, SessionHistoryEntry } from './sessions.types.ts';
+import type { Session, SessionHistoryEntry, SessionTask } from './sessions.types.ts';
 
 export class SessionStore {
   private readonly storage: Storage;
+  private readonly mutations = new Map<string, Promise<void>>();
 
   constructor(storage: Storage) {
     this.storage = storage;
@@ -16,6 +18,12 @@ export class SessionStore {
     return session;
   }
 
+  async list(): Promise<Session[]> {
+    const ids = await this.storage.list('sessions');
+    const sessions = await Promise.all(ids.map((id) => this.get(id)));
+    return sessions.filter((session): session is Session => session !== undefined);
+  }
+
   async get(id: string): Promise<Session | undefined> {
     return this.storage.read<Session>(`sessions/${id}`);
   }
@@ -26,18 +34,108 @@ export class SessionStore {
   }
 
   async setThreadRef(sessionId: string, agentId: string, threadRef: string): Promise<void> {
-    const session = await this.requireSession(sessionId);
-    session.providerThreadRefs[agentId] = threadRef;
-    if (!session.participatingAgentIds.includes(agentId)) {
-      session.participatingAgentIds.push(agentId);
-    }
-    await this.storage.write(`sessions/${sessionId}`, session);
+    await this.mutate(sessionId, (session) => {
+      session.providerThreadRefs[agentId] = threadRef;
+      if (!session.participatingAgentIds.includes(agentId))
+        session.participatingAgentIds.push(agentId);
+    });
   }
 
   async appendHistory(sessionId: string, entry: SessionHistoryEntry): Promise<void> {
-    const session = await this.requireSession(sessionId);
-    session.history.push(entry);
-    await this.storage.write(`sessions/${sessionId}`, session);
+    await this.mutate(sessionId, (session) => {
+      session.history.push(entry);
+    });
+  }
+
+  async saveTask(sessionId: string, task: SessionTask): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.tasks ??= [];
+      const index = session.tasks.findIndex((entry) => entry.id === task.id);
+      if (index < 0) session.tasks.push(task);
+      else session.tasks[index] = task;
+    });
+  }
+
+  async finishTask(sessionId: string, task: SessionTask): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.tasks ??= [];
+      const index = session.tasks.findIndex((entry) => entry.id === task.id);
+      if (index < 0) session.tasks.push(task);
+      else session.tasks[index] = task;
+      if (
+        (task.partialResult || task.responseParts?.length) &&
+        !session.history.some((entry) => entry.taskId === task.id && entry.role === 'assistant')
+      ) {
+        session.history.push({
+          taskId: task.id,
+          responseParts: task.responseParts,
+          agentId: task.agentId,
+          agentAlias: task.agentAlias,
+          role: 'assistant',
+          content: task.partialResult,
+          timestamp: task.finishedAt!,
+        });
+      }
+    });
+  }
+
+  async recoverInterruptedTasks(): Promise<void> {
+    for (const session of await this.list()) {
+      for (const task of session.tasks ?? []) {
+        if (task.status !== 'running') continue;
+        await this.finishTask(session.id, {
+          ...task,
+          status: 'interrupted',
+          finishedAt: new Date().toISOString(),
+          error: 'Extension stopped before task completion',
+        });
+      }
+    }
+  }
+
+  async rename(id: string, title: string): Promise<void> {
+    await this.mutate(id, (session) => {
+      session.title = title;
+    });
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.mutations.get(id);
+    await this.storage.remove(`sessions/${id}`);
+  }
+
+  async setAgentPermissions(
+    id: string,
+    agentId: string,
+    settings: AgentPermissionOverride | undefined,
+  ): Promise<void> {
+    await this.mutate(id, (session) => {
+      session.agentPermissions ??= {};
+      if (settings) session.agentPermissions[agentId] = settings;
+      else delete session.agentPermissions[agentId];
+    });
+  }
+
+  async setWorkspacePath(id: string, path: string | null | undefined): Promise<void> {
+    await this.mutate(id, (session) => {
+      session.workspacePath = path;
+    });
+  }
+
+  private async mutate(id: string, update: (session: Session) => void): Promise<void> {
+    const pending = (this.mutations.get(id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const session = await this.requireSession(id);
+        update(session);
+        await this.storage.write(`sessions/${id}`, session);
+      });
+    this.mutations.set(id, pending);
+    try {
+      await pending;
+    } finally {
+      if (this.mutations.get(id) === pending) this.mutations.delete(id);
+    }
   }
 
   private async requireSession(id: string): Promise<Session> {

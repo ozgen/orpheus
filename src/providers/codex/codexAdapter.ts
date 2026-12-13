@@ -1,52 +1,136 @@
+import { codexActivity } from './codexActivity.ts';
+import {
+  nativeApprovalOptions,
+  nativeApprovalResponse,
+  type ApprovalOption,
+} from './codexApprovals.ts';
+import { tmpdir } from 'node:os';
+import { mkdtemp, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { resolveCodexBinaryPathForCurrentPlatform } from './binaryResolver.ts';
-import { JsonRpcClient } from './jsonRpcClient.ts';
+import { JsonRpcClient, type ServerRequest } from './jsonRpcClient.ts';
 import type {
   ProviderAdapter,
   ProviderCapabilities,
   QuotaInfo,
   StreamEvent,
   SubmitPromptResult,
+  PromptOptions,
 } from '../provider.contract.ts';
 
 export interface CodexAccountHandle {
-  /** SIWC access token, supplied as ACCESS_TOKEN to the app-server process. */
   accessToken: string;
+  codexHome?: string;
 }
-
 export interface CodexProcessSpec {
   command: string;
   args: string[];
 }
+export interface CodexApproval {
+  method: string;
+  params: unknown;
+  options?: ApprovalOption[];
+}
+export interface DynamicToolCall {
+  tool: string;
+  namespace: string | null;
+  arguments: unknown;
+  threadId: string;
+  signal?: AbortSignal;
+}
+export interface DynamicToolCallOutcome {
+  success: boolean;
+  text?: string;
+  error?: string;
+}
+
+/**
+ * Verified against the real app-server protocol (`codex app-server
+ * generate-ts`, pinned 0.177.4): `ServerRequest`'s `item/tool/call` method
+ * carries `DynamicToolCallParams`, and a thread registers callable tools via
+ * `ThreadStartParams.dynamicTools`. This is a genuine model-callable tool
+ * loop (not CLI/TOML-only MCP config) — the mechanism "delegate_to_agent"
+ * rides on for agent-initiated delegation, never regex-parsed free text.
+ */
+const DELEGATE_TOOL_SPEC = {
+  type: 'function',
+  name: 'delegate_to_agent',
+  description:
+    'Hand off a task to another configured Orpheus teammate agent and receive their response. Only use aliases listed in your own introduction as available teammates.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      alias: { type: 'string', description: "The teammate agent's alias to delegate to." },
+      task: { type: 'string', description: 'A concise, self-contained description of the task.' },
+    },
+    required: ['alias', 'task'],
+  },
+};
+export interface CodexModel {
+  model: string;
+  displayName: string;
+  isDefault: boolean;
+  defaultReasoningEffort: string;
+  supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
+}
+interface TurnStream {
+  queue: StreamEvent[];
+  wake?: () => void;
+  done: boolean;
+  turnId?: string;
+  lastActivityAt: number;
+}
+
+/**
+ * Codex's SandboxMode string enum (thread-level `sandbox` field) and the
+ * matching SandboxPolicy object (turn-level `sandboxPolicy` field), verified
+ * directly against `codex app-server generate-ts --experimental` output for
+ * the pinned 0.177.4 binary — never pattern-guessed, since this is
+ * security-sensitive configuration. `workspaceWrite`'s `writableRoots`
+ * defaults to `[cwd]` when a cwd is known, or `[]` (no writable roots,
+ * effectively still restrictive) otherwise — erring toward the safe default
+ * when the caller hasn't supplied one.
+ */
+function sandboxMode(permissionMode: PromptOptions['permissionMode']): string {
+  if (permissionMode === 'dangerFullAccess') return 'danger-full-access';
+  return permissionMode === 'workspaceWrite' ? 'workspace-write' : 'read-only';
+}
+
+function sandboxPolicy(
+  permissionMode: PromptOptions['permissionMode'],
+  networkAccess: boolean,
+  cwd: string | undefined,
+): unknown {
+  if (permissionMode === 'dangerFullAccess') return { type: 'dangerFullAccess' };
+  if (permissionMode === 'workspaceWrite') {
+    return {
+      type: 'workspaceWrite',
+      writableRoots: cwd ? [cwd] : [],
+      networkAccess,
+      excludeTmpdirEnvVar: false,
+      excludeSlashTmp: false,
+    };
+  }
+  return { type: 'readOnly', networkAccess };
+}
 
 const defaultProcessSpec = (): CodexProcessSpec => ({
   command: resolveCodexBinaryPathForCurrentPlatform(),
-  args: ['app-server'],
+  args: [
+    'app-server',
+    ...[
+      'model_provider="openai_chatgpt_plan"',
+      'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
+      'model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"',
+      'model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"',
+      'model_providers.openai_chatgpt_plan.wire_api="responses"',
+      'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
+      'model_providers.openai_chatgpt_plan.supports_websockets=false',
+    ].flatMap((setting) => ['-c', setting]),
+  ],
 });
 
-/**
- * Real shapes below are a mix of (a) live-verified against the installed
- * 0.177.4 binary via read-only handshake calls (initialize, account/read,
- * account/rateLimits/read, model/list — see docs/provider-capabilities.md
- * §2a) and (b) documented-but-not-yet-live-verified (thread/start, turn/start,
- * turn/interrupt, thread/resume, thread/compact/start, the three approval
- * RPCs) — flagged inline. Never presented as more verified than it is.
- */
-
-interface AccountReadResult {
-  account: { type: string; email: string; planType: string; workspaceName: string | null };
-  userId: string;
-}
-
-interface RateLimitWindow {
-  usedPercent: number;
-  windowDurationMins: number;
-  resetsAt: number;
-}
-
-interface RateLimitsReadResult {
-  rateLimits: { primary: RateLimitWindow; secondary: RateLimitWindow };
-}
-
+/** Wire shapes verified against `codex app-server generate-ts` from pinned 0.177.4. */
 export class CodexAdapter implements ProviderAdapter {
   readonly capabilities: ProviderCapabilities = {
     cancel: true,
@@ -55,137 +139,537 @@ export class CodexAdapter implements ProviderAdapter {
     readQuota: true,
     resolvePermissionRequest: true,
   };
+  requestTimeoutMs = 0;
+  connectionTimeoutMs = 0;
+  inactivityTimeoutMs = 0;
+  private readonly toolCalls = new Map<
+    number | string,
+    { threadId: string; abort: AbortController }
+  >();
+  private connected = false;
+  private experimentalApi = true;
+  collaborationWarning: string | undefined;
+  private workingDirectory: string | undefined;
+  get isConnected(): boolean {
+    return this.connected;
+  }
 
   private client: JsonRpcClient | undefined;
+  private readonly requiresIsolatedHome: boolean;
   private readonly resolveProcessSpec: () => CodexProcessSpec;
+  private readonly approve: (request: CodexApproval) => Promise<boolean | string>;
+  private readonly onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>;
+  private readonly streams = new Map<string, TurnStream>();
+  private readonly interruptions = new Map<string, Promise<void>>();
+  private readonly loadedThreads = new Set<string>();
+  private readonly approvals = new Map<string, ServerRequest>();
+  /** Last team-roster text actually sent per thread, to avoid resending additionalContext every turn when it hasn't changed. */
+  private readonly lastSentTeammatesContext = new Map<string, string>();
 
-  /**
-   * `resolveProcessSpec` defaults to the real installed binary; tests inject
-   * a spec that spawns tests/fixtures/codex/fakeAppServer.ts instead, so the
-   * real jsonRpcClient/codexAdapter code paths get exercised against
-   * realistic NDJSON traffic without a live account.
-   */
-  constructor(resolveProcessSpec: () => CodexProcessSpec = defaultProcessSpec) {
-    this.resolveProcessSpec = resolveProcessSpec;
+  constructor(
+    resolveProcessSpec?: () => CodexProcessSpec,
+    approve: (request: CodexApproval) => Promise<boolean | string> = async () => false,
+    onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>,
+  ) {
+    this.requiresIsolatedHome = resolveProcessSpec === undefined;
+    this.resolveProcessSpec = resolveProcessSpec ?? defaultProcessSpec;
+    this.approve = approve;
+    this.onToolCall = onToolCall;
   }
 
   async connect(accountHandle: unknown): Promise<void> {
-    const { accessToken } = accountHandle as CodexAccountHandle;
+    const { accessToken, codexHome } = accountHandle as CodexAccountHandle;
+    if (this.requiresIsolatedHome && !codexHome)
+      throw new Error('An isolated Codex runtime home is required');
+    if (!accessToken) throw new Error('An explicit ChatGPT access token is required');
     const { command, args } = this.resolveProcessSpec();
     const client = new JsonRpcClient();
-    client.spawn(command, args, { ...process.env, ACCESS_TOKEN: accessToken });
+    const env = { ...process.env };
+    delete env.OPENAI_API_KEY;
+    delete env.CODEX_API_KEY;
+    if (codexHome) env.CODEX_HOME = codexHome;
+    env.ACCESS_TOKEN = accessToken;
+    this.workingDirectory = codexHome
+      ? join(codexHome, 'conversations')
+      : await mkdtemp(join(tmpdir(), 'orpheus-conversations-'));
+    await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
+    client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
-
-    // Verified live: initialize's result shape (userAgent/codexHome/platformFamily/platformOs).
-    await client.request('initialize', {
-      clientInfo: { name: 'orpheus', version: '0.0.1' },
+    client.on('notification', (message: { params?: { threadId?: string } }) => {
+      const stream = message.params?.threadId
+        ? this.streams.get(message.params.threadId)
+        : undefined;
+      if (stream) stream.lastActivityAt = Date.now();
     });
+    client.on('turn/started', (p: { threadId: string; turn: { id: string } }) => {
+      const stream = this.streams.get(p.threadId);
+      if (stream) stream.turnId = p.turn.id;
+    });
+    client.on(
+      'item/agentMessage/delta',
+      (p: { threadId: string; delta: string; itemId?: string }) => {
+        this.push(p.threadId, {
+          type: 'delta',
+          text: p.delta,
+          ...(p.itemId ? { itemId: p.itemId } : {}),
+        });
+      },
+    );
+    for (const method of ['item/started', 'item/completed']) {
+      client.on(
+        method,
+        (p: {
+          threadId: string;
+          item: Record<string, unknown>;
+          startedAtMs?: number;
+          completedAtMs?: number;
+        }) => {
+          if (
+            p.item.type === 'agentMessage' &&
+            method === 'item/completed' &&
+            typeof p.item.id === 'string' &&
+            typeof p.item.text === 'string'
+          ) {
+            this.push(p.threadId, { type: 'message', itemId: p.item.id, text: p.item.text });
+            return;
+          }
+          const activity = codexActivity(p.item, p.startedAtMs, p.completedAtMs);
+          if (activity) this.push(p.threadId, { type: 'activity', activity });
+        },
+      );
+    }
+    client.on(
+      'item/commandExecution/outputDelta',
+      (p: { threadId: string; itemId: string; delta: string }) => {
+        this.push(p.threadId, { type: 'activityOutput', itemId: p.itemId, text: p.delta });
+      },
+    );
+    client.on(
+      'turn/completed',
+      (p: { threadId: string; turn: { status: string; error?: { message: string } | null } }) => {
+        this.push(
+          p.threadId,
+          p.turn.status === 'interrupted'
+            ? { type: 'error', message: 'Codex turn interrupted', cancelled: true }
+            : p.turn.status === 'failed'
+              ? { type: 'error', message: p.turn.error?.message ?? 'Codex turn failed' }
+              : { type: 'done' },
+        );
+      },
+    );
+    client.on('disconnected', () => {
+      this.connected = false;
+      for (const call of this.toolCalls.values())
+        call.abort.abort(new Error('Provider disconnected'));
+      this.toolCalls.clear();
+      for (const id of this.streams.keys()) {
+        this.push(id, { type: 'error', message: 'Codex app-server disconnected mid-stream' });
+      }
+    });
+    client.on('serverRequest', (request: ServerRequest) => {
+      void this.handleApproval(request).catch(() => {
+        try {
+          client.rejectRequest(request.id);
+        } catch {
+          /* Process already exited. */
+        }
+      });
+    });
+    try {
+      client.requestTimeoutMs = this.connectionTimeoutMs;
+      this.experimentalApi = true;
+      this.collaborationWarning = undefined;
+      const clientInfo = { name: 'orpheus', title: 'Orpheus', version: '0.0.1' };
+      try {
+        await client.request('initialize', {
+          clientInfo,
+          capabilities: { experimentalApi: true, requestAttestation: false },
+        });
+      } catch (error) {
+        if (!this.isExperimentalRejection(error)) throw error;
+        this.disableExperimentalApi();
+        await client.request('initialize', { clientInfo });
+      }
+      client.notify('initialized');
+      this.connected = true;
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private isExperimentalRejection(error: unknown): boolean {
+    return (
+      error instanceof Error &&
+      /error -3260[02]:/.test(error.message) &&
+      (/requires experimentalApi capability/.test(error.message) ||
+        /[Uu]nsupported experimentalApi capability/.test(error.message))
+    );
+  }
+
+  private disableExperimentalApi(): void {
+    this.experimentalApi = false;
+    this.collaborationWarning =
+      'This Codex runtime does not support experimental collaboration tools. Agent delegation and team-context refresh are unavailable; ordinary chat remains available.';
   }
 
   private requireClient(): JsonRpcClient {
     if (!this.client) throw new Error('CodexAdapter.connect() must succeed before use');
+    this.client.requestTimeoutMs = this.requestTimeoutMs;
     return this.client;
   }
 
-  // Documented (learn.chatgpt.com/docs/app-server), not yet live-verified —
-  // thread/start and turn/start were intentionally not probed live to avoid
-  // invoking the agent during development without the user present.
-  async submitPrompt(threadRef: string | undefined, prompt: string): Promise<SubmitPromptResult> {
-    const client = this.requireClient();
-    let threadId = threadRef;
-    if (!threadId) {
-      const result = await client.request<{ threadId: string }>('thread/start', {});
-      threadId = result.threadId;
-    }
-    await client.request('turn/start', { threadId, prompt });
-    return { threadRef: threadId };
+  private push(threadId: string, event: StreamEvent): void {
+    const stream = this.streams.get(threadId);
+    if (!stream || stream.done) return;
+    stream.queue.push(event);
+    if (event.type === 'done' || event.type === 'error') stream.done = true;
+    stream.wake?.();
   }
 
-  // Notification method names ("turn/output_delta", "turn/completed") are
-  // documented-prose-derived, not live-verified — thread/start+turn/start were
-  // deliberately not probed live (see class doc comment above).
-  async *streamResponse(threadRef: string): AsyncIterable<StreamEvent> {
+  async submitPrompt(
+    threadRef: string | undefined,
+    prompt: string,
+    options?: PromptOptions,
+  ): Promise<SubmitPromptResult> {
     const client = this.requireClient();
-    const queue: StreamEvent[] = [];
-    let resolveNext: (() => void) | undefined;
-    let done = false;
-
-    const push = (event: StreamEvent) => {
-      queue.push(event);
-      resolveNext?.();
+    if (threadRef && this.interruptions.has(threadRef))
+      throw new Error(
+        'The provider has not acknowledged the previous cancellation for this thread',
+      );
+    if (options?.workspaceFree && !this.experimentalApi)
+      throw new Error(
+        'This runtime cannot enforce workspace-free permissions. Select a workspace to continue ordinary chat.',
+      );
+    const catalog = options ? await this.listModels() : undefined;
+    const selectedModel = catalog?.find((model) =>
+      options?.model ? model.model === options.model : model.isDefault,
+    );
+    if (catalog && !selectedModel)
+      throw new Error('Configured model is not present in the Codex catalog; select a model');
+    const model = options?.model ?? selectedModel?.model;
+    const effort = options?.reasoningEffort ?? selectedModel?.defaultReasoningEffort;
+    const approvalPolicy = options?.workspaceFree
+      ? 'never'
+      : (options?.approvalPolicy ?? 'on-request');
+    const networkAccess = options?.networkAccess ?? false;
+    const conversationDirectory =
+      options?.conversationDirectory ??
+      (options?.workspaceFree ? options.cwd : undefined) ??
+      this.workingDirectory!;
+    const cwd = options?.cwd ?? conversationDirectory;
+    const config = {
+      model,
+      developerInstructions: options?.instructions,
+      cwd,
+      modelProvider: 'openai_chatgpt_plan',
+      approvalPolicy,
+      approvalsReviewer: 'user',
+      sandbox: options?.workspaceFree ? undefined : sandboxMode(options?.permissionMode),
+      permissions: options?.workspaceFree ? 'orpheus-conversation' : undefined,
+      config: {
+        'permissions.orpheus-conversation': {
+          filesystem: { ':minimal': 'read', [conversationDirectory]: 'read' },
+          network: { enabled: false },
+        },
+      },
+      // Only advertised when a real handler is wired — never claim a tool we'd reject.
+      dynamicTools: this.onToolCall && this.experimentalApi ? [DELEGATE_TOOL_SPEC] : undefined,
     };
-
-    const onDelta = (params: { threadId: string; delta: string }) => {
-      if (params.threadId === threadRef) push({ type: 'delta', text: params.delta });
-    };
-    const onTurnCompleted = (params: { threadId: string }) => {
-      if (params.threadId === threadRef) {
-        push({ type: 'done' });
-        done = true;
+    let threadId = threadRef;
+    if (!threadId) {
+      let result: { thread: { id: string } };
+      try {
+        result = await client.request('thread/start', config);
+      } catch (error) {
+        if (!config.dynamicTools || !this.isExperimentalRejection(error)) throw error;
+        this.disableExperimentalApi();
+        if (options?.workspaceFree)
+          throw new Error(
+            'This runtime cannot enforce workspace-free permissions; select a workspace for ordinary chat.',
+          );
+        result = await client.request('thread/start', { ...config, dynamicTools: undefined });
       }
-    };
-    const onDisconnected = () => {
-      push({ type: 'error', message: 'Codex app-server disconnected mid-stream' });
-      done = true;
-    };
-
-    client.on('turn/output_delta', onDelta);
-    client.on('turn/completed', onTurnCompleted);
-    client.on('disconnected', onDisconnected);
-
+      threadId = result.thread.id;
+      this.loadedThreads.add(threadId);
+    } else if (!this.loadedThreads.has(threadId)) {
+      const resumeConfig = { ...config, dynamicTools: undefined };
+      await client.request('thread/resume', { threadId, ...resumeConfig });
+      this.loadedThreads.add(threadId);
+    }
+    await options?.onThreadReady?.(threadId);
+    options?.signal?.throwIfAborted();
+    if (this.streams.has(threadId)) throw new Error('This Codex thread already has an active turn');
+    // Subscribe before turn/start: notifications can precede its response.
+    const stream: TurnStream = { queue: [], done: false, lastActivityAt: Date.now() };
+    this.streams.set(threadId, stream);
     try {
-      while (!done || queue.length > 0) {
-        if (queue.length === 0) {
-          await new Promise<void>((resolve) => {
-            resolveNext = resolve;
-          });
-          resolveNext = undefined;
+      // Re-asserted every turn (never silently reuses a stale cwd on an
+      // existing thread — verified field: TurnStartParams.cwd "overrides for
+      // this turn and subsequent turns").
+      const turnParams: Record<string, unknown> = {
+        threadId,
+        input: [{ type: 'text', text: prompt, text_elements: [] }],
+        model,
+        effort,
+        approvalPolicy,
+        approvalsReviewer: 'user',
+        sandboxPolicy: options?.workspaceFree
+          ? undefined
+          : sandboxPolicy(options?.permissionMode, networkAccess, cwd),
+        permissions: options?.workspaceFree ? 'orpheus-conversation' : undefined,
+        cwd,
+      };
+      // Dynamic agent-awareness refresh for an EXISTING thread: only resent
+      // when the roster actually changed since the last turn on this
+      // thread — verified fields: TurnStartParams.additionalContext ("omit
+      // to keep the current set, pass a map to replace it") and
+      // AdditionalContextEntry { value, kind, name? }, kind 'application'
+      // for client-provided informational context (not 'untrusted' input).
+      const teammatesContext = options?.teammatesContext;
+      if (
+        this.experimentalApi &&
+        teammatesContext !== undefined &&
+        teammatesContext !== this.lastSentTeammatesContext.get(threadId)
+      ) {
+        turnParams.additionalContext = {
+          'orpheus-team-roster': { value: teammatesContext, kind: 'application' },
+        };
+      }
+      const result = await client.request<{ turn: { id: string } }>('turn/start', turnParams);
+      if (this.experimentalApi && teammatesContext !== undefined)
+        this.lastSentTeammatesContext.set(threadId, teammatesContext);
+      stream.turnId = result.turn.id;
+      if (options?.signal?.aborted) {
+        await this.cancel(threadId);
+        options.signal.throwIfAborted();
+      }
+      return { threadRef: threadId };
+    } catch (error) {
+      this.streams.delete(threadId);
+      throw error;
+    }
+  }
+
+  async *streamResponse(threadRef: string): AsyncIterable<StreamEvent> {
+    const stream = this.streams.get(threadRef);
+    if (!stream) throw new Error('No active turn for this thread');
+    try {
+      while (!stream.done || stream.queue.length > 0) {
+        if (stream.queue.length === 0) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await new Promise<void>((resolve) => {
+              stream.wake = resolve;
+              const checkInactivity = () => {
+                const waitingForTool = [...this.toolCalls.values()].some(
+                  (call) => call.threadId === threadRef,
+                );
+                const waitingForApproval = [...this.approvals.values()].some(
+                  (request) => (request.params as { threadId?: string })?.threadId === threadRef,
+                );
+                const elapsed = Date.now() - stream.lastActivityAt;
+                if (waitingForTool || waitingForApproval || elapsed < this.inactivityTimeoutMs) {
+                  timer = setTimeout(checkInactivity, this.inactivityTimeoutMs);
+                  return;
+                }
+                this.push(threadRef, {
+                  type: 'error',
+                  message: 'Codex stream inactivity timeout: no provider output received',
+                });
+                void this.cancel(threadRef).catch(() => {});
+              };
+              if (this.inactivityTimeoutMs > 0)
+                timer = setTimeout(checkInactivity, this.inactivityTimeoutMs);
+            });
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
         }
-        const event = queue.shift();
+        stream.wake = undefined;
+        const event = stream.queue.shift();
         if (event) yield event;
       }
     } finally {
-      client.off('turn/output_delta', onDelta);
-      client.off('turn/completed', onTurnCompleted);
-      client.off('disconnected', onDisconnected);
+      this.streams.delete(threadRef);
     }
   }
 
   async cancel(threadRef: string): Promise<void> {
-    await this.requireClient().request('turn/interrupt', { threadId: threadRef });
+    const pending = this.interruptions.get(threadRef);
+    if (pending) return pending;
+    for (const [id, call] of this.toolCalls) {
+      if (call.threadId !== threadRef) continue;
+      call.abort.abort(new Error('Tool call cancelled'));
+      this.requireClient().respond(id, {
+        contentItems: [{ type: 'inputText', text: 'Task cancelled' }],
+        success: false,
+      });
+      this.toolCalls.delete(id);
+    }
+    const turnId = this.streams.get(threadRef)?.turnId;
+    if (!turnId) throw new Error('No active Codex turn to cancel');
+    this.push(threadRef, { type: 'done' });
+    const interrupt = this.requireClient()
+      .request('turn/interrupt', { threadId: threadRef, turnId })
+      .then(() => {});
+    this.interruptions.set(threadRef, interrupt);
+    try {
+      await interrupt;
+    } finally {
+      this.interruptions.delete(threadRef);
+    }
   }
-
   async resumeSession(threadRef: string): Promise<void> {
-    await this.requireClient().request('thread/resume', { threadId: threadRef });
+    await this.requireClient().request('thread/resume', {
+      threadId: threadRef,
+      sandbox: 'read-only',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      modelProvider: 'openai_chatgpt_plan',
+    });
+    this.loadedThreads.add(threadRef);
   }
-
   async requestCompaction(threadRef: string): Promise<void> {
     await this.requireClient().request('thread/compact/start', { threadId: threadRef });
   }
-
-  // Verified live against the real binary (read-only; no account mutation).
   async readQuota(): Promise<QuotaInfo | undefined> {
-    const result = await this.requireClient().request<RateLimitsReadResult>(
-      'account/rateLimits/read',
-      {},
-    );
+    const result = await this.requireClient().request<{
+      rateLimits: { primary: { usedPercent: number; resetsAt: number } | null };
+    }>('account/rateLimits/read', {});
     const primary = result.rateLimits.primary;
-    return { usedPercent: primary.usedPercent, resetsAt: primary.resetsAt, raw: result };
+    return primary
+      ? { usedPercent: primary.usedPercent, resetsAt: primary.resetsAt, raw: result }
+      : undefined;
+  }
+  private async handleApproval(request: ServerRequest): Promise<void> {
+    const client = this.requireClient();
+    if (request.method === 'item/tool/call') {
+      await this.handleDynamicToolCall(request);
+      return;
+    }
+    if (
+      ![
+        'item/commandExecution/requestApproval',
+        'item/fileChange/requestApproval',
+        'item/permissions/requestApproval',
+      ].includes(request.method)
+    ) {
+      client.rejectRequest(request.id);
+      return;
+    }
+    const key = `${typeof request.id}:${request.id}`;
+    this.approvals.set(key, request);
+    try {
+      const selection = await this.approve({
+        method: request.method,
+        params: request.params,
+        options: nativeApprovalOptions(request.method, request.params).map(
+          ({ response: _response, ...option }) => option,
+        ),
+      });
+      if (this.approvals.has(key)) {
+        this.approvals.delete(key);
+        client.respond(
+          request.id,
+          nativeApprovalResponse(request.method, request.params, selection),
+        );
+      }
+    } finally {
+      this.approvals.delete(key);
+    }
+  }
+  /**
+   * `item/tool/call`'s params shape (`DynamicToolCallParams`, verified):
+   * `{threadId, turnId, callId, namespace, tool, arguments}`. Fails closed
+   * (an error result, never a silent success) when no handler is wired or
+   * the handler itself rejects — agent-initiated delegation never succeeds
+   * by default.
+   */
+  private async handleDynamicToolCall(request: ServerRequest): Promise<void> {
+    const client = this.requireClient();
+    const params = request.params as {
+      threadId: string;
+      tool: string;
+      namespace: string | null;
+      arguments: unknown;
+    };
+    if (!this.onToolCall) {
+      client.respond(request.id, {
+        contentItems: [{ type: 'inputText', text: 'No tool handler is configured' }],
+        success: false,
+      });
+      return;
+    }
+    const abort = new AbortController();
+    this.toolCalls.set(request.id, { threadId: params.threadId, abort });
+    try {
+      const outcome = await this.onToolCall({
+        tool: params.tool,
+        namespace: params.namespace,
+        arguments: params.arguments,
+        threadId: params.threadId,
+        signal: abort.signal,
+      });
+      if (!this.toolCalls.has(request.id)) return;
+      if (outcome.success) {
+        client.respond(request.id, {
+          contentItems: [{ type: 'inputText', text: outcome.text ?? '' }],
+          success: true,
+        });
+      } else {
+        client.respond(request.id, {
+          contentItems: [{ type: 'inputText', text: outcome.error ?? 'Tool call failed' }],
+          success: false,
+        });
+      }
+    } catch (error) {
+      if (this.toolCalls.has(request.id))
+        client.respond(request.id, {
+          contentItems: [{ type: 'inputText', text: (error as Error).message }],
+          success: false,
+        });
+    } finally {
+      this.toolCalls.delete(request.id);
+      const stream = this.streams.get(params.threadId);
+      if (stream) stream.lastActivityAt = Date.now();
+    }
   }
 
-  // docs/provider-capabilities.md names "three approval-request RPCs" without exact
-  // method names; this one method name is an unverified placeholder pending the
-  // real-provider test tier (or a live approval-flow probe with the user present).
   async resolvePermissionRequest(requestId: string, decision: 'approve' | 'deny'): Promise<void> {
-    await this.requireClient().request('permission/respond', { requestId, decision });
+    const request = this.approvals.get(requestId);
+    if (!request) throw new Error('Unknown or completed Codex approval request');
+    this.approvals.delete(requestId);
+    this.requireClient().respond(
+      request.id,
+      nativeApprovalResponse(request.method, request.params, decision),
+    );
   }
-
-  /** Verified live against the real binary (read-only). Not part of the core contract yet. */
-  async readAccount(): Promise<AccountReadResult> {
-    return this.requireClient().request<AccountReadResult>('account/read', {});
+  async listModels(): Promise<CodexModel[]> {
+    const models: CodexModel[] = [];
+    let cursor: string | null = null;
+    do {
+      const result: { data: CodexModel[]; nextCursor: string | null } =
+        await this.requireClient().request('model/list', { cursor });
+      models.push(...result.data);
+      cursor = result.nextCursor;
+    } while (cursor);
+    return models;
   }
-
+  async readAccount(): Promise<unknown> {
+    return this.requireClient().request('account/read', {});
+  }
   dispose(): void {
+    for (const id of this.streams.keys())
+      this.push(id, { type: 'error', message: 'Codex connection closed' });
+    this.connected = false;
+    for (const call of this.toolCalls.values()) call.abort.abort(new Error('Connection closed'));
+    this.toolCalls.clear();
     this.client?.dispose();
+    this.client = undefined;
+    this.loadedThreads.clear();
+    this.interruptions.clear();
+    this.approvals.clear();
+    this.lastSentTeammatesContext.clear();
   }
 }

@@ -1,5 +1,6 @@
-import { mkdir, readFile, writeFile, readdir, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readFile, writeFile, readdir, rm, rename } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, join, isAbsolute } from 'node:path';
 import type { Storage } from './storage.types.ts';
 
 export class FileStorage implements Storage {
@@ -10,6 +11,11 @@ export class FileStorage implements Storage {
   }
 
   private pathFor(key: string): string {
+    if (
+      isAbsolute(key) ||
+      key.split(/[\\/]/).some((part) => !part || part === '.' || part === '..')
+    )
+      throw new Error('Storage key cannot leave its entity namespace');
     return join(this.baseDir, `${key}.json`);
   }
 
@@ -26,7 +32,13 @@ export class FileStorage implements Storage {
   async write<T>(key: string, value: T): Promise<void> {
     const path = this.pathFor(key);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify(value, null, 2), 'utf8');
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(value, null, 2), 'utf8');
+      await rename(temporary, path);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 
   async list(prefix: string): Promise<string[]> {

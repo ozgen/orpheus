@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { SecretStore } from './secretStore.types.ts';
 import type { CodexTokens } from '../providers/codex/codexAuth.ts';
 
@@ -10,6 +11,19 @@ export class CodexCredentialStore {
 
   constructor(secrets: SecretStore) {
     this.secrets = secrets;
+  }
+
+  private hostId: Promise<string> | undefined;
+
+  getHostId(): Promise<string> {
+    this.hostId ??= (async () => {
+      const existing = await this.secrets.get('orpheus.codex.hostId');
+      if (existing) return existing;
+      const id = `urn:uuid:${randomUUID()}`;
+      await this.secrets.store('orpheus.codex.hostId', id);
+      return id;
+    })();
+    return this.hostId;
   }
 
   private keyFor(accountId: string): string {

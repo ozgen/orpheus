@@ -1,0 +1,264 @@
+(function () {
+  const vscode = acquireVsCodeApi();
+  const byId = (id) => document.getElementById(id);
+
+  let currentState = { accounts: [], agents: [], modelsByAccount: {} };
+  let editingId = null; // null => creating a new agent
+
+  function isAliasTaken(agents, alias, excludingId) {
+    return agents.some((a) => a.id !== excludingId && a.alias === alias);
+  }
+
+  // --- Tabs ---------------------------------------------------------
+  function showSection(name) {
+    for (const tab of document.querySelectorAll('.tab')) {
+      tab.classList.toggle('active', tab.dataset.section === name);
+    }
+    byId('section-agents').hidden = name !== 'agents';
+    byId('section-accounts').hidden = name !== 'accounts';
+  }
+  for (const tab of document.querySelectorAll('.tab')) {
+    tab.addEventListener('click', () => showSection(tab.dataset.section));
+  }
+
+  // --- Agents ---------------------------------------------------------
+  function accountLabel(accountId) {
+    return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Unknown account';
+  }
+
+  function renderAgentsList() {
+    const list = byId('agents-list');
+    list.replaceChildren();
+    byId('agents-empty').hidden = currentState.agents.length > 0;
+    for (const agent of currentState.agents) {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = agent.displayName
+        ? `${agent.displayName} (@${agent.alias})`
+        : `@${agent.alias}`;
+      const subtitle = document.createElement('span');
+      subtitle.className = 'subtitle';
+      subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}`;
+      meta.append(title, subtitle);
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const editBtn = document.createElement('button');
+      editBtn.className = 'secondary';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', () => openAgentForm(agent));
+      const dupBtn = document.createElement('button');
+      dupBtn.className = 'secondary';
+      dupBtn.textContent = 'Duplicate';
+      dupBtn.addEventListener('click', () =>
+        vscode.postMessage({ type: 'duplicateAgent', id: agent.id }),
+      );
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger';
+      delBtn.textContent = 'Delete';
+      // Confirmation happens host-side (native showWarningMessage) — VS Code
+      // webviews disable window.confirm()'s dialog, so it can't be trusted here.
+      delBtn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'deleteAgent', id: agent.id });
+      });
+      actions.append(editBtn, dupBtn, delBtn);
+
+      card.append(meta, actions);
+      list.appendChild(card);
+    }
+  }
+
+  function populateAccountOptions() {
+    const select = byId('agent-accountId');
+    const previous = select.value;
+    select.replaceChildren();
+    for (const account of currentState.accounts) {
+      const option = document.createElement('option');
+      option.value = account.id;
+      option.textContent = account.label;
+      select.appendChild(option);
+    }
+    if (currentState.accounts.some((a) => a.id === previous)) select.value = previous;
+  }
+
+  function populateModelOptions(accountId, selectedModel, selectedEffort) {
+    const models = currentState.modelsByAccount[accountId] || [];
+    const modelSelect = byId('agent-model');
+    modelSelect.replaceChildren(new Option('Provider default', ''));
+    for (const model of models) {
+      modelSelect.appendChild(new Option(model.displayName, model.model));
+    }
+    modelSelect.value = selectedModel || '';
+
+    const effortSelect = byId('agent-reasoningEffort');
+    effortSelect.replaceChildren(new Option('Provider default', ''));
+    const current = models.find((m) => m.model === selectedModel);
+    for (const option of current?.supportedReasoningEfforts || []) {
+      effortSelect.appendChild(new Option(option.reasoningEffort, option.reasoningEffort));
+    }
+    effortSelect.value = selectedEffort || '';
+
+    if (!currentState.modelsByAccount[accountId] && accountId) {
+      vscode.postMessage({ type: 'loadModels', accountId });
+    }
+  }
+
+  function openAgentForm(agent) {
+    editingId = agent ? agent.id : null;
+    byId('agent-form-title').textContent = agent ? `Edit @${agent.alias}` : 'New agent';
+    byId('agent-alias').value = agent?.alias || '';
+    byId('agent-displayName').value = agent?.displayName || '';
+    byId('agent-role').value = agent?.role || '';
+    byId('agent-instructions').value = agent?.instructions || '';
+    byId('agent-permissionMode').value = agent?.permissionMode || '';
+    byId('agent-approvalPolicy').value = agent?.approvalPolicy || '';
+    byId('agent-executionTimeoutSeconds').value = agent?.executionTimeoutSeconds ?? '';
+    byId('agent-networkAccess').checked = Boolean(agent?.networkAccess);
+    byId('agent-delegationAuthorization').value = agent?.delegationAuthorization || '';
+    populateAccountOptions();
+    byId('agent-accountId').value = agent?.accountId || currentState.accounts[0]?.id || '';
+    populateModelOptions(byId('agent-accountId').value, agent?.model, agent?.reasoningEffort);
+    byId('agent-duplicate').hidden = !agent;
+    byId('agent-delete').hidden = !agent;
+    byId('agent-form-error').hidden = true;
+    byId('agent-form').hidden = false;
+  }
+
+  byId('agent-new').addEventListener('click', () => openAgentForm(null));
+  byId('agent-cancel').addEventListener('click', () => {
+    byId('agent-form').hidden = true;
+  });
+  byId('agent-accountId').addEventListener('change', (event) => {
+    populateModelOptions(event.target.value, undefined, undefined);
+  });
+  byId('agent-duplicate').addEventListener('click', () => {
+    if (editingId) vscode.postMessage({ type: 'duplicateAgent', id: editingId });
+    byId('agent-form').hidden = true;
+  });
+  byId('agent-delete').addEventListener('click', () => {
+    if (editingId) {
+      vscode.postMessage({ type: 'deleteAgent', id: editingId });
+      byId('agent-form').hidden = true;
+    }
+  });
+  byId('agent-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const alias = byId('agent-alias').value.trim();
+    const accountId = byId('agent-accountId').value;
+    const errorEl = byId('agent-form-error');
+    if (!alias || !accountId) {
+      errorEl.textContent = 'Alias and account are required.';
+      errorEl.hidden = false;
+      return;
+    }
+    if (isAliasTaken(currentState.agents, alias, editingId || undefined)) {
+      errorEl.textContent = `Alias "${alias}" is already in use.`;
+      errorEl.hidden = false;
+      return;
+    }
+    const agent = {
+      id: editingId || undefined,
+      alias,
+      displayName: byId('agent-displayName').value.trim() || undefined,
+      role: byId('agent-role').value.trim() || undefined,
+      accountId,
+      provider: 'codex',
+      instructions: byId('agent-instructions').value.trim() || undefined,
+      model: byId('agent-model').value || undefined,
+      reasoningEffort: byId('agent-reasoningEffort').value || undefined,
+      permissionMode: byId('agent-permissionMode').value || undefined,
+      approvalPolicy: byId('agent-approvalPolicy').value || undefined,
+      networkAccess: byId('agent-networkAccess').checked,
+      executionTimeoutSeconds:
+        byId('agent-executionTimeoutSeconds').value === ''
+          ? undefined
+          : Number(byId('agent-executionTimeoutSeconds').value),
+      delegationAuthorization: byId('agent-delegationAuthorization').value || undefined,
+    };
+    vscode.postMessage(editingId ? { type: 'updateAgent', agent } : { type: 'createAgent', agent });
+  });
+
+  // --- Accounts ---------------------------------------------------------
+  function renderAccountsList() {
+    const list = byId('accounts-list');
+    list.replaceChildren();
+    byId('accounts-empty').hidden = currentState.accounts.length > 0;
+    for (const account of currentState.accounts) {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = account.label;
+      const subtitle = document.createElement('span');
+      subtitle.className = 'subtitle';
+      const quota = account.quota ? ` · ${Math.round(account.quota.usedPercent)}% used` : '';
+      subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)${quota}`;
+      meta.append(title, subtitle);
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const renameBtn = document.createElement('button');
+      renameBtn.className = 'secondary';
+      renameBtn.textContent = 'Rename';
+      // Prompted host-side (native showInputBox) — VS Code webviews disable
+      // window.prompt() (it returns null immediately), which was the real
+      // cause of "Rename does not work."
+      renameBtn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'renameAccount', id: account.id });
+      });
+      const reauthBtn = document.createElement('button');
+      reauthBtn.className = 'secondary';
+      reauthBtn.textContent = 'Reauthenticate';
+      reauthBtn.addEventListener('click', () =>
+        vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
+      );
+      const disconnectBtn = document.createElement('button');
+      disconnectBtn.className = 'danger';
+      disconnectBtn.textContent = 'Disconnect';
+      disconnectBtn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'disconnectAccount', id: account.id });
+      });
+      actions.append(renameBtn, reauthBtn, disconnectBtn);
+
+      card.append(meta, actions);
+      list.appendChild(card);
+    }
+  }
+  byId('account-new').addEventListener('click', () =>
+    vscode.postMessage({ type: 'createAccount' }),
+  );
+
+  // --- Host messages ---------------------------------------------------------
+  function render() {
+    byId('error').textContent = currentState.error || '';
+    byId('error').hidden = !currentState.error;
+    renderAgentsList();
+    renderAccountsList();
+    if (!byId('agent-form').hidden) {
+      populateModelOptions(
+        byId('agent-accountId').value,
+        byId('agent-model').value,
+        byId('agent-reasoningEffort').value,
+      );
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.data?.type === 'agentSaved') byId('agent-form').hidden = true;
+    if (event.data?.type === 'state') {
+      currentState = event.data.state;
+      render();
+    }
+  });
+
+  showSection(document.body.dataset.initialSection || 'agents');
+  vscode.postMessage({ type: 'ready' });
+})();

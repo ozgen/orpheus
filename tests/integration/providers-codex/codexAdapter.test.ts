@@ -69,10 +69,13 @@ test('readQuota normalizes the primary rate-limit window', async () => {
   }
 });
 
-test('resolvePermissionRequest round-trips without throwing', async () => {
+test('resolvePermissionRequest rejects unknown approval IDs', async () => {
   const adapter = await createConnectedAdapter();
   try {
-    await assert.doesNotReject(() => adapter.resolvePermissionRequest('req-1', 'approve'));
+    await assert.rejects(
+      () => adapter.resolvePermissionRequest('req-1', 'approve'),
+      /Unknown or completed/,
+    );
   } finally {
     adapter.dispose();
   }
@@ -84,6 +87,442 @@ test('concurrent threads on one adapter instance stay independent', async () => 
     const first = await adapter.submitPrompt(undefined, 'first');
     const second = await adapter.submitPrompt(undefined, 'second');
     assert.notEqual(first.threadRef, second.threadRef);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+for (const accepted of [true, false]) {
+  test(`server command approval preserves numeric ID and responds ${accepted ? 'accept' : 'decline'}`, async () => {
+    const adapter = new CodexAdapter(
+      () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+      async () => accepted,
+    );
+    try {
+      await adapter.connect({ accessToken: 'test' });
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        'approval:item/commandExecution/requestApproval',
+      );
+      const events = [];
+      for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+      assert.deepEqual(events, [
+        { type: 'delta', text: JSON.stringify({ decision: accepted ? 'accept' : 'decline' }) },
+        { type: 'done' },
+      ]);
+    } finally {
+      adapter.dispose();
+    }
+  });
+}
+
+test('denied permission profiles return the protocol-defined empty turn-scoped grant', async () => {
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    async (request) => {
+      assert.ok(request.options?.some((option) => option.id === 'grant-turn'));
+      assert.ok(request.options?.some((option) => option.id === 'grant-session'));
+      return false;
+    },
+  );
+  try {
+    await adapter.connect({ accessToken: 'test' });
+    const { threadRef } = await adapter.submitPrompt(
+      undefined,
+      'approval:item/permissions/requestApproval',
+    );
+    const events = [];
+    for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+    assert.deepEqual(events[0], {
+      type: 'delta',
+      text: JSON.stringify({ permissions: {}, scope: 'turn' }),
+    });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('the pinned real binary initializes with isolated SIWC configuration (no inference)', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-handshake-'));
+  const adapter = new CodexAdapter();
+  try {
+    await adapter.connect({ accessToken: 'invalid-test-token-no-inference', codexHome: home });
+    assert.equal(adapter.isConnected, true);
+    const account = (await adapter.readAccount()) as { account: unknown };
+    assert.equal(account.account, null);
+  } finally {
+    adapter.dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('agent configuration and explicit native security settings reach the wire', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { threadRef } = await adapter.submitPrompt(undefined, 'inspect', {
+      model: 'fake-model',
+      reasoningEffort: 'medium',
+      instructions: 'Review changes',
+      cwd: '/workspace',
+    });
+    let output = '';
+    for await (const event of adapter.streamResponse(threadRef))
+      if (event.type === 'delta') output += event.text;
+    const sent = JSON.parse(output);
+    assert.equal(sent.thread.model, 'fake-model');
+    assert.equal(sent.thread.developerInstructions, 'Review changes');
+    assert.equal(sent.thread.cwd, '/workspace');
+    assert.equal(sent.thread.sandbox, 'read-only');
+    assert.equal(sent.thread.approvalPolicy, 'on-request');
+    assert.equal(sent.thread.approvalsReviewer, 'user');
+    assert.equal(sent.thread.modelProvider, 'openai_chatgpt_plan');
+    assert.equal(sent.turn.effort, 'medium');
+    assert.deepEqual(sent.turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+    assert.deepEqual(sent.turn.input, [{ type: 'text', text: 'inspect', text_elements: [] }]);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+async function inspectSentConfig(
+  adapter: CodexAdapter,
+  threadRef: string | undefined,
+  options: Parameters<CodexAdapter['submitPrompt']>[2],
+): Promise<{
+  threadRef: string;
+  sent: { thread: Record<string, unknown>; turn: Record<string, unknown> };
+}> {
+  const result = await adapter.submitPrompt(threadRef, 'inspect', options);
+  let output = '';
+  for await (const event of adapter.streamResponse(result.threadRef))
+    if (event.type === 'delta') output += event.text;
+  return { threadRef: result.threadRef, sent: JSON.parse(output) };
+}
+
+test('a configured workspaceWrite permission mode sends the real verified sandbox/approval shapes', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      permissionMode: 'workspaceWrite',
+      approvalPolicy: 'never',
+      networkAccess: true,
+      cwd: '/workspace',
+    });
+    assert.equal(sent.thread.sandbox, 'workspace-write');
+    assert.equal(sent.thread.approvalPolicy, 'never');
+    assert.equal(sent.turn.approvalPolicy, 'never');
+    assert.deepEqual(sent.turn.sandboxPolicy, {
+      type: 'workspaceWrite',
+      writableRoots: ['/workspace'],
+      networkAccess: true,
+      excludeTmpdirEnvVar: false,
+      excludeSlashTmp: false,
+    });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('networkAccess is independent of permissionMode — workspaceWrite never implies network on its own', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      permissionMode: 'workspaceWrite',
+      cwd: '/workspace',
+    });
+    assert.deepEqual(sent.turn.sandboxPolicy, {
+      type: 'workspaceWrite',
+      writableRoots: ['/workspace'],
+      networkAccess: false,
+      excludeTmpdirEnvVar: false,
+      excludeSlashTmp: false,
+    });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test("a second turn on an already-loaded thread sends the agent's CURRENT config, never a stale one from the first turn", async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const first = await inspectSentConfig(adapter, undefined, { permissionMode: 'workspaceWrite' });
+    const second = await inspectSentConfig(adapter, first.threadRef, {
+      permissionMode: 'readOnly',
+    });
+    assert.deepEqual(second.sent.turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('turn/start sends cwd, and a changed cwd on an existing thread is sent on the next turn — never silently reused', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const first = await inspectSentConfig(adapter, undefined, { cwd: '/repo-a' });
+    assert.equal(first.sent.turn.cwd, '/repo-a');
+    const second = await inspectSentConfig(adapter, first.threadRef, { cwd: '/repo-b' });
+    assert.equal(second.sent.turn.cwd, '/repo-b');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('additionalContext (dynamic agent awareness) is sent only when the team roster actually changed since the last turn on that thread', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const first = await inspectSentConfig(adapter, undefined, {
+      teammatesContext: 'Teammates: @reviewer',
+    });
+    assert.deepEqual(first.sent.turn.additionalContext, {
+      'orpheus-team-roster': { value: 'Teammates: @reviewer', kind: 'application' },
+    });
+
+    const second = await inspectSentConfig(adapter, first.threadRef, {
+      teammatesContext: 'Teammates: @reviewer',
+    });
+    assert.equal(second.sent.turn.additionalContext, undefined);
+
+    const third = await inspectSentConfig(adapter, first.threadRef, {
+      teammatesContext: 'Teammates: @reviewer, @qa',
+    });
+    assert.deepEqual(third.sent.turn.additionalContext, {
+      'orpheus-team-roster': { value: 'Teammates: @reviewer, @qa', kind: 'application' },
+    });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('dynamicTools is only advertised on thread/start when a tool handler is actually configured', async () => {
+  const withoutHandler = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(withoutHandler, undefined, {});
+    assert.equal(sent.thread.dynamicTools, undefined);
+  } finally {
+    withoutHandler.dispose();
+  }
+});
+
+test('a registered dynamic tool call invokes onToolCall and relays its result back to the server', async () => {
+  const calls: unknown[] = [];
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    async (call) => {
+      calls.push(call);
+      return { success: true, text: 'Delegated response text' };
+    },
+  );
+  try {
+    await adapter.connect({ accessToken: 'test' });
+    const { threadRef } = await adapter.submitPrompt(undefined, 'toolcall:delegate_to_agent');
+    const events = [];
+    for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+    assert.deepEqual(events[0], {
+      type: 'delta',
+      text: JSON.stringify({
+        contentItems: [{ type: 'inputText', text: 'Delegated response text' }],
+        success: true,
+      }),
+    });
+    assert.equal(calls.length, 1);
+    const { signal, ...called } = calls[0] as Record<string, unknown>;
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual(called, {
+      tool: 'delegate_to_agent',
+      namespace: null,
+      arguments: { alias: 'reviewer', task: 'Check this' },
+      threadId: threadRef,
+    });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('a tool call without any onToolCall handler fails closed, never silently succeeds', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { threadRef } = await adapter.submitPrompt(undefined, 'toolcall:delegate_to_agent');
+    const events = [];
+    for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+    const parsed = JSON.parse((events[0] as { text: string }).text) as {
+      success: boolean;
+      contentItems: { text: string }[];
+    };
+    assert.equal(parsed.success, false);
+    assert.match(parsed.contentItems[0].text, /No tool handler/);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('unsupported experimental capability preserves ordinary chat and reports collaboration unavailable', async () => {
+  const adapter = new CodexAdapter(
+    () => ({
+      command: process.execPath,
+      args: ['--experimental-strip-types', fixturePath, '--reject-experimental'],
+    }),
+    undefined,
+    async () => ({ success: true, text: 'unused' }),
+  );
+  try {
+    await adapter.connect({ accessToken: 'test' });
+    const { sent } = await inspectSentConfig(adapter, undefined, { teammatesContext: 'Roster' });
+    assert.equal(sent.thread.dynamicTools, undefined);
+    assert.equal(sent.turn.additionalContext, undefined);
+    assert.match(adapter.collaborationWarning ?? '', /unavailable/);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('a dynamic tool can submit an independent turn on the same client without blocking dispatch', async () => {
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    async () => {
+      const child = await adapter.submitPrompt(undefined, 'child');
+      let text = '';
+      for await (const event of adapter.streamResponse(child.threadRef))
+        if (event.type === 'delta') text += event.text;
+      return { success: true, text };
+    },
+  );
+  try {
+    await adapter.connect({ accessToken: 'test' });
+    const parent = await adapter.submitPrompt(undefined, 'toolcall:delegate_to_agent');
+    const events = [];
+    for await (const event of adapter.streamResponse(parent.threadRef)) events.push(event);
+    const result = JSON.parse((events[0] as { text: string }).text);
+    assert.equal(result.contentItems[0].text, 'Hello from fake app-server');
+    assert.equal(result.success, true);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('workspace-free turns use a native restricted profile and forbid approval escalation', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      cwd: '/managed/conversation',
+      workspaceFree: true,
+      permissionMode: 'workspaceWrite',
+      networkAccess: true,
+    });
+    assert.equal(sent.thread.sandbox, undefined);
+    assert.equal(sent.thread.permissions, 'orpheus-conversation');
+    assert.equal(sent.turn.permissions, 'orpheus-conversation');
+    assert.equal(sent.turn.sandboxPolicy, undefined);
+    assert.equal(sent.turn.approvalPolicy, 'never');
+    assert.deepEqual(
+      (sent.thread.config as Record<string, unknown>)['permissions.orpheus-conversation'],
+      {
+        filesystem: { ':minimal': 'read', '/managed/conversation': 'read' },
+        network: { enabled: false },
+      },
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('configured inactivity timeout terminates a stalled stream without a task execution deadline', async () => {
+  const adapter = await createConnectedAdapter();
+  adapter.inactivityTimeoutMs = 20;
+  try {
+    const result = await adapter.submitPrompt(undefined, 'stall');
+    const events = [];
+    for await (const event of adapter.streamResponse(result.threadRef)) events.push(event);
+    assert.equal(events[0].type, 'error');
+    assert.match((events[0] as { message: string }).message, /inactivity timeout/);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('native message IDs and command lifecycle/output survive the stream without ending it early', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { applyResponseEvent, responseText } =
+      await import('../../../src/sessions/responseParts.ts');
+    const { threadRef } = await adapter.submitPrompt(undefined, 'presentation');
+    let parts: import('../../../src/providers/provider.contract.ts').ResponsePart[] = [];
+    for await (const event of adapter.streamResponse(threadRef))
+      parts = applyResponseEvent(parts, event);
+    assert.equal(responseText(parts), 'First paragraph.\n\nSecond paragraph.');
+    assert.deepEqual(
+      parts.map((part) => part.id),
+      ['message-1', 'command-1', 'message-2'],
+    );
+    const activity = parts[1];
+    assert.equal(activity.type, 'activity');
+    if (activity.type === 'activity') {
+      assert.equal(activity.status, 'completed');
+      assert.equal(activity.output, 'Tests passed');
+      assert.equal(activity.durationMs, 400);
+    }
+  } finally {
+    adapter.dispose();
+  }
+});
+
+for (const selection of ['acceptForSession', 'cancel', 'grant-session-reviewed']) {
+  test(`native approval selection ${selection} preserves the correct response envelope`, async () => {
+    const adapter = new CodexAdapter(
+      () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+      async () => selection,
+    );
+    try {
+      await adapter.connect({ accessToken: 'test' });
+      const permission = selection.startsWith('grant-');
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        permission
+          ? 'approval:item/permissions/requestApproval'
+          : 'approval:item/commandExecution/requestApproval',
+      );
+      let text = '';
+      for await (const event of adapter.streamResponse(threadRef))
+        if (event.type === 'delta') text += event.text;
+      assert.deepEqual(
+        JSON.parse(text),
+        permission
+          ? {
+              permissions: { network: { enabled: true } },
+              scope: 'session',
+              strictAutoReview: true,
+            }
+          : { decision: selection },
+      );
+    } finally {
+      adapter.dispose();
+    }
+  });
+}
+
+test('full access uses the pinned native schema while preserving the explicit approval policy', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      cwd: '/repo',
+      permissionMode: 'dangerFullAccess',
+      approvalPolicy: 'on-request',
+    });
+    assert.equal(sent.thread.sandbox, 'danger-full-access');
+    assert.deepEqual(sent.turn.sandboxPolicy, { type: 'dangerFullAccess' });
+    assert.equal(sent.turn.approvalPolicy, 'on-request');
+    const { sent: restricted } = await inspectSentConfig(adapter, undefined, {
+      cwd: '/managed',
+      permissionMode: 'dangerFullAccess',
+      workspaceFree: true,
+    });
+    assert.equal(restricted.turn.permissions, 'orpheus-conversation');
+    assert.equal(restricted.turn.approvalPolicy, 'never');
+    assert.equal(restricted.turn.sandboxPolicy, undefined);
   } finally {
     adapter.dispose();
   }

@@ -2,9 +2,446 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Compact composer permissions and reusable content (current)
+
+The maintainer reported the previous UI functional but visually noisy. This pass
+refines that UI in place and adds no dependency, framework or provider upgrade.
+
+### Changes
+
+- A compact shield selector sits beside the agent selector. Its visible mode,
+  tooltip and accessible label reflect the selected agent's effective permissions,
+  network setting and whether settings come from agent defaults or this conversation.
+  The redundant permission line below the composer is removed.
+- Session overrides persist in `Session.agentPermissions`, keyed by logical agent ID.
+  They apply independently to direct and delegated turns and survive reopening.
+  “Use agent defaults” clears only that agent's override. The composer never writes
+  Agent records. Workspace-free native restrictions still take precedence.
+- The selector offers only the pinned Codex modes and existing supported string
+  approval policies. Full access uses the generated `danger-full-access` /
+  `dangerFullAccess` shapes and requires explicit confirmation of filesystem and
+  network risks. It leaves approval policy unchanged, never resolves pending
+  approvals, and cannot override native managed restrictions. This native mapping
+  is schema/fixture verified; no unsandboxed command was run during verification.
+- Approval labels are concise. Complete commands, context and proposed persistent
+  command/network rules remain inspectable in expandable sections. The exact
+  native response payload and independent request identity are preserved. No rule
+  is saved or permission escalated by merely opening the UI.
+- Consecutive activity shares a collapsible group; activity with a pending approval
+  stays exposed beside its request. Native read/search/list/delegation descriptions
+  are used where available. Completed status labels and per-item running timers
+  are reduced; known durations remain in expanded details. Header/composer spacing
+  is tighter and the permission control participates in the narrow-width layout.
+- Every fenced block retains a Copy button, including commit messages, commands,
+  configuration and Markdown documentation. It copies raw block content only.
+  Every finished agent response has a compact Copy response action that uses its
+  original stored Markdown, including fences and complete link targets.
+- Clipboard writes go through `vscode.env.clipboard.writeText`. A correlated success
+  acknowledgement triggers a temporary “Copied” state and live-region announcement.
+  Failed writes never show success. Controls remain keyboard accessible, gain
+  hover/focus visibility, and preserve pointer text selection. Copying never submits
+  a prompt or executes a command. Unchanged message parts retain their DOM nodes
+  when a task finishes, protecting selection and existing file links.
+
+### Verification
+
+- Compile, typecheck, lint, formatting, tests and packaging pass.
+- **184 tests passed, 1 gated live-provider test skipped** (185 total).
+- Regression coverage includes session/default isolation and reload, full-access
+  consent, workspace-free restrictions, exact native approval payloads, complete
+  rule details, grouped activity and per-agent shield display.
+- Clipboard regressions cover supported VS Code API calls, exact raw-code/original
+  Markdown payloads, invalid messages, delayed acknowledgement, failure, temporary
+  confirmation, keyboard-ready controls and retained links. DOM/host fixtures are
+  not a live VS Code clipboard or visual-layout test.
+- Verified VSIX: 64 files, about 139.61 MB, including the shield, response-copy actions
+  and generated Markdown bundle. Runtime dependencies are unchanged.
+
+### Manual F5 acceptance checklist — refinement
+
+- [ ] Switch between two agents with different defaults. Confirm the shield's mode
+      and tooltip follow the selected agent; no redundant permission line remains.
+- [ ] Change one agent's conversation mode/policy, switch agents and conversations,
+      and reopen. Confirm isolation/persistence and unchanged management defaults.
+- [ ] Use “Use agent defaults”; confirm only the selected override is removed.
+- [ ] Select Full access, read the risk confirmation and cancel. Confirm no change.
+      If explicitly enabling it, confirm the approval policy remains unchanged;
+      managed restrictions and pending approval decisions remain independent.
+- [ ] Inspect a long command, execution context and proposed persistent rule before
+      selecting a concise numbered option. Exercise simultaneous independent requests.
+- [ ] Confirm related activity groups collapse and pending requests stay visible;
+      check useful descriptions and the reduced timer/label noise.
+- [ ] Copy a commit-message, shell, configuration and documentation code block.
+      Paste into an editor and verify raw contents without fences/language labels.
+- [ ] Copy a finished response and verify its original Markdown, including full
+      file-link targets. Confirm success appears temporarily only after copying.
+- [ ] Tab to code/response actions and activate with the keyboard. Check hover/focus
+      visibility, existing text selection, file links and narrow sidebar widths.
+
+## Chat presentation and native approval options (previous milestone)
+
+The maintainer's manual F5 test confirmed basic Codex chat, repository context,
+file modification, logical-agent switching and native approval requests before
+this presentation increment. That baseline is preserved. The new presentation
+has automated coverage but still needs the F5 checks below.
+
+### Implemented
+
+- Compact, numbered approval choices render directly after the matching execution
+  item. No top-of-conversation yellow approval container remains. Agent alias,
+  action, directory, reason and expandable native context accompany each request.
+  Long commands use a preview and expandable, copyable code block. Request IDs
+  stay independent, including several requests for one provider item.
+- Native v2 command choices honor `availableDecisions` when supplied and otherwise
+  use schema-defined decisions and actual proposed amendments. File-change
+  approval supports its four native decisions. Permission-profile requests offer
+  turn/session scope, optional strict review and denial using the pinned response
+  schema. The webview sends opaque option IDs; host and adapter validate choices.
+  Closing/cancelling/disconnecting denies pending requests. Workspace Trust and
+  workspace-free restrictions still gate approval; native enforcement remains.
+- The user explicitly approved **marked 18.4.1**, MIT, with zero runtime dependencies.
+  Only its lexer is used. An allowlisted DOM renderer supports headings, paragraphs,
+  nested lists, tables, emphasis, inline/fenced code, copy buttons and lightweight
+  lexical highlighting for common languages. HTML remains inert text; model HTML
+  is never inserted. Remote images and non-HTTP(S) external links are not activated.
+  The existing CSP is retained. The locally bundled browser script is generated by
+  compile/watch and its full third-party license is included in the VSIX notices.
+- File references show concise filenames and line numbers. Clicks go through a
+  host handler that resolves the current session's workspace, checks real paths
+  (including symlink escapes), and opens the file with a VS Code line/column
+  selection. It never dispatches model-supplied command URIs.
+- Provider message-item IDs preserve separate response segments with paragraph
+  boundaries. Command/tool lifecycle, output and timing events become ordered,
+  persisted response parts; history and restart recovery retain those parts.
+  Native durations/statuses are shown when available. Running elapsed time comes
+  from known timestamps; no percentage progress is fabricated.
+- User messages have a subtle themed background with the same horizontal content
+  inset as agent replies. Logical aliases persist with new task/history records.
+  Execution details retain their collapsed/expanded state during streaming, and
+  readers who scroll up keep their position. The compact composer uses responsive
+  controls while retaining workspace and effective-permission information.
+
+### Verification
+
+Focused renderer, host, approval, streaming and persistence tests run without live
+inference. DOM-contract tests assert inert HTML/unsafe URLs, Markdown structure,
+copy payloads, numbered independent approvals, item placement, retained expansion,
+scroll position and host file/line opening. These fixtures are not a real browser
+or VS Code Extension Host.
+
+- `npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check`,
+  `npm test` and `npm run package` pass.
+- Full suite: **172 passed, 1 gated live-provider test skipped** (173 total).
+  Native no-inference checks remain part of the suite; no live inference ran here.
+- VSIX verified: 64 files, about 139.6 MB, including the generated local Markdown
+  bundle, chat assets, full marked notice and the executable pinned native runtime.
+- The generated browser bundle also loads and renders safely in the DOM-contract
+  harness. Actual narrow/wide layout, scrolling and new real approval choices remain
+  on the manual checklist below; no screenshot-level verification is claimed.
+
+### Manual F5 acceptance checklist — presentation increment
+
+- [x] Baseline reported by the maintainer: authenticated chat, repository context,
+      file modification, agent switching and native approval requests work.
+- [ ] New command/file/permission approvals appear next to the correct activity,
+      including two simultaneous requests, with independent numbered options.
+- [ ] Confirm requesting alias, action, working directory and expanded context;
+      expand a long command and verify Copy returns its exact contents.
+- [ ] Exercise the native options actually offered by a real request: allow once,
+      session allowance, deny/cancel and proposed command/network amendments;
+      permission-profile scope/review choices only when that request occurs.
+- [ ] Check headings, paragraphs, nested lists, tables, inline code and fenced code
+      while streaming and after completion. Try Copy and verify inert HTML payloads.
+- [ ] Open a concise file reference and confirm the correct file, line and column.
+- [ ] Confirm separate agent segments remain separate paragraphs, execution details
+      remain expandable, and tool output/history survive reopening the conversation.
+- [ ] Scroll up during streaming, then return to the bottom; confirm no forced jumps.
+- [ ] Check narrow and wide sidebar layouts, themed user backgrounds, logical alias
+      labels and composer alignment; workspace and permissions remain accessible.
+
+## Codex takeover — runtime regression and execution safeguards (previous milestone)
+
+Preserves the staged and unstaged Claude implementation. No runtime upgrade,
+commit, push, ambient account use, or live inference was performed.
+This section supersedes conflicting historical status statements below.
+
+### Corrections
+
+- Initialization now sends `capabilities.experimentalApi: true` and preserves
+  `initialize` → `initialized` → thread/turn lifecycle. The pinned **0.177.4**
+  binary generated the protocol used for verification. Both the strict fake and
+  real binary reproduce the exact `-32600` rejection without the capability.
+- Dynamic-tool success **and failure** responses use `contentItems` and `success`.
+  `errorMessage` alone was invalid for `DynamicToolCallResponse`. `dynamicTools`
+  is registered on thread creation and omitted from resume, whose schema lacks it.
+  Narrow experimental-capability rejection handling retains ordinary workspace
+  chat and shows a collaboration warning. It never retries a policy denial.
+  Workspace-free execution fails closed if native restricted profiles are unavailable.
+- Single-folder repository selection now persists on the conversation. Selected
+  paths must be directories and cannot be filesystem root or home. Explicit
+  general-conversation selection persists as `workspacePath: null`.
+- Workspace-free conversations use per-session directories under global storage.
+  A native named permission profile permits only minimal system reads and reads
+  of that directory, with no network or escalation. This profile always references
+  the managed directory, including when switching an existing repository thread.
+  Provider processes also start in application-owned directories, never home.
+- Messages are durably appended and posted before provider connection. An
+  optimistic-only echo is no longer used. Connection failure and cancellation
+  retain one user entry. Streaming snapshots re-read current history so delegated
+  messages and management mutations remain visible during parent output. Partial replies and task records persist during streaming;
+  atomic file replacement and serialized session mutations protect these updates.
+- Tasks record parentage, running/completed/failed/cancelled/timedOut/interrupted
+  outcomes, partial output and errors. Restart recovery marks abandoned running
+  tasks interrupted and restores partial assistant history once. This is basic
+  lifecycle tracking, not a retry scheduler or checkpoint/decision system.
+- Delegation validates account/provider bindings separately from delegation
+  authorization, shares the session workspace, and invokes an independent agent
+  thread. The thread reference persists before turn submission so an early tool
+  request can resolve its caller. Active-agent checks reject cycles/concurrent
+  re-entry. Parent cancellation propagates through dependent work and approvals.
+  The transport continues dispatching while a dynamic-tool callback awaits a child.
+- Existing threads receive refreshed identity and authorized-team context,
+  including an explicit empty roster. Native Codex subagents are distinguished
+  from Orpheus logical agents. Unknown delegation-authorization values fail closed.
+- Execution timeouts default to **disabled**. Global
+  `orpheus.executionTimeoutSeconds` and the agent form's override configure them;
+  blank agent values inherit, zero disables. Execution timing starts after connection
+  preparation. Separate global connection, protocol-request and stream-inactivity
+  timeout settings also default to disabled. Inactivity monitoring pauses while a
+  tool or human approval is outstanding. Cancellation does not wait indefinitely
+  for a provider acknowledgement, and a pending interrupt blocks thread reuse.
+- Successful chat model/reasoning mutations refresh management too. Agent forms
+  close after a successful save acknowledgement, preserving input on failure.
+  The Secondary Side Bar layout and composer without a Delegate button remain.
+- Added bundled host tests for activation wiring, durable chat submission,
+  workspace selection, native rename/delete, trust rejection and management CRUD.
+  These use mocked VS Code APIs; they are not Extension Host or visual UI tests.
+
+### Verification
+
+- Generated protocol: `codex app-server generate-ts --experimental`, installed
+  `codex-cli 0.177.4`; no runtime/dependency upgrade.
+- Real-runtime tests use temporary isolated homes with credentials removed and
+  never send `turn/start`. They verify capability rejection/acceptance, tool
+  registration and native denial of an unrelated repository read. A separate
+  workspace-thread configuration smoke also succeeded without inference.
+- Full suite: **154 passed, 1 live-provider test skipped** (155 total). Loopback-auth fixture and
+  native sandbox tests require execution outside the outer development sandbox;
+  the runtime's own sandbox remains enabled.
+- `npm run compile`, `npm run typecheck`, `npm run lint`,
+  `npm run format:check`, `npm test` and `npm run package` pass. The VSIX
+  contains the compiled extension, chat/management assets, license notices and
+  pinned darwin-arm64 runtime; its executable mode is 0755. Package size is about
+  139.6 MB. Only this platform has been checked.
+
+### Open requirements and live checks
+
+- Real sign-in, SIWC inference, native approvals, cancellation and agent-initiated
+  delegation require the user's F5 walkthrough. Interaction has been requested.
+  No successful live turn is inferred from mock/fixture results.
+- Configurable global/account/session/task delegation policy inputs are not
+  specified or implemented. Existing trust, binding, workspace, provider and
+  receiving-agent checks do not constitute the full seven-layer policy engine.
+  T042 remains open; a user approval never substitutes for authorization.
+- Retry rules, independent task controls, decisions and checkpoints remain open.
+  No automatic retries or new execution-limit defaults were invented.
+- Visual alignment and every actual webview interaction still require F5.
+  Non-darwin packaging/platform behavior remains unverified.
+
+## Claude takeover — workspace/cwd fix, chat-rendering fix, broken-dialog fix, delegation UX (historical)
+
+Manual F5 testing on the previous milestone surfaced real bugs, fixed in this pass. Nothing here was guessed — each fix traces to a specific, read code path or a freshly-verified protocol field.
+
+### Fixed
+
+- **Workspace/cwd was "/"** — two independent causes, both fixed. (a) `chatViewProvider.ts` now resolves a real cwd every turn: a persisted `Session.workspacePath` (validated with `existsSync` before reuse) → else the single open VS Code folder's git root (`src/workspace/workspaceContext.ts`'s `findGitRoot`, walking up for a `.git` entry) → else a multi-root picker (persisted after first pick) → else `undefined` (explicit general-conversation mode, never a guessed path). `codexAdapter.ts`'s `turn/start` call was silently omitting `cwd` entirely (only `thread/start`/`thread/resume` ever sent it) — fixed to resend `cwd` on every turn (verified field: `TurnStartParams.cwd` "overrides for this turn and subsequent turns"), so an existing thread's workspace can actually change without recreating the thread. (b) `jsonRpcClient.ts`'s `spawn()` never set Node's `cwd` option at all, so the app-server process inherited the **extension host's own OS cwd** — fixed with an explicit `os.homedir()` default (defense-in-depth; the real per-turn mechanism is (a)'s RPC-level `cwd`, since one spawned process serves many threads/sessions across an account's lifetime). A `selectWorkspace` action (header "Change" button, and a `showOpenDialog` fallback when no folder is open) lets the user explicitly override and persists the choice on the session.
+- **User's message didn't appear until the response started streaming** — root cause: `chatViewProvider.submitPrompt` only re-read/posted session state once the first `StreamEvent` was yielded, which requires a full network round trip. Fixed by posting an immediate optimistic echo (`chatState.ts`'s new `appendOptimisticUserMessage`, unit-tested) right after resolving the workspace/agent, before `codexAdapters.ensureConnected`'s slow path. Never a duplicate: `chat.js` always fully replaces its rendered list from `currentState.history` on every post, so the next authoritative post (which already contains the durably-appended message from `Orchestration.runTurn`) simply supersedes the echo.
+- **Rename and Delete did not work** — root cause confirmed: VS Code webviews disable `window.prompt()` (returns `null` immediately) and `window.confirm()` is unreliable. Both `media/chat.js` (conversation rename/delete) and `media/management.js` (account rename, agent/account delete) called these directly. Fixed by moving every prompt/confirm to the extension host's native `vscode.window.showInputBox`/`showWarningMessage` — the webview now just posts a bare identifying message (`{type:'renameSession', sessionId}`, no client-supplied title) and the host does the actual dialog, mirroring the pattern already proven reliable for `configureAgent`/`signIn`/`disconnectAccountFlow`. Audited every other visible control (history open/new/search/back; agent create/edit/save/cancel/duplicate/delete; account add/rename/reauthenticate/disconnect; chat send/stop/agent-select/model/reasoning/history/settings) — all route through `postMessage` → a `handleMessage` case → a domain-store call → `postState()`, with no other prompt()/confirm() usage found.
+- **Message alignment** — `.message.user` had `margin-left: 20px` + a distinct background/padding; `.message.assistant` had neither. Unified to one left-aligned box model (plain Codex-chat look, not chat bubbles) — user/assistant now differ only in the author label. Added `flex-shrink: 0` to `#send`/`#stop` so they stay positioned correctly as the sidebar narrows.
+- **Delegate button removed from the main composer** — `#delegate`/`#delegate-form` deleted from `chatWebviewHtml.ts`/`chat.js` (zero prior test coverage on either, confirmed before removing). Internal delegation (`Orchestration.delegate`, `requestDelegationApproval`, `tests/unit/orchestration/delegate.test.ts`) is completely unchanged. Manual delegation now reachable via a new `orpheus.delegateTask` command (Command Palette, and a "Delegate Task" entry in the existing settings QuickPick) — native QuickPick/InputBox dialogs, same pattern as `configureAgent`.
+- **`approvalPolicy` was being used as delegation authorization — a real conflation bug, now fixed.** New `Agent.delegationAuthorization?: 'allow'|'ask'|'deny'` field, completely independent of Codex's native `approvalPolicy`/`permissionMode`. `permissions.evaluateDelegatedAction` now reads `delegationAuthorization` (defaulting to `'ask'`, never `'allow'`, when unset — fail-closed). Exposed as its own clearly-labeled control in the management page's agent form, separate from "Approval policy." An approval dialog (Codex-native or this one) is never treated as having also checked workspace trust, account authorization, or session boundaries — those stay separate, independently-enforced checks.
+
+### Continued (genuinely new capability, verified against the real protocol before building)
+
+- **Agent-initiated delegation via a real dynamic tool** — ran `codex app-server generate-ts` and confirmed a genuine model-callable tool loop exists at the app-server JSON-RPC layer (not just CLI/TOML MCP config): `ServerRequest`'s `item/tool/call` method + `ThreadStartParams.dynamicTools`. Wired a `delegate_to_agent` tool (`codexAdapter.ts`'s `DELEGATE_TOOL_SPEC`, only advertised when a handler is actually configured — never claims a capability it would reject): the model can call it directly; `ChatViewProvider.handleAgentToolCall` resolves the calling agent/session via the same reverse-threadId lookup `requestApproval` already uses (never inferring from the currently-displayed conversation), runs `Orchestration.delegate` for real (permission re-evaluation + a second independent thread), and returns the delegated agent's response as the tool's result — this is the "delegation result routing" the tool-call's return value itself provides. Not regex-parsed free text.
+- **Dynamic agent awareness in existing conversations** — verified `TurnStartParams.additionalContext` field (`AdditionalContextEntry{value, kind, name?}`, `kind:'application'` for this use) lets a thread's context be refreshed without recreating it. `codexAdapter.ts` now tracks the last-sent roster text per thread and only resends `additionalContext` on `turn/start` when the roster actually changed since that thread's last turn — never on every turn.
+
+### Still explicitly open (flagged, not silently marked done)
+
+- Persistent task lifecycle (status transitions, retries) — delegation is still single-hop/synchronous, no async task-tracking need yet.
+- The remaining permission layers from the originally-specified 7-layer delegation check (global/workspace/account/session/provider/task) — still no configuration surface anywhere in this codebase; only the receiving-agent's own `delegationAuthorization` is real.
+- Nothing in this pass is claimed live-provider-verified — the cwd fix, the dynamic tool, and the additionalContext refresh are all fixture/unit-tested only (130 passing, 1 gated-skip). See the F5 acceptance checklist below for what the user still needs to exercise live.
+
+### Manual F5 acceptance checklist
+
+Check off during the next F5 walkthrough — do not assume any of these pass from automated tests alone:
+
+**Workspace/chat**
+
+- [ ] Opening a real repo folder, an agent's first turn uses that repo's root (or its git root) as cwd — not "/".
+- [ ] "Change" in the workspace bar lets you pick a different folder/root; it persists across messages in that conversation.
+- [ ] With no folder open, Orpheus offers a "Use as workspace" folder picker instead of silently defaulting anywhere.
+- [ ] Your submitted message appears immediately, before "Working…"/streaming starts.
+- [ ] Cancelling or a failed turn still leaves your message visible, exactly once.
+
+**History**
+
+- [ ] Open, Rename, Delete, New conversation, Search, and Back all work via the history icon's list.
+
+**Agent management**
+
+- [ ] Create, Edit, Save, Cancel, Duplicate, Delete all work and refresh both the management page and the chat agent picker.
+
+**Account management**
+
+- [ ] Add account (sign-in), Rename, Reauthenticate, Disconnect all work.
+
+**Chat**
+
+- [ ] Send/Stop, agent/model/reasoning selection, and inline Approve/Deny on a real Codex approval request all work.
+- [ ] `Orpheus: Delegate Task` (Command Palette or Settings) runs a real delegation end to end.
+- [ ] Ask an agent to delegate a task to a teammate by name — confirm the model actually calls `delegate_to_agent` (not just producing text claiming it did) and the real response comes back.
+
+## Claude takeover — conversation history, team awareness, independent threads, delegation
+
+Continuing on top of the accepted management page/editor-toolbar icon/per-agent permissions/inline approvals milestone (preserved, unchanged below). This pass:
+
+### Built this pass
+
+- **In-webview conversation history** (replaces the QuickPick picker): `src/ui/relativeTime.ts` (pure relative-time formatting, unit-tested), `src/ui/historyState.ts` (pure title derivation/sort/search, unit-tested), `Session.title`/`SessionStore.rename`/`.remove` (new, mirrors `AccountStore.rename`/`AgentStore.remove`'s exact pattern), a new `view: 'chat'|'history'` + `sessions?` field on `ChatRenderState`, and a `#history-list` section in `chat.js`/`chat.css` with back/search/rename/delete — all reusing the existing `SessionStore`/`FileStorage` persistence, no second persistence mechanism. The `orpheus.history` command/icon is unchanged; its behavior now shows this list instead of a QuickPick.
+- **Automatic team awareness** — new scope, no prior design decision existed anywhere in docs for this. Founded `src/context/context.ts`'s `buildAgentIntroduction(self, teammates)`: a short self-identity/role block plus (only when teammates exist) a compact roster of other **configured and currently-connected** agents and one line on the delegation convention. Injected **once per Codex thread** via `developerInstructions` on `thread/start` — never resent per turn (`Orchestration.runTurn` only computes it when `existingThreadRef` is `undefined`) — so it structurally can't become a repeated large-context injection. Always computed fresh from `AgentStore.list()`/`CodexAdapterRegistry.isConnected` at the moment a new thread starts, so renames/edits/deletes/disconnects are automatically reflected for every subsequent new thread with no caching/invalidation logic. "Currently executing" status is deliberately **not** part of this static text (it would go stale instantly and isn't useful baked into persisted instructions) — out of scope for this pass, flagged not forgotten.
+- **Independent agent contexts — confirmed, not rebuilt.** `Session.providerThreadRefs`/`participatingAgentIds` were already keyed by `agentId`, so two agents on one account already got independent threads structurally; this pass added the missing test coverage (`tests/unit/orchestration/handlePrompt.test.ts`: two-agents-one-session independent threads, switching-agents-doesn't-reuse-another's-thread) rather than new production code. Account-level quota sharing (one `CodexAdapterRegistry`-cached process per account, shared by every agent on it) was already correct — confirmed, not rebuilt either.
+- **Manual agent-to-agent delegation** — founded `src/permissions/permissions.ts` and implemented `Orchestration.delegate(sessionId, fromAlias, toAlias, taskDescription)`, matching the exact signature and request trace `docs/architecture.md` already specified (and never built — Phase 5 was entirely unchecked before this pass). Real orchestration, not a simulated persona: delegation is a literal second `submitPrompt` call against the receiving agent's own independent thread, routed through the same `runTurn` helper `handlePrompt` uses. `evaluateDelegatedAction(toAgent)` is honestly scoped to the **one** permission layer with a real config source today — the receiving agent's own `approvalPolicy` (`'never'` → allow; otherwise → ask) — the other six layers from the originally-specified 7-layer check (global/workspace/account/session/provider/task) have no configuration surface anywhere in this codebase yet; implementing them now would mean faking enforcement for settings that don't exist, so they're documented as not-yet-built rather than stubbed as silently-passing. The "ask" path reuses the **same** inline `pendingApprovals` UI built for Codex-native approvals (no second approval system) via a new `ChatViewProvider.requestDelegationApproval`. A new optional `SessionHistoryEntry.delegatedBy` field records provenance. The only loop-prevention needed in v1 is a self-delegation check — true chained/circular delegation is structurally impossible today since delegation is single-hop and UI-triggered only (no agent-initiated delegation exists yet); flagged as a future concern, not solved speculatively.
+- **Delegation trigger UI**: a "Delegate" composer button opens a small inline form (target-agent select + task textarea) in `chat.js`/`chatWebviewHtml.ts` — deliberately manual/explicit, not NLP-parsed from free text, per "keep the initial implementation minimal."
+
+### Explicitly NOT verified yet (fixture/unit-tested only)
+
+- The in-webview history list's actual on-screen behavior (open/rename/delete/search/back, the relative-time client-side duplicate in `chat.js`) — manual-F5-verified only, same as the rest of the webview layer.
+- `buildAgentIntroduction`'s actual effect on a real Codex thread's behavior — never run against a live account; only the generated text's content is unit-tested.
+- A real end-to-end delegation round trip against a live account, including the inline delegation-approval banner and the native-modal fallback.
+- Everything above compiles, type-checks, lints, and passes 112 automated tests (1 gated real-provider test skipped, as always) — see "Test results" below. None of this is claimed "live-provider-verified."
+
+### Recommended next task
+
+With the user present: F5, open a conversation, rename/delete a couple of test conversations to confirm the list UI, create two agents on the same account, confirm each gets its own introduction text (and that a second agent's intro mentions the first), then trigger a real delegation from one to the other and confirm the inline approval banner (if the receiving agent's policy isn't `never`) and the resulting history entries. After that: cross-provider delegation and the remaining global/workspace/account/session/provider permission layers are the next concrete triggers, not yet founded.
+
+## Claude takeover — editor-toolbar icon, management page, inline approvals, per-agent permissions
+
+Taking over from Codex, which built the sections below (chat UI, native approval modal, corrected RPC shapes — all preserved, still working per the user's own confirmed F5 walkthrough with a real account). This milestone adds:
+
+### Built this pass
+
+- **Editor-toolbar icon**: `orpheus.openChat` now carries `icon: media/orpheus-icon.png` (the real logo — editor-title icons render as-is, unlike the auto-recolored Secondary-Sidebar container icon) plus a new `menus["editor/title"]` entry (`group: navigation`, no `when`, visible in every editor). Secondary Side Bar stays the default chat location; VS Code's own placement persistence is unchanged.
+- **Dedicated management editor-tab panel** (`src/ui/management/{managementProtocol,managementState,managementWebviewHtml,managementPanelProvider}.ts` + `media/management.{js,css}`): opens via `orpheus.manageAgents` or the repurposed `orpheus.configureAgent` command, using `vscode.window.createWebviewPanel` (an editor tab, not a sidebar view). Agents section: list, create, edit, duplicate, delete-with-confirmation, full form (alias, display name, role, account, model/reasoning-effort from the live `listModels()` catalog, custom instructions, permission mode, approval policy, network access toggle). Accounts section: list, sign in (new account), rename, reauthenticate, disconnect, agent count, quota (via `readQuota()` when connected). All CRUD delegates directly to `AgentStore`/`AccountStore`/`performSignIn`/`performReauthentication`/a shared disconnect helper — no reimplemented business logic in the webview layer.
+- **Domain-module additions** (reused by both the management page and the existing commands): `AgentStore.update`/`remove`, `AccountStore.rename`, `signInFlow.performReauthentication`.
+- **`performReauthentication`** (`signInFlow.ts`): re-runs SIWC sign-in for an _existing_ account. Verifies the newly authenticated identity's `subject` (JWT `sub`) matches the account's existing identity before touching anything — throws and leaves old credentials/account completely untouched on a mismatch (never silently swaps which ChatGPT account backs an Orpheus account). Validates the new tokens actually connect (a disposable probe `CodexAdapter`, isolated temp `codexHome`, immediately disposed) _before_ persisting — a failed probe also leaves old credentials untouched. Only then: save, disconnect the live adapter, reconnect.
+- **Per-agent permission configuration, verified against the real protocol, not guessed**: ran `codex app-server generate-ts --experimental` against the pinned `0.177.4` binary and read the actual generated `SandboxPolicy`/`SandboxMode`/`AskForApproval`/`NetworkAccess` types before writing any of this — this caught a real mistake before it shipped: `AskForApproval`'s real values are `untrusted | on-request | {granular:{...}} | never` (**no `on-failure`**, which an earlier draft of this plan had guessed), and `workspaceWrite`'s `SandboxPolicy` object requires `writableRoots`/`excludeTmpdirEnvVar`/`excludeSlashTmp`, not just `networkAccess`. `Agent` gained `permissionMode?: 'readOnly'|'workspaceWrite'`, `approvalPolicy?: 'untrusted'|'on-request'|'never'`, `networkAccess?: boolean` (independent of permission mode — `workspaceWrite` never auto-enables network access). `PromptOptions` gained the same three fields. `codexAdapter.ts`'s `submitPrompt` derives `sandbox`/`sandboxPolicy`/`approvalPolicy` from these with today's exact hardcoded values as defaults (backward-compatible for agents saved before this field existed). No silent escalation on resume/switch: `Orchestration.handlePrompt` re-resolves the `Agent` fresh on every call, so an edited agent's current config is re-sent every turn, never carried forward stale.
+- **Inline chat approvals, redesigned for correctness, not just convenience**: new pure `src/ui/approvalRegistry.ts` (`ApprovalRegistry` — no `vscode` import, independently unit-tested) tracks _multiple_ simultaneous pending approvals (never a single overwritable field), each tagged with `accountId`/`agentId`/`agentAlias`/`sessionId`/`threadId` resolved by scanning **all** sessions' thread refs (never inferring solely from the currently displayed conversation). `ChatViewProvider.requestApproval` tries the inline chat UI first, reveals the chat view, falls back to the pre-existing native modal if the webview can't be shown, and fails closed (denies) if neither can be shown — never hangs, never defaults to approve. Cleanup: cancelling a turn denies its pending approvals (`rejectAll` by `threadId`); disconnecting an account denies its pending approvals (`rejectApprovalsForAccount`); extension disposal denies everything (`rejectAllApprovals`). Duplicate/stale `resolveApproval` messages are silently ignored (`ApprovalRegistry.resolve` returns `false`, never throws). `CodexAdapterRegistry`'s factory now takes `accountId` so the approve callback knows which account issued a request without guessing.
+- **Chat polish**: client-side `@mention` autocomplete in the composer (matches the pre-existing server-side `@alias ` parsing — no protocol change), a `provider` field on `AgentSummary`/`AgentDetail` (text badge, not a fake icon set — only one provider exists today), and history-rendering resilience for a deleted agent (already handled correctly by the existing `agent?.alias || 'Agent'` fallback in `chat.js` — confirmed, not re-implemented).
+- `@types/vscode` bumped from `^1.90.0` to `^1.106.0` to match `engines.vscode` (was mismatched).
+
+### Explicitly NOT verified yet (fixture/unit-tested only)
+
+- The `workspaceWrite` sandbox mapping's exact runtime behavior — the _shape_ is verified against the real generated protocol types, but no live turn has actually run with `permissionMode: 'workspaceWrite'` against a real account yet.
+- `performReauthentication`'s identity check and probe-before-persist ordering — unit-tested against fakes only; never run against a real second SIWC browser round trip.
+- The inline approval UI's actual on-screen behavior, the native-modal fallback path, and the editor-toolbar icon's appearance — webview/DOM behavior, manual-F5-verified only, same as the rest of this project's UI layer.
+- The management page's forms/CRUD flows end-to-end in a real Extension Development Host.
+
+### Recommended next task
+
+With the user present: F5, open the management page from the new editor-toolbar icon or `Orpheus: Manage Agents & Accounts`, create a second agent on an already-connected account with `permissionMode: workspaceWrite`, send a prompt that would trigger a real approval request, and confirm the inline banner appears, resolves correctly, and the native-modal fallback still works if the chat view is closed. After that: Phase 4 (independent provider threads per the two-alias-one-account case) and Phase 5 (manual delegation) — per the user's explicit instruction not to indefinitely defer these.
+
+## Takeover verification — 2026-12-13 (historical — Codex)
+
+This section supersedes the historical handoff below. No commits or pushes were
+made. The staged work present at takeover was preserved.
+
+### Verified and corrected
+
+- Read the required specifications, constitution, architecture, security and
+  capability documents and inspected the recent commits and staged implementation.
+- Baseline: compile/typecheck/lint/format passed; 41 tests passed and one live test
+  was skipped. These passing fixtures did **not** prove provider compatibility.
+- Generated the exact protocol with the installed `@openai/codex@0.177.4`
+  (`app-server generate-ts`, output in `/private/tmp/orpheus-codex-protocol`).
+  Corrected `result.thread.id`, structured turn input, `result.turn.id`,
+  `item/agentMessage/delta`, turn-status handling, `initialized`, resume and
+  cancellation. Streaming buffers are installed before turn submission so early
+  notifications are retained. Agent instructions, model, reasoning and workspace
+  are now forwarded. Default model/reasoning choices come from `model/list`.
+- Corrected SIWC runtime configuration: the previous adapter merely exported
+  `ACCESS_TOKEN` and could use ambient native authentication. It now selects the
+  documented `openai_chatgpt_plan` Responses provider explicitly. Each account gets
+  an isolated runtime home under extension storage. Inherited API keys are removed.
+  The real adapter refuses to start without an isolated home.
+- Native command/file approval requests are answered with their original RPC IDs,
+  after a modal user decision. Dismissal denies. Permission-profile grants are
+  denied; unknown requests return a protocol error. No unrestricted execution or
+  session-wide grant is exposed. The user chose read-only sandboxing with
+  on-request escalation. Workspace Trust gates execution and approval.
+- User approved adding `jose@6.3.1` (MIT): ID-token signature, issuer, audience,
+  expiry, subject and nonce validation; explicit plan-usage scope checking;
+  issued-client-ID validation; stable per-installation host identity. Tokens stay
+  in SecretStorage. The loopback listener rejects invalid state without consuming
+  the valid attempt and closes on errors or a five-minute timeout. Expired tokens
+  refresh before the next connection/turn, and the process restarts with the new
+  token. Failed connect/disconnect races dispose the process.
+- Chat UI: bottom composer; theme variables; original logo; attributed messages;
+  native history/new-chat/settings title actions; persistent independent chats;
+  agent picker and model/reasoning catalog pickers; submission guard; connection
+  state; cancellation. Leading `@alias` addresses another configured agent.
+- User approved raising minimum VS Code to **1.106** and using the supported
+  `secondarySidebar` contribution. User moves are respected. `Orpheus: Open Chat`
+  focuses the contributed view. The Activity Bar placeholder SVG was retained;
+  the original color logo is displayed in the chat and extension manifest.
+- Latest completed suite: **55 passing, one skipped** (56 total). This includes
+  a CJS bundle binary-resolution regression and an **offline real-binary**
+  initialization/account-read probe using an isolated home and invalid test token.
+  No inference or ambient account was used. OAuth rejection tests use generated
+  local signing keys; approval tests use the fixture process.
+- Compile, typecheck, lint and formatting passed at that checkpoint. Packaging
+  passed (~139.52 MB); final archive inspected for the Secondary Side Bar manifest,
+  original logo, license notices and executable Codex binary. OAuth loopback tests
+  need loopback access outside the execution sandbox.
+- F5 launch/task configuration is valid and its compile task runs. An equivalent
+  Extension Development Host was launched via the VS Code CLI. Host logs show
+  Orpheus activation. `jose` triggers VS Code's navigator migration warning; no
+  Orpheus activation failure was found. Debugger attachment/breakpoints have not
+  been manually verified.
+
+### Current interactive blocker and next actions
+
+The user could not find the new sidebar icon. Asked them to run **Orpheus: Open
+Chat** in the Development Host via Cmd+Shift+P. Await that result before declaring
+UI/live authentication verified. The Secondary Side Bar may be collapsed or a
+previous user layout may retain the view elsewhere.
+
+1. Verify the view opens, complete explicit browser sign-in, configure an agent,
+   select a model, and send a simple prompt.
+2. Verify streaming, cancellation, a follow-up turn, and resume after reload.
+3. Exercise an actual native approval with the user; fixture coverage alone is
+   insufficient to claim runtime security experimentally verified.
+4. Complete T026 before claiming Story 1 done. Continue Story 2 isolation/context
+   evaluation and then the specified delegation tasks in dependency order.
+
+**Still incomplete:** real OAuth/inference/approval walkthrough; token-refresh live
+verification; reauthorization of a saved registration and remote session revocation;
+US2 E2E and US3 delegation/context/permission policy. Disconnect still removes the
+local account and its credentials; referenced agent records remain but are hidden
+from the chat picker. The live test file is still a gated scaffold, not an
+implemented real-provider test. Composition-root/webview automation remains absent.
+Other-platform packaging is not verified. Do not mark any of these complete.
+
+## Historical handoff from the previous development session
+
+The sections below describe the state before takeover. In particular, placeholder
+protocol methods and claims of end-to-end usability below are superseded above.
+
 ## Current state (as of this entry)
 
-Toolchain, provider-independent foundation, and the real Codex provider adapter (Option A) are built and green: `npm run typecheck && npm run lint && npm test` all pass (31 passing, 1 explicitly skipped). `npm run package` succeeds and was verified by extracting the resulting `.vsix`. F5 debugging is wired (`.vscode/launch.json`/`tasks.json`). See `tasks.md` checkboxes in `specs/001-orpheus-foundation/tasks.md` for granular status.
+Orpheus is now usable end-to-end inside the F5 Extension Development Host: composition-root wiring in `extension.ts`, an Activity Bar chat webview, SIWC sign-in/disconnect commands, and an agent-configuration command are all built and wired together. `npm run typecheck && npm run lint && npm test` all pass (41 passing, 1 explicitly skipped). `npm run package` succeeds; `.vsix` contents inspected (139.49 MB — see "Test results"). F5 debugging is wired (`.vscode/launch.json`/`tasks.json`). See `tasks.md` checkboxes in `specs/001-orpheus-foundation/tasks.md` for granular status.
+
+**Not yet verified**: the actual real-account walkthrough (sign in, configure an agent, send a prompt, see a streamed response, cancel, disconnect) requires the user's own interactive browser-based SIWC sign-in — see "External blockers" and "Recommended next task" below.
 
 ## Completed
 
@@ -23,16 +460,35 @@ Toolchain, provider-independent foundation, and the real Codex provider adapter 
 - `.gitignore` split so `.claude/skills/` (shared Spec Kit scaffolding, reviewed) stays committed while `.claude/settings.local.json` and similar stay private.
 - Root `AGENTS.md`/`CLAUDE.md` pointing to the constitution and this file.
 - `package.json`'s `repository` field set to the actual `origin` remote (`https://github.com/ozgen/orpheus.git`) — needed by `vsce package` to resolve README's relative links; confirmed with the user rather than invented.
+- **Composition root** (`src/extension.ts`): wires `storage → accounts/agents/sessions → CodexAdapterRegistry → orchestration`, registers the Activity Bar webview view (`orpheus.chatView`) and three commands (`orpheus.signIn`, `orpheus.disconnectAccount`, `orpheus.configureAgent`). `vscode` is now a _value_ import here (not type-only) — this file makes real `vscode.*` API calls, which is why it's no longer covered by a direct unit test (see "Testing strategy" below).
+- **`src/providers/codex/codexAdapterRegistry.ts`** (new): caches one connected `CodexAdapter` per account (one spawned app-server process per account — account/session isolation), lazily connecting and de-duping concurrent `ensureConnected` calls for the same account. `Orchestration`'s `AdapterResolver` is synchronous, so callers (the webview handler, the sign-in command) must `await ensureConnected(accountId)` before anything reaches `Orchestration`.
+- **`src/providers/codex/signInFlow.ts`** (new): `performSignIn` — runs the SIWC flow, saves tokens, creates the `Account`, connects the registry; rolls back (deletes tokens + account) if connecting fails after the account was created, and never creates an account at all if the OAuth step itself fails. Both `signIn` and `randomId` are injectable so this is unit-testable without a real OAuth round trip.
+- **`src/ui/`** (new module): `chatProtocol.ts` (typed `HostMessage`/`WebviewMessage` shapes — the webview always re-renders from a full `ChatRenderState` snapshot the host posts; it never accumulates deltas itself), `chatState.ts` (pure `applyStreamEvent` reducer, no `vscode` import, unit-tested), `chatWebviewHtml.ts` (pure HTML-string builder, no `vscode` import — callers resolve webview URIs and pass plain strings in), `chatViewProvider.ts` (the `vscode.WebviewViewProvider` implementation — real `vscode` value import, glue only, not unit-tested; correctness here is the F5 manual-verification step's job).
+- **`media/chat.js` / `media/chat.css`** (new, plain JS/CSS, not bundled): the webview's client-side half. Deliberately dumb — DOM rendering only, no state accumulation, no build step (the webview iframe can't `require`/import the `vscode` module at all, only `acquireVsCodeApi()`). Lives under `media/` (not `src/ui/media/`) specifically so it ships in the `.vsix` without needing a `.vscodeignore` change (`src/**` is already excluded there).
+- **`media/orpheus-activitybar.svg`** (new): a minimal monochrome placeholder mark for the Activity Bar icon — VS Code recolors activity-bar icons via `currentColor`, so the existing full-color `orpheus-icon.png`/`orpheus-icon_v0.png` can't be reused directly (they'd render as a solid-color blob). This is a first-pass placeholder, not a final design decision — worth a human visual pass before release.
+- **`THIRD_PARTY_LICENSES.md`** (new, repo root): reproduces the full Apache License 2.0 text and attributes `@openai/codex@0.177.4`, since that npm package ships no separate `LICENSE` file in its tarball (verified directly). `.vscodeignore` needed no change — it has no broad `*.md` exclude, so this file ships in the `.vsix` automatically (confirmed by inspection). Added to `.prettierignore` to keep the verbatim license text byte-identical.
+- **`package.json` `contributes`**: added `viewsContainers.activitybar`, `views.orpheus` (the `orpheus.chatView` webview), and the three commands above. `activationEvents` intentionally left as `["onStartupFinished"]` — contributed commands/views activate implicitly on the targeted `engines.vscode` (`^1.90.0`), so no new activation events were needed.
+- Agent configuration (`orpheus.configureAgent`) is a native `showQuickPick`/`showInputBox` wizard, not a webview form — kept the one webview's scope to exactly prompt/stream/cancel/history/errors as specified, and gets VS Code's native styling for free.
 
 ## Explicitly NOT done yet
 
 - **No live round trip against a real Codex account.** `thread/start`, `turn/start`, `turn/interrupt`, `thread/resume`, `thread/compact/start`, and the approval-response RPC are implemented per docs prose and exercised only against the fake fixture server — never claim these "experimentally verified" until the real-provider test tier actually runs. Deliberately not probed live during development (would invoke the agent / consume real usage on the user's account) — see "Codex integration mechanism" below for what _was_ live-probed (read-only).
-- The SIWC OAuth/PKCE sign-in flow (`codexAuth.ts`) is implemented but **not yet exercised** — requires the user's own interactive browser session.
-- No composition-root wiring: `extension.ts` does not yet construct/wire `storage → accounts → agents → sessions → providers/codex → orchestration`. That lands alongside `ui/` work.
-- No chat UI (`ui/` module) — deferred per the user's priority ordering (webview work comes near the end). Blocks tasks.md T020/T026.
+- The SIWC OAuth/PKCE sign-in flow (`codexAuth.ts`) is implemented and now wired to a real command (`orpheus.signIn`), but **still not yet exercised against a real browser round trip** — requires the user's own interactive sign-in. This is the single blocking step for every other "not yet verified" item below.
+- **Token refresh is not wired.** `codexAuth.refreshTokens` exists but nothing calls it; an expired/invalid token currently surfaces as a connect-time error (shown in the webview's error banner), prompting manual re-sign-in. No expiry tracking or retry policy implemented — deliberate scope cut, not an oversight.
+- **No cascade cleanup on account disconnect.** Disconnecting an account removes it from `AccountStore` and wipes its credentials, but any `Agent` records still pointing at that `accountId` are not deleted — they become unusable (the registry throws "no stored credentials" if selected). No UI currently filters these out of the `configureAgent`/chat agent pickers beyond what naturally happens when the account no longer appears in `accounts.list()`.
+- **No native permission/approval UI.** `CodexAdapter.resolvePermissionRequest` exists (calling the unverified placeholder RPC `permission/respond`), but nothing in `codexAdapter`/`jsonRpcClient` currently listens for an _incoming_ permission-request notification from the app-server, so there is no live trigger to wire a UI prompt to yet. Building a UI for this now would mean inventing an unverified protocol shape; deferred until a live session reveals the real notification method name.
+- **No model discovery wired.** `model/list` is mentioned in `codexAdapter.ts`'s comments as a live-verified-but-unexercised RPC; the agent-configuration wizard takes `model` as free text, not an enumerated choice.
 - No `permissions/` or `context/` modules — not founded yet; `context` founds the moment a concrete trigger (independent threads, delegation, etc.) is actually hit during implementation, not before.
 - Claude and Copilot adapters — Phase 2, out of scope for this MVP (Claude: resolved FR-008, deferred entirely; Copilot: pending GitHub ToS text review).
 - Multi-platform packaging: only `darwin-arm64` (this dev machine) has been verified. Other platforms would need their own `npm install`+`vsce package --target` runs — not attempted.
+- The Activity Bar SVG icon is a placeholder geometric mark, not a reviewed brand asset.
+- Only one fixed session (`"default"`) exists per the chat view — multiple persistent/named sessions are a later increment (tasks.md Phase 4+).
+
+## Testing strategy — a deliberate coverage change this milestone
+
+`tests/unit/extension/activation.test.ts` (the direct `activate()`/`deactivate()` unit test) was **removed**, not just updated. Reason: `extension.ts` now makes real `vscode.commands.registerCommand`/`vscode.window.registerWebviewViewProvider` calls, which requires a _value_ import of `vscode` (`import * as vscode from 'vscode'`) at module scope. Node's `node:test` runner has no real or mocked `vscode` module on its resolution path, so merely _importing_ `extension.ts` now throws before any test body runs — there is no way to preserve a "unit test of activate/deactivate, not an Extension Host test" for this file without inventing new mocking infrastructure (a hand-written fake `vscode` module wired into Node's module resolution), which was deliberately not done to avoid overengineering a one-file test.
+
+Coverage for the logic `extension.ts` now orchestrates was moved into the pieces it wires together, each already independently unit-tested without touching `vscode`: `CodexAdapterRegistry` (`tests/unit/providers-codex/codexAdapterRegistry.test.ts`), `performSignIn` (`tests/unit/providers-codex/signInFlow.test.ts`), and the webview's state reducer (`tests/unit/ui/chatState.test.ts`). `extension.ts`'s actual wiring — and all of `chatViewProvider.ts`/`chatWebviewHtml.ts`/`media/chat.js`/`media/chat.css` — is only exercised by the manual F5 walkthrough (see "Recommended next task"), not by `npm test`. This is a real, intentional reduction in automated coverage of the composition root itself, flagged here rather than silently absorbed.
 
 ## Architectural decisions made during implementation
 
@@ -60,17 +516,19 @@ Full comparison in `docs/technical-feasibility.md` §"Codex integration mechanis
 
 - `npm run typecheck` — clean.
 - `npm run lint` — clean.
-- `npm test` — **31 passing, 1 skipped** (the gated live-provider test). Breakdown: `agents` (4), `sessions` (2), `orchestration`/fake (3), `extension` activation unit test (2), `providers-codex/binaryResolver` (6), `providers-codex/codexCredentialStore` (4), `providers-codex` fake-process integration — `jsonRpcClient` (4) + `codexAdapter` (6), `providers-codex/liveCodex` (1, skipped).
-- `npm run compile` — succeeds.
-- `npm run package` — succeeds; `.vsix` extracted and inspected: native binary present at the resolved path with its executable bit, `@openai/codex`'s own `package.json` (`"license": "Apache-2.0"`) preserved (that package ships no separate `LICENSE` file in its npm tarball — confirmed by extracting it — so there's nothing more to preserve than what's already included). **Package size ~139 MB** — flagged, not addressed.
-- Real-provider tier: **0 of the documented-only RPCs verified live.** Only the four read-only handshake RPCs above were live-probed, with the user's explicit sign-off on scope (read-only, no `thread/start`+`turn/start`).
+- `npm run format:check` — clean.
+- `npm test` — **41 passing, 1 skipped** (the gated live-provider test). Breakdown: `agents` (4), `sessions` (2), `orchestration`/fake (3), `providers-codex/binaryResolver` (6), `providers-codex/codexCredentialStore` (4), `providers-codex/codexAdapterRegistry` (5, new), `providers-codex/signInFlow` (3, new), `ui/chatState` (4, new), `providers-codex` fake-process integration — `jsonRpcClient` (4) + `codexAdapter` (6), `providers-codex/liveCodex` (1, skipped). The prior `extension` activation unit test (2 tests) was removed this milestone — see "Testing strategy" above.
+- `npm run compile` — succeeds (one pre-existing, harmless esbuild warning: `import.meta` is empty in the CJS bundle for `binaryResolver.ts`'s `createRequire(import.meta.url)` call — not introduced this milestone, not a runtime issue since the real extension host always provides a real `import.meta.url` at the point that line actually runs).
+- `npm run package` — succeeds; `.vsix` contents inspected directly. Confirms `THIRD_PARTY_LICENSES.md`, `media/chat.js`, `media/chat.css`, and `media/orpheus-activitybar.svg` are all included, and the native Codex binary is still present at its resolved path. **Package size: 139.49 MB** (61 files) — effectively unchanged from the prior ~139 MB measurement, since the native Codex binary dominates size; the new UI assets added only a few KB. Not optimized — tracked as an open item, not addressed this milestone.
+- Real-provider tier: **0 of the documented-only RPCs verified live.** Only the four read-only handshake RPCs (`initialize`, `account/read`, `account/rateLimits/read`, `model/list`) were live-probed in a prior milestone, with the user's explicit sign-off on scope (read-only, no `thread/start`+`turn/start`). This milestone adds the UI/commands to reach those RPCs for real, but does not itself exercise them live.
 
 ## External blockers
 
-- Real-provider testing of `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`thread/compact/start`/approval-response requires the user's own interactive SIWC sign-in (or explicit approval to use the ambient `~/.codex` session, which was declined in favor of explicit isolation) — not scheduled yet.
+- **The actual F5 walkthrough with a real account** — sign in via `orpheus.signIn`, configure an agent, send a prompt, see a streamed response, cancel, disconnect — requires the user's own interactive SIWC browser sign-in. This is the next step and cannot be simulated or scripted.
+- Real-provider testing of `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`thread/compact/start`/approval-response requires that same live sign-in (or explicit approval to use the ambient `~/.codex` session, which was declined in favor of explicit isolation) — not scheduled yet.
 - GitHub's Generative AI Services Terms / Marketplace Terms of Use text could not be retrieved during discovery research (404s) — gates Phase 2 Copilot work, not current work.
 - Multi-platform `.vsix` packaging (5 of 6 platform binaries) untested — only `darwin-arm64` verified on this machine.
 
 ## Recommended next task
 
-Either (a) begin composition-root wiring in `extension.ts` + start the `ui/` module (the next item in the user's priority ordering), or (b) with the user present, run the real-provider test tier end-to-end (interactive SIWC sign-in, then the first real `thread/start`+`turn/start`) to upgrade the documented-only RPCs to experimentally-verified. Either is reasonable; neither is started without the user's direction given both involve decisions (UI design; live account usage) that warrant it.
+**With the user present**: press F5, open the Extension Development Host, confirm the Orpheus Activity Bar icon appears, run `Orpheus: Sign in with ChatGPT` and complete the real browser-based SIWC sign-in, run `Orpheus: Configure Agent` to create an agent against that account, then send a prompt from the chat view and confirm a real streamed response, cancellation, and disconnect all work. This is the first opportunity to upgrade `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`permission/respond`'s method names from "documented-prose-derived" to "experimentally verified" (or to catch and fix a wrong one, the same way `account/rateLimits/read`'s shape was corrected earlier). After that: wire token refresh, cascade-cleanup on disconnect, and (if a real approval request is observed during the live test) the permission-request UI hook.

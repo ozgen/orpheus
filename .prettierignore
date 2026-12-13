@@ -10,3 +10,9 @@
 node_modules/
 dist/
 package-lock.json
+
+# Verbatim third-party license text — keep byte-identical, not reflowed.
+THIRD_PARTY_LICENSES.md
+
+# Generated browser bundle.
+media/markdown.js

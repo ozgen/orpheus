@@ -27,4 +27,10 @@ export class AccountStore {
   async remove(id: string): Promise<void> {
     await this.storage.remove(`accounts/${id}`);
   }
+
+  async rename(id: string, label: string): Promise<void> {
+    const existing = await this.get(id);
+    if (!existing) throw new Error(`Unknown account: ${id}`);
+    await this.storage.write(`accounts/${id}`, { ...existing, label });
+  }
 }

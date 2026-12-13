@@ -11,12 +11,58 @@ export interface ProviderCapabilities {
   resolvePermissionRequest: boolean;
 }
 
+export interface PromptOptions {
+  model?: string;
+  reasoningEffort?: string;
+  instructions?: string;
+  cwd?: string;
+  workspaceFree?: boolean;
+  conversationDirectory?: string;
+  signal?: AbortSignal;
+  onThreadReady?: (threadRef: string) => Promise<void>;
+  /** Verified against the pinned Codex runtime's generated SandboxMode/SandboxPolicy types. */
+  permissionMode?: 'readOnly' | 'workspaceWrite' | 'dangerFullAccess';
+  /** Codex's documented AskForApproval enum, minus the `granular` object variant (not exposed yet). */
+  approvalPolicy?: 'untrusted' | 'on-request' | 'never';
+  /** Independent of permissionMode — workspaceWrite never implies network access on its own. */
+  networkAccess?: boolean;
+  /**
+   * Rendered team-roster text for dynamic agent-awareness refresh on an
+   * EXISTING thread. Undefined when there are no teammates. Adapters that
+   * support this should only actually resend it when it changed since the
+   * last turn on that thread — never on every turn.
+   */
+  teammatesContext?: string;
+}
+
 export interface SubmitPromptResult {
   threadRef: string;
 }
 
+export interface ExecutionActivity {
+  type: 'activity';
+  id: string;
+  kind: string;
+  title: string;
+  status: string;
+  command?: string;
+  cwd?: string;
+  output?: string;
+  detail?: string;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+}
+
+export type ResponsePart = { type: 'text'; id: string; text: string } | ExecutionActivity;
+
 export type StreamEvent =
-  { type: 'delta'; text: string } | { type: 'done' } | { type: 'error'; message: string };
+  | { type: 'delta'; text: string; itemId?: string }
+  | { type: 'message'; text: string; itemId: string }
+  | { type: 'activity'; activity: ExecutionActivity }
+  | { type: 'activityOutput'; itemId: string; text: string }
+  | { type: 'done' }
+  | { type: 'error'; message: string; cancelled?: boolean };
 
 /**
  * Normalized to what was actually verified live against Codex's
@@ -34,7 +80,11 @@ export interface QuotaInfo {
 export interface ProviderAdapter {
   readonly capabilities: ProviderCapabilities;
   connect(accountHandle: unknown): Promise<void>;
-  submitPrompt(threadRef: string | undefined, prompt: string): Promise<SubmitPromptResult>;
+  submitPrompt(
+    threadRef: string | undefined,
+    prompt: string,
+    options?: PromptOptions,
+  ): Promise<SubmitPromptResult>;
   streamResponse(threadRef: string): AsyncIterable<StreamEvent>;
   cancel?(threadRef: string): Promise<void>;
   resumeSession?(threadRef: string): Promise<void>;

@@ -26,3 +26,6 @@ Thumbs.db
 # per-machine extension overrides, installed integration packages) — not
 # duplicated here; shared scaffolding (.specify/memory, templates, scripts)
 # stays committed.
+
+# Generated browser Markdown bundle.
+/media/markdown.js

@@ -26,14 +26,21 @@ test('request/response correlation works over real stdio', async () => {
 test('notifications are emitted by method name while a request is pending', async () => {
   const client = spawnFixtureClient();
   try {
-    const { threadId } = await client.request<{ threadId: string }>('thread/start', {});
+    await client.request('initialize', {});
+    client.notify('initialized');
+    const { thread } = await client.request<{ thread: { id: string } }>('thread/start', {});
     const deltas: string[] = [];
     const done = new Promise<void>((resolve) => {
-      client.on('turn/output_delta', (params: { delta: string }) => deltas.push(params.delta));
+      client.on('item/agentMessage/delta', (params: { delta: string }) =>
+        deltas.push(params.delta),
+      );
       client.on('turn/completed', () => resolve());
     });
 
-    await client.request('turn/start', { threadId });
+    await client.request('turn/start', {
+      threadId: thread.id,
+      input: [{ type: 'text', text: 'hi', text_elements: [] }],
+    });
     await done;
 
     assert.deepEqual(deltas, ['Hello ', 'from fake app-server']);
@@ -57,4 +64,44 @@ test('process exit rejects any still-pending request', async () => {
   client.dispose();
   const result = await pending;
   assert.ok(result instanceof Error);
+});
+
+test('spawn passes an explicit cwd through to the child process — never defaults to "/"', async () => {
+  const { mkdtemp, rm, realpath } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'orpheus-spawn-cwd-')));
+  const client = new JsonRpcClient();
+  client.spawn(process.execPath, ['--experimental-strip-types', fixturePath], process.env, dir);
+  try {
+    const result = await client.request<{ cwd: string }>('test/inspect', {});
+    assert.equal(result.cwd, dir);
+  } finally {
+    client.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('dynamic tools without experimentalApi reproduce the runtime -32600 error', async () => {
+  const client = spawnFixtureClient();
+  try {
+    await client.request('initialize', { clientInfo: { name: 'test', version: '1' } });
+    client.notify('initialized');
+    await assert.rejects(
+      client.request('thread/start', { dynamicTools: [] }),
+      /error -32600: thread\/start.dynamicTools requires experimentalApi capability/,
+    );
+  } finally {
+    client.dispose();
+  }
+});
+
+test('configured protocol timeout rejects a stalled request and releases the pending client', async () => {
+  const client = spawnFixtureClient();
+  client.requestTimeoutMs = 20;
+  try {
+    await assert.rejects(client.request('test/stall'), /protocol request timed out/);
+  } finally {
+    client.dispose();
+  }
 });

@@ -1,18 +1,54 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activate, deactivate } from '../../../src/extension.ts';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
 
-/**
- * Unit test of the `activate`/`deactivate` functions only, run directly via
- * Node — NOT a VS Code Extension Host activation test. It never loads the
- * real `vscode` module, never runs inside a real extension host, and proves
- * nothing about Marketplace install/activation behavior.
- */
-test('activate() does not throw given a minimal fake ExtensionContext', () => {
-  const fakeContext = {} as never;
-  assert.doesNotThrow(() => activate(fakeContext));
-});
-
-test('deactivate() does not throw', () => {
-  assert.doesNotThrow(() => deactivate());
+test('bundled composition root registers sidebar and commands without connecting a provider', async () => {
+  const commands = new Map<string, () => unknown>();
+  const views: string[] = [];
+  const subscriptions: { dispose: () => void }[] = [];
+  const disposable = { dispose() {} };
+  const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
+    fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
+    {
+      Uri: {
+        joinPath: (base: { fsPath: string }, ...paths: string[]) => ({
+          fsPath: join(base.fsPath, ...paths),
+        }),
+      },
+      commands: {
+        registerCommand: (id: string, handler: () => unknown) => {
+          commands.set(id, handler);
+          return disposable;
+        },
+      },
+      window: {
+        registerWebviewViewProvider: (id: string) => {
+          views.push(id);
+          return disposable;
+        },
+      },
+    },
+  );
+  activate({
+    globalStorageUri: { fsPath: '/unused-test-storage' },
+    extensionUri: { fsPath: '/unused-extension' },
+    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
+    workspaceState: { get: (_key: string, fallback: unknown) => fallback },
+    subscriptions,
+  } as never);
+  assert.equal(views[0], 'orpheus.chatView');
+  for (const id of [
+    'orpheus.signIn',
+    'orpheus.disconnectAccount',
+    'orpheus.configureAgent',
+    'orpheus.delegateTask',
+    'orpheus.newChat',
+    'orpheus.history',
+    'orpheus.settings',
+  ])
+    assert.equal(commands.has(id), true);
+  for (const item of subscriptions) item.dispose();
+  deactivate();
 });

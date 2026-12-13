@@ -70,3 +70,122 @@ test('agents.resolve throws on unknown alias', async () => {
     await assert.rejects(() => agents.resolve('ghost'), /Unknown agent alias/);
   });
 });
+
+test('agents.update saves changed fields and allows re-saving the same alias', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+
+    await agents.update({
+      id: 'agent-1',
+      alias: 'cox',
+      accountId: 'acc-1',
+      provider: 'codex',
+      model: 'o4',
+      permissionMode: 'workspaceWrite',
+    });
+
+    const updated = await agents.get('agent-1');
+    assert.equal(updated?.model, 'o4');
+    assert.equal(updated?.permissionMode, 'workspaceWrite');
+  });
+});
+
+test('agents.update rejects an alias already used by a different agent', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+    await agents.create({
+      id: 'agent-2',
+      alias: 'reviewer',
+      accountId: 'acc-1',
+      provider: 'codex',
+    });
+
+    await assert.rejects(
+      () => agents.update({ id: 'agent-2', alias: 'cox', accountId: 'acc-1', provider: 'codex' }),
+      /alias already in use/,
+    );
+  });
+});
+
+test('agents.update rejects an unknown agent id', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await assert.rejects(
+      () => agents.update({ id: 'missing', alias: 'cox', accountId: 'acc-1', provider: 'codex' }),
+      /Unknown agent/,
+    );
+  });
+});
+
+test('agents.remove deletes the agent', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+    await agents.remove('agent-1');
+    assert.equal(await agents.get('agent-1'), undefined);
+  });
+});
+
+test('multiple agents can share one account and model with independent identities/instructions', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({
+      id: 'agent-1',
+      alias: 'coder',
+      accountId: 'acc-1',
+      provider: 'codex',
+      model: 'o4',
+      instructions: 'Write code',
+    });
+    await agents.create({
+      id: 'agent-2',
+      alias: 'reviewer',
+      accountId: 'acc-1',
+      provider: 'codex',
+      model: 'o4',
+      instructions: 'Review code',
+    });
+
+    const all = await agents.list();
+    assert.equal(all.length, 2);
+    assert.equal((await agents.resolve('coder')).instructions, 'Write code');
+    assert.equal((await agents.resolve('reviewer')).instructions, 'Review code');
+  });
+});

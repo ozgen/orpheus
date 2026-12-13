@@ -155,3 +155,43 @@ Not part of the original 20-dimension product-capability matrix (it's a scaffold
 2. OpenAI: SIWC ChatGPT-plan-usage is explicitly for open-source, locally-hosted apps (Orpheus qualifies as designed) but is in **preview** and requires app-managed token refresh + app-server restart on refresh.
 3. Admin kill-switches exist on the Claude side (`forceLoginMethod`, `forceLoginOrgUUID`, `allowedProviders`) that can block Orpheus-launched sessions on managed machines — expected and correct behavior, not a bug to work around.
 4. No official provider exposes a complete programmatic quota API except: Codex app-server's `account/rateLimits/read` (corrected finding above, with the SIWC-scoping caveat) and Copilot SDK's `account.getQuota`. Claude Code/Agent SDK expose only client-side cost _estimates_, never billing data, and no plan-quota read at all.
+
+## Implementation verification addendum — 2026-12-13
+
+The handoff fixture used placeholder RPC shapes. The pinned **0.177.4** binary's
+`app-server generate-ts` output confirms the implemented corrections:
+
+- Thread creation returns `result.thread.id`; turn creation uses `input` text
+  items and returns `result.turn.id`. Interrupt requires both thread and turn IDs.
+- Text deltas use `item/agentMessage/delta`. Output is buffered before `turn/start`
+  returns, including notifications that arrive before its response.
+- Command/file approvals are incoming `item/commandExecution/requestApproval` and
+  `item/fileChange/requestApproval` requests. Responses retain the original RPC ID
+  and use `accept`/`decline`. Permission grants use
+  `item/permissions/requestApproval`; Orpheus currently returns an empty grant.
+- SIWC requires the explicit `openai_chatgpt_plan` Responses provider configuration;
+  setting `ACCESS_TOKEN` alone does not configure inference. Model catalogs are not
+  evidence of account entitlement. See the [SIWC app-server guide](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
+- The user-approved read-only sandbox and user/on-request approval settings are
+  sent explicitly for thread start/resume and turn start, with network disabled.
+- An offline probe initializes the **real binary** with an isolated home and invalid
+  test token and confirms `account/read.account` is null. It neither performs
+  inference nor authenticates against the ambient native Codex session.
+
+**Evidence boundary:** schema verification and fixture tests establish wire-shape
+compatibility, not real inference or sandbox enforcement. OAuth rejection tests
+use local keys and mocked token responses. Real browser authorization, authenticated
+turns, cancellation, resume, approvals and refresh still need the user walkthrough.
+Earlier “documented-only” entries should be read with this narrower distinction.
+
+### Runtime-regression verification — pinned 0.177.4
+
+`initialize.params.capabilities.experimentalApi = true` is required before
+`thread/start.dynamicTools`. This was verified both from generated protocol and
+against the actual binary, including the original `-32600` rejection without it.
+`DynamicToolCallResponse` requires `contentItems` and `success` on failure as well
+as success; `errorMessage` alone is not that response schema. `ThreadResumeParams`
+does not accept dynamic-tool registration. Native no-inference tests also verify
+registration and the restricted conversation profile. Real model invocation,
+tool selection, persisted-tool restoration after a live thread restart, and SIWC
+inference remain pending live-provider validation.
