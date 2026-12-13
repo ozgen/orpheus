@@ -2,13 +2,139 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Stabilization handover for Claude — 2026-12-14
+
+This section is the current source of truth. Start here and with
+`specs/001-orpheus-foundation/tasks.md`; the older milestone notes below include
+superseded blockers and historical test totals. Do not repeat discovery or assume
+an older “not implemented” statement describes the current code.
+
+### Scope and outcome
+
+- Current authorization: stabilization, confirmed regressions and outstanding
+  verification only. No major implementation, MCP migration, new provider,
+  dependency, commit or push. Do not run live inference against the maintainer's
+  account without their explicit involvement; their Codex allowance is nearly used.
+- The user already confirmed basic Codex chat, repository context, file modification,
+  agent switching and approval requests in F5. Initial sign-in/basic-chat discovery
+  is not a current blocker. Complete story acceptance is still open.
+- This pass reproduced no runtime regression. No production code change was needed.
+  Reconciled stale task descriptions, completion claims and live-test assumptions.
+  T042 and T059 remain unchecked; T050–T052 remain partial reviews.
+- Latest implemented UI: safe Markdown and paragraph-preserving streaming; inline
+  independently identified native approvals; per-agent conversation permissions;
+  compact copy icons with acknowledgement; typed provider file summaries and native
+  current-Git comparisons. The removed activity-bar SVG is replaced by the existing
+  `media/orpheus-icon_v0.png`; other branding assets are unchanged.
+
+### Verification completed in this pass
+
+- `npm test`: **192 passed, 1 skipped, 193 total**, no failures. It ran with local
+  loopback access for OAuth fixtures. No live model inference was invoked.
+- `npm run compile`, `npm run typecheck`, `npm run lint`,
+  `npm run format:check` and `git diff --check` passed.
+- Verified via existing automated tests: manual delegation allow/ask/deny and
+  binding checks; nested tool dispatch on one client; independent agent threads;
+  parent cancellation with child partial results and task parentage; rejection of
+  delegation into an active ancestor; cancellation during connection preparation;
+  configurable execution/inactivity/request timeouts; durable submissions and
+  reload/recovery without duplicate partial responses; session permission isolation.
+- Process fixtures cover protocol behavior, native no-inference checks cover the
+  pinned handshake and restricted workspace-free filesystem profile, and host/DOM
+  fixtures cover approval identity/cleanup and UI messaging. These do not prove
+  real model delegation, actual OS clipboard/editor behavior or visual layout.
+- `tests/integration/providers-codex/liveCodex.test.ts` is an intentionally skipped,
+  **unimplemented placeholder**, not a working E2E harness. Setting
+  `ORPHEUS_LIVE_CODEX=1` currently makes that test throw. Do not enable it as a
+  substitute for the F5 walkthrough or claim it verifies a signed-in round trip.
+- Packaging was not repeated for this documentation pass. The previous inspected
+  VSIX predates the icon correction: rebuild with `npm run package` before sharing.
+  Only darwin-arm64 packaging has been checked; F5 visual/live checks remain open.
+
+### Minimal code map for the next maintainer
+
+| Concern                                                                     | Start here                                                                                        |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Composition, workspace/trust hooks, recovery, cancellation/disposal         | `src/extension.ts`                                                                                |
+| Direct/delegated turn lifecycle, parent signals, timeouts, task persistence | `src/orchestration/orchestration.ts`                                                              |
+| Task/history/permissions/workspace persistence and restart recovery         | `src/sessions/sessions.ts`, `sessions.types.ts`, `responseParts.ts`                               |
+| Receiving-agent authorization vs. native permissions                        | `src/permissions/permissions.ts`, `agentPermissions.ts`                                           |
+| Per-account processes, refresh/reconnect and isolated runtime homes         | `src/providers/codex/codexAdapterRegistry.ts`                                                     |
+| App-server turns, approval/tool cleanup, interrupt/inactivity behavior      | `src/providers/codex/codexAdapter.ts`, `jsonRpcClient.ts`                                         |
+| Manual/dynamic-tool delegation, context lookup, approval registry, Stop     | `src/ui/chatViewProvider.ts`, `approvalRegistry.ts`                                               |
+| Safe content/copy controls and current native Git comparisons               | `src/ui/markdown.ts`, `contentControls.ts`, `nativeGitDiff.ts`, `media/chat.js`, `media/chat.css` |
+
+Tests to consult only when needed: `tests/unit/orchestration/{delegate,handlePrompt}.test.ts`,
+`tests/unit/sessions/sessions.test.ts`, `tests/unit/ui/{chatViewProvider,approvalRegistry}.test.ts`
+and `tests/integration/providers-codex/{codexAdapter,jsonRpcClient,codexProtocol}.test.ts`.
+The suite uses Node's built-in runner and esbuild/VM host fixtures, not a new test
+framework. Generated `media/markdown.js` and `dist/` come from `npm run compile`.
+
+### Remaining decisions and limits
+
+- **T042 — full delegation authorization:** receiving-agent `delegationAuthorization`
+  is independent of native `approvalPolicy`. Trust, account/provider bindings,
+  session workspace, active-task boundaries and native sandbox restrictions exist.
+  Global/account/session/task policy inputs, precedence and configuration contracts
+  are not defined. Obtain concrete requirements before implementing them; an
+  approval dialog never substitutes for authorization or escalates native access.
+- **Execution chains:** active ancestors/concurrent reuse of the same session-agent
+  are rejected. There is no aggregate budget for repeated sequential delegation.
+  Any additional chain policy needs a defined rule; do not invent a hard limit.
+- **T059 — task controls/retries/decisions/checkpoints:** persisted task outcomes,
+  parentage and partial text exist. Retry eligibility/backoff, idempotency, checkpoint
+  schema, resume semantics and independent task controls are not specified/built.
+  Do not implement silent retries or describe stored outcomes as checkpoints.
+- **Timeouts:** execution has no fixed deadline by default; global and per-agent
+  overrides exist. Connection, protocol-request and inactivity settings are separate
+  and also default to disabled. Process exit is detected; a live but silent process
+  has no finite automatic stall deadline unless the relevant timeout is configured.
+  Preserve user cancellation and partial results; do not impose an arbitrary cap.
+- **Native diffs:** summaries/counts come from provider file-change events. Markdown
+  diff fences are proposed content, never applied automatically. “Current Git diff”
+  opens the built-in Git comparison and may include other existing edits; it is not
+  an isolated historical agent-only diff. No staging/reset/apply operation is added.
+- **Auth/account lifecycle:** token refresh/reconnect is implemented and fixture-tested,
+  but real expiry/reauthorization/revocation needs interactive verification. Disconnect
+  removes local credentials/account; referenced Agent records remain and are hidden
+  from the chat picker. Do not silently add cascade deletion or remote revocation.
+- No new architecture decision or provider capability was researched in this pass.
+  `docs/architecture.md` contains design-level future-provider material; the complete
+  table/trace audit remains T052, not a reason to implement deferred modules.
+
+### Precise next steps within the approved scope
+
+1. With the maintainer, use a disposable repository and the existing F5 launch.
+   First run the latest content checklist below (T067), then the permission/approval
+   checklist (T065/T062). Inspect narrow layout, v0 icon, raw clipboard contents,
+   links, native diffs and staged/unstaged preservation. Record actual results.
+2. Close remaining T026/T035 cases: stop during preparation/streaming, follow up,
+   reload and resume; use two aliases on one account with distinct instructions and
+   verify independent context. Basic chat need not be rediscovered.
+3. For T045, verify manual delegation and an actual `delegate_to_agent` call/result,
+   ask/deny, cancellation while a child runs or an approval waits, partial-result
+   persistence, reload and cycle rejection. Use the existing test files for a minimal
+   reproducer before fixing any confirmed failure. Do not treat generated prose
+   claiming delegation as evidence of a tool call.
+4. Review the remaining Codex process-unavailable/error scenarios (T050). Finish
+   only directly relevant documentation/capability discrepancies (T051/T052).
+   Keep T042/T059 open until requirements and implementation are complete.
+5. Re-run relevant checks after a fix; rebuild the VSIX before distributing the new
+   icon. Do not spend account allowance on unsupervised inference, broad discovery,
+   new integrations or speculative task/policy implementations.
+
+## Earlier implementation notes
+
+The following sections preserve historical evidence and detailed F5 checklists.
+The handover above takes precedence when an older statement conflicts with it.
+
 ## Activity-bar icon correction
 
 Removed the placeholder `media/orpheus-activitybar.svg`. The sidebar container and
 chat view now reference the existing `media/orpheus-icon_v0.png`, as requested.
 Manifest paths and formatting were checked. Visual appearance still needs F5.
 
-## Content blocks and verified file changes (current)
+## Content blocks and verified file changes (implemented increment)
 
 This increment refines the existing renderer and clipboard flow. It adds no
 framework, dependency, provider upgrade or Git management system.
