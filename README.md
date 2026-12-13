@@ -1,3 +1,5 @@
+<img src="media/orpheus-icon.png" alt="Orpheus logo" width="128">
+
 # Orpheus
 
 > **Your agents. Your accounts. Your rules.**
