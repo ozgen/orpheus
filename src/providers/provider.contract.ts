@@ -24,13 +24,13 @@ export interface PromptOptions {
   permissionMode?: 'readOnly' | 'workspaceWrite' | 'dangerFullAccess';
   /** Codex's documented AskForApproval enum, minus the `granular` object variant (not exposed yet). */
   approvalPolicy?: 'untrusted' | 'on-request' | 'never';
-  /** Independent of permissionMode — workspaceWrite never implies network access on its own. */
+  /** Independent of permissionMode: workspaceWrite never implies network access on its own. */
   networkAccess?: boolean;
   /**
    * Rendered team-roster text for dynamic agent-awareness refresh on an
    * EXISTING thread. Undefined when there are no teammates. Adapters that
    * support this should only actually resend it when it changed since the
-   * last turn on that thread — never on every turn.
+   * last turn on that thread, never on every turn.
    */
   teammatesContext?: string;
 }
@@ -76,7 +76,7 @@ export type StreamEvent =
 
 /**
  * Normalized to what was actually verified live against Codex's
- * account/rateLimits/read (docs/provider-capabilities.md §2a) — Codex reports
+ * account/rateLimits/read (docs/provider-capabilities.md §2a): Codex reports
  * percent-used rolling windows, not a used/limit pair. `raw` carries the
  * provider-native payload for anything the normalized fields don't cover,
  * rather than inventing fields no provider actually returns.

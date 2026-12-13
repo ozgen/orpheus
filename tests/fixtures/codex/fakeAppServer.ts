@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Fake `codex app-server`-shaped NDJSON JSON-RPC process for integration
- * tests. Never used by src/ — test-only. Responses are shaped per
+ * tests. Never used by src/: test-only. Responses are shaped per
  * docs/provider-capabilities.md and the live-verified shapes in
  * codexAdapter.ts's comments; thread/start+turn/start responses are the
  * documented-but-not-live-verified ones, since the real pair was

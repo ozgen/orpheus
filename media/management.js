@@ -61,7 +61,7 @@
       const delBtn = document.createElement('button');
       delBtn.className = 'danger';
       delBtn.textContent = 'Delete';
-      // Confirmation happens host-side (native showWarningMessage) — VS Code
+      // Confirmation happens host-side (native showWarningMessage): VS Code
       // webviews disable window.confirm()'s dialog, so it can't be trusted here.
       delBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'deleteAgent', id: agent.id });
@@ -208,7 +208,7 @@
       const renameBtn = document.createElement('button');
       renameBtn.className = 'secondary';
       renameBtn.textContent = 'Rename';
-      // Prompted host-side (native showInputBox) — VS Code webviews disable
+      // Prompted host-side (native showInputBox): VS Code webviews disable
       // window.prompt() (it returns null immediately), which was the real
       // cause of "Rename does not work."
       renameBtn.addEventListener('click', () => {

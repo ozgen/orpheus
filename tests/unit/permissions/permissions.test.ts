@@ -26,7 +26,7 @@ test('an unset delegationAuthorization defaults to asking, not auto-allowing (fa
 test('Codex-native approvalPolicy never substitutes for delegationAuthorization', () => {
   // Reproduces the real bug this field separates: an agent with a very
   // permissive native approvalPolicy ('never') must NOT be treated as
-  // having also authorized delegation — only delegationAuthorization governs
+  // having also authorized delegation: only delegationAuthorization governs
   // that, which is unset here and therefore defaults to 'ask'.
   const nativelyPermissiveButUnauthorizedForDelegation = agent({ approvalPolicy: 'never' });
   assert.equal(evaluateDelegatedAction(nativelyPermissiveButUnauthorizedForDelegation), 'ask');
@@ -35,7 +35,7 @@ test('Codex-native approvalPolicy never substitutes for delegationAuthorization'
 test('a stricter receiving-agent policy is never auto-approved regardless of context — delegation narrows, never escalates', () => {
   // Even though this models "the delegating agent would have allowed it",
   // evaluateDelegatedAction only ever looks at the RECEIVING agent's own
-  // delegationAuthorization — there is no parameter through which a
+  // delegationAuthorization: there is no parameter through which a
   // delegator's more permissive setting could leak in and escalate the
   // receiving agent's.
   const strictReceiver = agent({ delegationAuthorization: 'ask' });

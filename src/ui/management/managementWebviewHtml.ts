@@ -5,7 +5,7 @@ export interface ManagementHtmlOptions {
   initialSection?: 'agents' | 'accounts';
 }
 
-/** Pure HTML-string builder — no vscode import, same shape as chatWebviewHtml.ts. */
+/** Pure HTML-string builder: no vscode import, same shape as chatWebviewHtml.ts. */
 export function renderManagementHtml({
   cssUri,
   jsUri,

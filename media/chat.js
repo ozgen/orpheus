@@ -12,7 +12,7 @@
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
 
-  // Mirrors src/ui/relativeTime.ts — the webview can't import src/, so this
+  // Mirrors src/ui/relativeTime.ts: the webview can't import src/, so this
   // is a small intentional duplicate across the vscode/webview boundary,
   // same pattern already accepted for isAliasTaken in media/management.js.
   function formatRelativeTime(iso) {
@@ -587,7 +587,7 @@
       renameBtn.className = 'quiet';
       renameBtn.textContent = 'Rename';
       // Rename/delete are prompted/confirmed host-side (native VS Code
-      // dialogs) — window.prompt()/confirm() are disabled in VS Code
+      // dialogs): window.prompt()/confirm() are disabled in VS Code
       // webviews, which was the real cause of "Rename and Delete do not work."
       renameBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'renameSession', sessionId: session.id });
@@ -672,7 +672,7 @@
 
   // --- @mention autocomplete -------------------------------------------
   // Pure client-side convenience over the existing server-side `@alias `
-  // prefix convention in chatViewProvider.submitPrompt — no protocol change.
+  // prefix convention in chatViewProvider.submitPrompt: no protocol change.
   let mentionStart = -1;
   let mentionIndex = 0;
   let mentionMatches = [];
@@ -780,7 +780,7 @@
   );
 
   // Manual delegation moved to Orpheus: Delegate Task (Command Palette) /
-  // the settings QuickPick — no dedicated composer button per the user's
+  // the settings QuickPick: no dedicated composer button per the user's
   // explicit request; internal delegation capability is unchanged.
   byId('change-workspace').addEventListener('click', () =>
     vscode.postMessage({ type: 'selectWorkspace' }),

@@ -1,8 +1,8 @@
 import { dirname, resolve } from 'node:path';
 
 /**
- * Pure, no `vscode` import — unit-testable directly. Walks up from
- * `startPath` looking for a `.git` entry (file or directory — git worktrees
+ * Pure, no `vscode` import: unit-testable directly. Walks up from
+ * `startPath` looking for a `.git` entry (file or directory: git worktrees
  * use a `.git` FILE pointing at the real gitdir, so existence alone is
  * enough; no parsing needed). Stops at the filesystem root.
  */

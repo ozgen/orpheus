@@ -27,11 +27,11 @@ export interface ManagementPanelDeps {
 }
 
 /**
- * The dedicated agent/account management page — an editor-tab panel, not a
+ * The dedicated agent/account management page: an editor-tab panel, not a
  * sidebar view (per the explicit requirement for "sufficient space for
  * configuring multiple agents"). All CRUD delegates directly to
  * AgentStore/AccountStore/performSignIn/performReauthentication/the shared
- * disconnect helper — no reimplemented business logic.
+ * disconnect helper: no reimplemented business logic.
  */
 export class ManagementPanelProvider {
   private readonly deps: ManagementPanelDeps;
@@ -131,7 +131,7 @@ export class ManagementPanelProvider {
       case 'renameAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
-        // Native showInputBox, not the webview's window.prompt() — VS Code
+        // Native showInputBox, not the webview's window.prompt(): VS Code
         // webviews disable window.prompt() (it returns null immediately),
         // which was the real cause of "Rename does not work."
         const label = await vscode.window.showInputBox({

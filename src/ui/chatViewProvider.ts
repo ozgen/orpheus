@@ -30,7 +30,7 @@ import { ApprovalRegistry, type PendingApproval } from './approvalRegistry.ts';
 import { summarizeSession, sortByRecentActivity } from './historyState.ts';
 import type { ChatRenderState, HostMessage, WebviewMessage } from './chatProtocol.ts';
 
-/** Best-effort, non-throwing summary — never assumes a field is present. */
+/** Best-effort, non-throwing summary, never assumes a field is present. */
 function summarizeApproval(request: CodexApproval): string {
   const params = request.params as { command?: string; reason?: string | null } | undefined;
   if (request.method === 'item/commandExecution/requestApproval' && params?.command) {
@@ -351,7 +351,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * Resolves the effective workspace/repository context for this session's
    * next provider turn. Never silently falls back to "/" or an unrelated
    * process cwd: zero folders open means `cwd: undefined` (general
-   * conversation, no repository operations), explicitly — not a guess.
+   * conversation, no repository operations), explicitly, not a guess.
    * Validates a persisted path still exists before reuse.
    */
   private async resolveWorkspace(): Promise<ResolvedWorkspace | { error: string }> {
@@ -408,7 +408,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  /** Explicit user-triggered workspace change — persists for this conversation. */
+  /** Explicit user-triggered workspace change: persists for this conversation. */
   private async selectWorkspace(): Promise<void> {
     if (this.busy) return;
     const mode = await vscode.window.showQuickPick(
@@ -505,7 +505,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * Resolves which agent/session a server-initiated approval or tool call
    * belongs to by scanning ALL sessions' thread refs (never inferring
    * solely from the currently displayed conversation); falls back to
-   * leaving the agent unresolved — and the approval scoped to the account —
+   * leaving the agent unresolved (and the approval scoped to the account)
    * when the request carries no threadId or none matches.
    */
   private async resolveApprovalContext(
@@ -538,7 +538,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * The sole implementation of CodexAdapter's injected `approve` callback.
    * Prefers the inline chat UI; falls back to a native choice picker
    * when the webview cannot be shown;
-   * fails closed (denies) if neither can be shown — never hangs, never
+   * fails closed (denies) if neither can be shown, never hangs, never
    * defaults to approve.
    */
   async requestApproval(accountId: string, request: CodexApproval): Promise<boolean | string> {
@@ -616,7 +616,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /**
    * The injected `onToolCall` handler for CodexAdapter's `delegate_to_agent`
-   * dynamic tool — agent-initiated delegation, not a human button, not
+   * dynamic tool: agent-initiated delegation, not a human button, not
    * regex-parsed free text. Resolves the calling agent/session via the SAME
    * reverse-threadId lookup as `requestApproval` (never inferring from the
    * currently-displayed conversation), runs real orchestration (permission
@@ -676,7 +676,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Called when an account is disconnected — denies its outstanding approvals rather than leaving them stuck. */
+  /** Called when an account is disconnected: denies its outstanding approvals rather than leaving them stuck. */
   rejectApprovalsForAccount(accountId: string): void {
     this.approvalRegistry.rejectAll((approval) => approval.accountId === accountId);
     void this.postState();
@@ -704,7 +704,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  /** Called on extension disposal — denies every outstanding approval. */
+  /** Called on extension disposal: denies every outstanding approval. */
   rejectAllApprovals(): void {
     this.approvalRegistry.rejectAll();
   }
@@ -879,7 +879,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const session = await this.sessions.get(sessionId);
     if (!session) return;
     const currentTitle = summarizeSession(session, await this.agents.list()).title;
-    // Native showInputBox, not the webview's window.prompt() — VS Code
+    // Native showInputBox, not the webview's window.prompt(): VS Code
     // webviews disable window.prompt() (it returns null immediately), which
     // was the real cause of "Rename does not work."
     const title = await vscode.window.showInputBox({
@@ -910,7 +910,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
-  /** Manual delegation trigger — Command Palette / settings QuickPick, not the main composer. */
+  /** Manual delegation trigger: Command Palette / settings QuickPick, not the main composer. */
   async delegateTask(): Promise<void> {
     if (this.busy) return;
     const agentList = await this.agents.list();
@@ -989,7 +989,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /**
    * The injected DelegationApprover for Orchestration.delegate's 'ask'
-   * path — reuses the same inline pendingApprovals UI as Codex-native
+   * path: reuses the same inline pendingApprovals UI as Codex-native
    * approvals (PendingApproval's fields are already generic), rather than
    * inventing a second approval UI.
    */
@@ -1013,7 +1013,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       await vscode.commands.executeCommand('orpheus.openChat');
     } catch {
-      /* best-effort reveal only — the webview is already open in practice,
+      /* best-effort reveal only: the webview is already open in practice,
          since delegation is always triggered from inside it. */
     }
     if (!vscode.workspace.isTrusted || this.cancellationRequested || signal?.aborted) return false;

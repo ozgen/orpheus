@@ -7,13 +7,13 @@ Written by hand in this discovery phase, in GitHub Spec Kit's spec-template shap
 
 ## User Scenarios & Testing _(mandatory)_
 
-### User Story 1 - Configure one agent on one account and talk to it (Priority: P1)
+### User Story 1: Configure one agent on one account and talk to it (Priority: P1)
 
 A developer with one Codex account configures a single Orpheus agent (alias, instructions, model) bound to that account, opens Orpheus's chat view, and has a working conversation with streaming responses.
 
 **Why this priority**: this is the smallest end-to-end slice that proves the core architectural bet (Orpheus can supervise a provider process and present a usable chat surface) without any multi-agent or multi-provider complexity. Nothing else in the product is possible if this doesn't work.
 
-**Independent Test**: can be fully implemented, tested, and demoed alone — one provider, one account, one agent, one session, no delegation.
+**Independent Test**: can be fully implemented, tested, and demoed alone: one provider, one account, one agent, one session, no delegation.
 
 **Acceptance Scenarios**:
 
@@ -21,33 +21,33 @@ A developer with one Codex account configures a single Orpheus agent (alias, ins
 2. **Given** an active conversation, **When** the developer closes and reopens VS Code, **Then** the session and its history are still present and resumable.
 3. **Given** an active conversation, **When** the developer cancels an in-flight response, **Then** execution stops and the session remains usable for a new prompt.
 
-### User Story 2 - Two logical agents, one account, one session (Priority: P2)
+### User Story 2: Two logical agents, one account, one session (Priority: P2)
 
 The same developer configures a second agent alias (e.g. a "reviewer" persona) bound to the _same_ Codex account, and addresses each by its alias within one session.
 
-**Why this priority**: validates the agent/account separation that is central to the product's value proposition and was confirmed in research to have no provider-native equivalent — it is Orpheus's own logic to get right.
+**Why this priority**: validates the agent/account separation that is central to the product's value proposition and was confirmed in research to have no provider-native equivalent: it is Orpheus's own logic to get right.
 
-**Independent Test**: depends on Story 1's chat surface, but is independently demoable once it exists — two aliases, one account, no second provider needed.
+**Independent Test**: depends on Story 1's chat surface, but is independently demoable once it exists: two aliases, one account, no second provider needed.
 
 **Acceptance Scenarios**:
 
 1. **Given** two agent aliases bound to the same account, **When** the developer mentions each alias in turn, **Then** each responds with its own configured instructions/responsibilities while both requests draw on the same account's usage allowance.
 2. **Given** both aliases are active in one session, **When** the developer inspects the session, **Then** the brief's required per-session state (participating agents, provider thread references) is visibly present and distinguishes the two.
 
-### User Story 3 - Basic delegation between two agents (Priority: P3)
+### User Story 3: Basic delegation between two agents (Priority: P3)
 
-**Rescoped from the original "across two providers" framing** per the resolved FR-008 decision below: Claude is deferred past this MVP, so this story proves delegation and permission re-evaluation using two Codex-bound agents on the same account (e.g. `@cox` and `@coxreviewer`, both already introduced in Story 2) rather than requiring a second provider. Cross-provider delegation (the original framing) becomes a Phase 2 follow-on story once a second provider adapter exists — see `docs/roadmap.md`.
+**Rescoped from the original "across two providers" framing** per the resolved FR-008 decision below: Claude is deferred past this MVP, so this story proves delegation and permission re-evaluation using two Codex-bound agents on the same account (e.g. `@cox` and `@coxreviewer`, both already introduced in Story 2) rather than requiring a second provider. Cross-provider delegation (the original framing) becomes a Phase 2 follow-on story once a second provider adapter exists; see `docs/roadmap.md`.
 
 The developer, with the two agent aliases from Story 2 already configured, manually delegates a task from one to the other within a session.
 
-**Why this priority**: this is the first place the delegation/permission-reevaluation requirement (`docs/architecture.md`, `docs/security.md`) actually has to exist, not just be designed — it does not require a second provider to prove.
+**Why this priority**: this is the first place the delegation/permission-reevaluation requirement (`docs/architecture.md`, `docs/security.md`) actually has to exist, not just be designed: it does not require a second provider to prove.
 
-**Independent Test**: depends on Stories 1–2's infrastructure but is a distinct, independently demoable capability — manual delegation only, no automatic routing, no second provider.
+**Independent Test**: depends on Stories 1 to 2's infrastructure but is a distinct, independently demoable capability: manual delegation only, no automatic routing, no second provider.
 
 **Acceptance Scenarios**:
 
 1. **Given** an active session with two Codex-bound agent aliases (from Story 2), **When** the developer explicitly delegates a task from one alias to the other (e.g. `@cox ... ask @coxreviewer to review it`), **Then** the receiving alias gets task-relevant context (not the full raw transcript verbatim) and responds within the same session.
-2. **Given** the receiving agent's permission mode differs from the delegating agent's, **When** a delegated action requires approval, **Then** the approval is evaluated under the _receiving_ agent's configured permission mode and all applicable global/workspace/account/session/provider/task restrictions — never inherited or loosened from the delegating agent's state.
+2. **Given** the receiving agent's permission mode differs from the delegating agent's, **When** a delegated action requires approval, **Then** the approval is evaluated under the _receiving_ agent's configured permission mode and all applicable global/workspace/account/session/provider/task restrictions, never inherited or loosened from the delegating agent's state.
 
 ### Edge Cases
 
@@ -61,13 +61,13 @@ The developer, with the two agent aliases from Story 2 already configured, manua
 ### Functional Requirements
 
 - **FR-001**: System MUST let a user configure at least one Orpheus agent (alias, bound account, provider, custom instructions, model/reasoning where the provider supports it) without requiring any new subscription or API key beyond what the user already holds for that provider.
-- **FR-002 (resolved)**: System MUST support at least the Codex provider end-to-end for the MVP (programmatic prompt submission, streaming, session resume, cancellation), per the provider-capabilities findings. **Integration mechanism**: `@openai/codex` npm package (pinned) for platform-specific binary distribution, with Orpheus's own JSON-RPC client talking directly to `codex app-server` (Option A, `docs/technical-feasibility.md` §"Codex integration mechanism") — not a global CLI install, not `@openai/codex-sdk`, not a custom binary downloader.
+- **FR-002 (resolved)**: System MUST support at least the Codex provider end-to-end for the MVP (programmatic prompt submission, streaming, session resume, cancellation), per the provider-capabilities findings. **Integration mechanism**: `@openai/codex` npm package (pinned) for platform-specific binary distribution, with Orpheus's own JSON-RPC client talking directly to `codex app-server` (Option A, `docs/technical-feasibility.md` §"Codex integration mechanism"), not a global CLI install, not `@openai/codex-sdk`, not a custom binary downloader.
 - **FR-003**: Users MUST be able to address a configured agent by its alias in the chat view and receive a response attributed to that agent.
 - **FR-004**: System MUST persist each chat view as an independent session (history, participating agents, provider thread references) that survives a VS Code restart.
 - **FR-005**: System MUST support multiple agent aliases bound to the same provider account within one session, without the provider needing any native multi-identity feature.
 - **FR-006**: System MUST support manual delegation of a task from one agent to another within a session, sharing only task-relevant context rather than the full raw transcript.
-- **FR-007**: System MUST re-evaluate permissions for a delegated action against the receiving agent's configured permission mode **together with** any applicable global, workspace, account, session, provider, and task-level restrictions, taking the most restrictive applicable outcome — an agent MUST NOT approve its own permission request or grant permissions to another agent, and delegation MUST NOT escalate a permission beyond what the receiving agent would independently have (per the constitution's Principle III).
-- **FR-008 (resolved)**: Claude is **deferred past this MVP**. System MUST NOT implement a Claude integration pattern that offers claude.ai login or rate limits as a third-party-provided feature, absent prior Anthropic approval; when Claude is added in a later phase, it MUST use the user's own API key. This MVP ships Codex-only (Stories 1–3, with Story 3 rescoped to same-provider delegation); Copilot and Claude adapters are Phase 2 per `docs/roadmap.md`.
+- **FR-007**: System MUST re-evaluate permissions for a delegated action against the receiving agent's configured permission mode **together with** any applicable global, workspace, account, session, provider, and task-level restrictions, taking the most restrictive applicable outcome: an agent MUST NOT approve its own permission request or grant permissions to another agent, and delegation MUST NOT escalate a permission beyond what the receiving agent would independently have (per the constitution's Principle III).
+- **FR-008 (resolved)**: Claude is **deferred past this MVP**. System MUST NOT implement a Claude integration pattern that offers claude.ai login or rate limits as a third-party-provided feature, absent prior Anthropic approval; when Claude is added in a later phase, it MUST use the user's own API key. This MVP ships Codex-only (Stories 1 to 3, with Story 3 rescoped to same-provider delegation); Copilot and Claude adapters are Phase 2 per `docs/roadmap.md`.
 - **FR-009**: System MUST surface a clear, non-silent error when a bound provider's process is unavailable (not installed, not authenticated, or crashed) rather than failing silently or inventing a response.
 - **FR-010**: System MUST reuse each provider's native context-compaction mechanism rather than re-implementing compaction per provider.
 
@@ -91,7 +91,7 @@ The developer, with the two agent aliases from Story 2 already configured, manua
 
 ## Assumptions
 
-- **The MVP is Codex-only** (OpenAI's documented SIWC sanctioning makes it the lowest-friction, fully-sanctioned starting point). Claude is explicitly deferred past this MVP per the resolved FR-008; Copilot remains Phase 2 pending the still-unretrieved GitHub ToS text (`docs/security.md`) — planning for it continues, but no adapter ships in this MVP either.
+- **The MVP is Codex-only** (OpenAI's documented SIWC sanctioning makes it the lowest-friction, fully-sanctioned starting point). Claude is explicitly deferred past this MVP per the resolved FR-008; Copilot remains Phase 2 pending the still-unretrieved GitHub ToS text (`docs/security.md`): planning for it continues, but no adapter ships in this MVP either.
 - "Multiple logical agents per account" is accepted as purely an Orpheus-level concept for the MVP, not a provider-native feature, consistent with every provider's documented absence of such a primitive.
 - Automatic/adaptive delegation (vs. the manual delegation in Story 3) is deferred past the MVP, consistent with the roadmap in `docs/roadmap.md`.
 - Cross-provider delegation (the original framing of Story 3) is deferred to Phase 2, once a second provider adapter exists; this MVP's Story 3 proves the same delegation/permission mechanism using two same-provider agents instead.

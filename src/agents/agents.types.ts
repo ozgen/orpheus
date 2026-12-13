@@ -7,7 +7,7 @@ export type ApprovalPolicy = 'untrusted' | 'on-request' | 'never';
 export type PermissionMode = 'readOnly' | 'workspaceWrite';
 
 /**
- * Orpheus's OWN delegation-authorization decision for this agent — distinct
+ * Orpheus's OWN delegation-authorization decision for this agent: distinct
  * from `approvalPolicy` (Codex's native sandbox/command-approval setting).
  * Never inferred from `approvalPolicy`: a Codex approval dialog answers "may
  * Codex run this command," not "may another Orpheus agent hand this agent a
@@ -21,18 +21,18 @@ export interface Agent {
   alias: string;
   /** Human-facing label, independent of the unique alias used for @mentions. */
   displayName?: string;
-  /** Free-text role/responsibility description — descriptive only, never a hardcoded behavior switch. */
+  /** Free-text role/responsibility description: descriptive only, never a hardcoded behavior switch. */
   role?: string;
   accountId: string;
   provider: ProviderId;
   instructions?: string;
   model?: string;
   reasoningEffort?: string;
-  /** Verified against the pinned Codex runtime's generated SandboxMode/SandboxPolicy types — see codexAdapter.ts. */
+  /** Verified against the pinned Codex runtime's generated SandboxMode/SandboxPolicy types; see codexAdapter.ts. */
   permissionMode?: PermissionMode;
   approvalPolicy?: ApprovalPolicy;
-  /** Independent of permissionMode — workspaceWrite never implies network access. */
+  /** Independent of permissionMode: workspaceWrite never implies network access. */
   networkAccess?: boolean;
-  /** Orpheus's own delegation authorization for this agent as a RECEIVER — see DelegationAuthorization. */
+  /** Orpheus's own delegation authorization for this agent as a RECEIVER; see DelegationAuthorization. */
   delegationAuthorization?: DelegationAuthorization;
 }

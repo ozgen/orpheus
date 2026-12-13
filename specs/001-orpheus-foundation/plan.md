@@ -6,36 +6,36 @@ Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec 
 
 ## Summary
 
-Implement the Phase-1 MVP from `spec.md` (Stories 1–3: single Codex-bound agent chat, two agent aliases sharing one account, manual delegation between two Codex-bound agents with receiving-agent permission re-evaluation) as a modular monolith inside a VS Code extension. Each provider (Codex first) is an out-of-process adapter behind a capability-discovery contract; agent identity, account credentials, and session state are kept as independent modules per `docs/architecture.md`'s module structure; delegation permission re-evaluation is a dedicated, multi-layered, non-escalating policy evaluation, never inherited from the delegating agent.
+Implement the Phase-1 MVP from `spec.md` (Stories 1 to 3: single Codex-bound agent chat, two agent aliases sharing one account, manual delegation between two Codex-bound agents with receiving-agent permission re-evaluation) as a modular monolith inside a VS Code extension. Each provider (Codex first) is an out-of-process adapter behind a capability-discovery contract; agent identity, account credentials, and session state are kept as independent modules per `docs/architecture.md`'s module structure; delegation permission re-evaluation is a dedicated, multi-layered, non-escalating policy evaluation, never inherited from the delegating agent.
 
-**Real Codex transport mechanism — resolved: Option A.** `@openai/codex` (npm, pinned `0.177.4`) for platform-specific binary distribution only, with Orpheus's own JSON-RPC client (`src/providers/codex/{binaryResolver,jsonRpcClient,codexAdapter,codexAuth}.ts`) talking directly to `codex app-server` over its documented NDJSON protocol — not a global CLI install, not `@openai/codex-sdk` (verified materially thinner than raw app-server — see `docs/technical-feasibility.md`), not a custom binary downloader, not a from-scratch agentic loop against the raw Responses API. `initialize`/`account/read`/`account/rateLimits/read`/`model/list` shapes are live-verified against the real binary (read-only); `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`thread/compact/start`/approval-response remain documented-only, exercised against a fake fixture server.
+**Real Codex transport mechanism (resolved: Option A.** `@openai/codex` (npm, pinned `0.177.4`) for platform-specific binary distribution only, with Orpheus's own JSON-RPC client (`src/providers/codex/{binaryResolver,jsonRpcClient,codexAdapter,codexAuth}.ts`) talking directly to `codex app-server` over its documented NDJSON protocol) not a global CLI install, not `@openai/codex-sdk` (verified materially thinner than raw app-server; see `docs/technical-feasibility.md`), not a custom binary downloader, not a from-scratch agentic loop against the raw Responses API. `initialize`/`account/read`/`account/rateLimits/read`/`model/list` shapes are live-verified against the real binary (read-only); `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`thread/compact/start`/approval-response remain documented-only, exercised against a fake fixture server.
 
 ## Technical Context
 
 - **Language/Version**: TypeScript, targeting the VS Code Extension API's supported Node.js runtime.
-- **Primary Dependencies**: VS Code Extension API; Node's `child_process` for provider process supervision (accepted — see `docs/architecture.md` §"Technical stack (decided)"); `@openai/codex` (pinned `0.177.4`, npm `dependencies`) solely for npm-managed platform-specific binary distribution — Orpheus's own code speaks the app-server's JSON-RPC protocol directly rather than using that package's own CLI entry point or the separate `@openai/codex-sdk` package. No provider binary is vendored by Orpheus itself — `@openai/codex`'s own `optionalDependencies` mechanism supplies the platform binary at `npm install` time (constitution's license-discipline constraint; Apache-2.0, one-way GPLv3-compatible).
-- **Storage**: flat JSON/JSONL files under the extension's global storage URI for Phase 1 (accepted — `docs/architecture.md`).
-- **Testing**: Node's built-in `node:test`/`node:assert` via `--experimental-strip-types` (available since Node 22.6 LTS) — no added test-framework dependency. Directory shape per `docs/architecture.md` §"tests/ tree shape".
+- **Primary Dependencies**: VS Code Extension API; Node's `child_process` for provider process supervision (accepted (see `docs/architecture.md` §"Technical stack (decided)"); `@openai/codex` (pinned `0.177.4`, npm `dependencies`) solely for npm-managed platform-specific binary distribution) Orpheus's own code speaks the app-server's JSON-RPC protocol directly rather than using that package's own CLI entry point or the separate `@openai/codex-sdk` package. No provider binary is vendored by Orpheus itself: `@openai/codex`'s own `optionalDependencies` mechanism supplies the platform binary at `npm install` time (constitution's license-discipline constraint; Apache-2.0, one-way GPLv3-compatible).
+- **Storage**: flat JSON/JSONL files under the extension's global storage URI for Phase 1 (accepted: `docs/architecture.md`).
+- **Testing**: Node's built-in `node:test`/`node:assert` via `--experimental-strip-types` (available since Node 22.6 LTS): no added test-framework dependency. Directory shape per `docs/architecture.md` §"tests/ tree shape".
 - **Target Platform**: VS Code desktop extension.
-- **Project Type**: single extension (modular monolith, no separate backend — constitution Principle V).
-- **Performance Goals**: not yet specified — no numeric targets exist in the discovery research; none invented here (constitution Principle IV).
-- **Constraints**: GPLv3 license discipline (dependencies must be GPLv3-compatible; proprietary provider tools depended on only as the user's own separately-installed executables, never vendored — `docs/technical-feasibility.md`); Anthropic's prohibition on offering claude.ai login/rate limits without prior approval (`docs/security.md`); no mandatory backend (Principle V).
-- **Scale/Scope**: single user, local machine, one VS Code window at a time for Phase 1 — no multi-window or remote-session scope in this plan.
+- **Project Type**: single extension (modular monolith, no separate backend: constitution Principle V).
+- **Performance Goals**: not yet specified: no numeric targets exist in the discovery research; none invented here (constitution Principle IV).
+- **Constraints**: GPLv3 license discipline (dependencies must be GPLv3-compatible; proprietary provider tools depended on only as the user's own separately-installed executables, never vendored: `docs/technical-feasibility.md`); Anthropic's prohibition on offering claude.ai login/rate limits without prior approval (`docs/security.md`); no mandatory backend (Principle V).
+- **Scale/Scope**: single user, local machine, one VS Code window at a time for Phase 1: no multi-window or remote-session scope in this plan.
 
 ## Constitution Check
 
 _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 
-| Principle                            | Check                                                                                                                                                                                                                                                                                                                                                               | Result                                    |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| I. Orchestration, Not Provision      | Every response in Stories 1–3 is attributed to a provider adapter's own output; Orpheus generates no completion itself                                                                                                                                                                                                                                              | **Pass**                                  |
-| II. Provider Terms Are Load-Bearing  | Codex chosen first specifically because it's the only provider with a documented, open-source-sanctioned subscription path (SIWC); FR-008 is now resolved — Claude is deferred past this MVP rather than shipped under an unapproved pattern                                                                                                                        | **Pass** (FR-008 resolved, not left open) |
-| III. Runtime-Enforced Permissions    | Delegation permission re-evaluation is a dedicated `permissions` module input, never the delegating agent's state; enforcement is via each provider's own approval mechanism, not a prompt                                                                                                                                                                          | **Pass**                                  |
-| IV. No Invented Facts                | Provider-adapter contract uses capability discovery; Claude's lack of `readQuota` is a declared absence, not a placeholder; no performance/scale numbers invented above                                                                                                                                                                                             | **Pass**                                  |
-| V. Local-First, No Mandatory Backend | Single extension, no server component in this plan                                                                                                                                                                                                                                                                                                                  | **Pass**                                  |
-| VI. Minimal, Justified Abstraction   | `context` module deliberately NOT founded in this plan (no Story 1–3 need yet crosses its threshold on its own — founding happens the moment implementation work hits one of its trigger conditions, tracked as a Phase 1 implementation note, not a pre-built module); provider-adapter contract sized to exactly the three real providers, no speculative methods | **Pass**                                  |
+| Principle                            | Check                                                                                                                                                                                                                                                                                                                                                                 | Result                                    |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| I. Orchestration, Not Provision      | Every response in Stories 1 to 3 is attributed to a provider adapter's own output; Orpheus generates no completion itself                                                                                                                                                                                                                                             | **Pass**                                  |
+| II. Provider Terms Are Load-Bearing  | Codex chosen first specifically because it's the only provider with a documented, open-source-sanctioned subscription path (SIWC); FR-008 is now resolved: Claude is deferred past this MVP rather than shipped under an unapproved pattern                                                                                                                           | **Pass** (FR-008 resolved, not left open) |
+| III. Runtime-Enforced Permissions    | Delegation permission re-evaluation is a dedicated `permissions` module input, never the delegating agent's state; enforcement is via each provider's own approval mechanism, not a prompt                                                                                                                                                                            | **Pass**                                  |
+| IV. No Invented Facts                | Provider-adapter contract uses capability discovery; Claude's lack of `readQuota` is a declared absence, not a placeholder; no performance/scale numbers invented above                                                                                                                                                                                               | **Pass**                                  |
+| V. Local-First, No Mandatory Backend | Single extension, no server component in this plan                                                                                                                                                                                                                                                                                                                    | **Pass**                                  |
+| VI. Minimal, Justified Abstraction   | `context` module deliberately NOT founded in this plan (no Story 1 to 3 need yet crosses its threshold on its own: founding happens the moment implementation work hits one of its trigger conditions, tracked as a Phase 1 implementation note, not a pre-built module); provider-adapter contract sized to exactly the three real providers, no speculative methods | **Pass**                                  |
 
-No violations — the Complexity Tracking table below is empty.
+No violations: the Complexity Tracking table below is empty.
 
 ## Project Structure
 
@@ -52,15 +52,15 @@ specs/001-orpheus-foundation/
 
 ```
 src/
-├── extension.ts         # activation/deactivation lifecycle only — no composition-root wiring yet
+├── extension.ts         # activation/deactivation lifecycle only: no composition-root wiring yet
 ├── providers/
-│   ├── provider.contract.ts   # capability-discovery contract — provider-agnostic
+│   ├── provider.contract.ts   # capability-discovery contract: provider-agnostic
 │   └── codex/
 │       ├── binaryResolver.ts  # resolves @openai/codex-<platform>'s native binary path
 │       ├── jsonRpcClient.ts   # NDJSON JSON-RPC over stdio, request/response correlation
 │       ├── codexAdapter.ts    # implements provider.contract.ts against the real binary
 │       └── codexAuth.ts       # SIWC OAuth/PKCE sign-in + refresh (not yet exercised live)
-│   # claude/, copilot/ — Phase 2, out of scope here
+│   # claude/, copilot/: Phase 2, out of scope here
 ├── accounts/
 │   ├── accounts.ts / accounts.types.ts
 │   ├── secretStore.types.ts       # mirrors vscode.SecretStorage's shape
@@ -69,12 +69,12 @@ src/
 ├── orchestration/        # handlePrompt + cancel only (US1 scope); delegate() is Phase 5
 ├── sessions/
 └── storage/
-    # permissions/, ui/, and context/ are intentionally absent this increment —
+    # permissions/, ui/, and context/ are intentionally absent this increment:
     # context/ in particular is reserved, founded only when a concrete trigger
     # (independent threads, optimization, handover, decision/checkpoint
     # preservation, same- or cross-provider delegation) is actually hit during
     # implementation, per docs/architecture.md. extension.ts does not yet wire
-    # providers/codex into orchestration — that composition-root work happens
+    # providers/codex into orchestration: that composition-root work happens
     # alongside ui/.
 ```
 
@@ -82,8 +82,8 @@ src/
 
 ## Complexity Tracking
 
-_No entries — no Constitution Check violations in this plan._
+_No entries: no Constitution Check violations in this plan._
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 | --------- | ---------- | ------------------------------------ |
-| —         | —          | —                                    |
+| (         | )          | :                                    |

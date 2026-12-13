@@ -1,8 +1,8 @@
 # Claude Instructions
 
-Project principles for Orpheus live in [.specify/memory/constitution.md](.specify/memory/constitution.md) — read it before making any architectural or provider-integration decision.
+Project principles for Orpheus live in [.specify/memory/constitution.md](.specify/memory/constitution.md): read it before making any architectural or provider-integration decision.
 
-This file intentionally does not restate the repository owner's global `~/.claude/CLAUDE.md` engineering rules — those apply here as everywhere else and take precedence over anything that would conflict with them.
+This file intentionally does not restate the repository owner's global `~/.claude/CLAUDE.md` engineering rules: those apply here as everywhere else and take precedence over anything that would conflict with them.
 
 Current implementation status, pending work, and known blockers: [DEVELOPMENT.md](DEVELOPMENT.md).
 

@@ -171,10 +171,10 @@ test('team-awareness instructions are sent only on a brand-new thread, not on a 
     );
 
     for await (const _e of orchestration.handlePrompt('session-1', 'cox', 'first turn')) {
-      // drain — new thread, should carry the introduction
+      // drain: new thread, should carry the introduction
     }
     for await (const _e of orchestration.handlePrompt('session-1', 'cox', 'second turn')) {
-      // drain — existing thread, should NOT repeat the introduction
+      // drain: existing thread, should NOT repeat the introduction
     }
 
     assert.equal(adapter.calls.length, 2);

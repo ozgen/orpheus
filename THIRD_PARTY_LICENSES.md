@@ -19,7 +19,7 @@ over its own documented JSON-RPC `app-server` protocol. Orpheus does not use
 
 The published `@openai/codex` npm package does not ship a separate `LICENSE`
 file in its tarball (verified directly against the installed package
-contents) — only a `package.json` `"license": "Apache-2.0"` field. The full
+contents): only a `package.json` `"license": "Apache-2.0"` field. The full
 license text is reproduced below to satisfy Apache-2.0's attribution and
 notice requirements.
 

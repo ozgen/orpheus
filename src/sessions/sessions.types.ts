@@ -8,7 +8,7 @@ export interface SessionHistoryEntry {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
-  /** Set when this turn was delegated by another agent — the delegating agent's id. */
+  /** Set when this turn was delegated by another agent: the delegating agent's id. */
   delegatedBy?: string;
 }
 

@@ -14,16 +14,16 @@ npm-debug.log*
 Thumbs.db
 *.log
 
-# Claude Code local/machine-specific settings — per Spec Kit's own "Agent
+# Claude Code local/machine-specific settings: per Spec Kit's own "Agent
 # Folder Security" notice. .claude/skills/ is shared Spec Kit scaffolding
-# (reviewed — plain markdown workflow instructions, no secrets) and stays
+# (reviewed: plain markdown workflow instructions, no secrets) and stays
 # committed, same treatment as .specify/templates/.
 .claude/settings.local.json
 .claude/settings.json
 .claude/*.local.json
 
 # Spec Kit machine-local state is handled by .specify/.gitignore (feature.json,
-# per-machine extension overrides, installed integration packages) — not
+# per-machine extension overrides, installed integration packages), not
 # duplicated here; shared scaffolding (.specify/memory, templates, scripts)
 # stays committed.
 

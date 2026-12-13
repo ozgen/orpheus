@@ -2,7 +2,7 @@ import { test } from 'node:test';
 
 /**
  * Real-provider integration tier. Gated behind ORPHEUS_LIVE_CODEX=1, which is
- * unset in this sandboxed environment — reported as a visible, explained
+ * unset in this sandboxed environment: reported as a visible, explained
  * skip, never silently omitted and never treated as a pass. Exercising this
  * requires the user's own interactive SIWC sign-in; see src/providers/codex/codexAuth.ts.
  */

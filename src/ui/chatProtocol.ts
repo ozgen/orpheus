@@ -36,11 +36,11 @@ export interface ChatRenderState {
   activeAlias?: string;
   error?: string;
   warning?: string;
-  /** Always an array, empty when none — simultaneous requests never overwrite each other. */
+  /** Always an array, empty when none: simultaneous requests never overwrite each other. */
   pendingApprovals: PendingApproval[];
   /** 'history' shows the in-webview conversation list in place of the active chat. */
   view: 'chat' | 'history';
-  /** Populated only while view === 'history' — fetched on demand, not on every render. */
+  /** Populated only while view === 'history': fetched on demand, not on every render. */
   sessions?: SessionSummary[];
   /** Human-readable label for the session's resolved workspace/repository context, or undefined when none. */
   workspaceLabel?: string;

@@ -8,7 +8,7 @@ const openaiKeys = createRemoteJWKSet(new URL('https://auth.openai.com/.well-kno
  * Sign-in-with-ChatGPT (SIWC) OAuth/PKCE flow, per
  * developers.openai.com/siwc/token-sharing-open-source/sign-in. Endpoint
  * URLs and parameter names below are docs-derived, not yet exercised against
- * a real round trip — this is explicitly unverified until the real-provider
+ * a real round trip: this is explicitly unverified until the real-provider
  * test tier runs with the user present to complete the browser step.
  */
 const AUTHORIZE_URL = 'https://auth.openai.com/api/accounts/authorize';
@@ -52,7 +52,7 @@ function randomToken(): string {
 /**
  * Runs the full interactive sign-in: starts a loopback redirect listener,
  * opens the system browser, waits for the callback, exchanges the code.
- * Cannot be completed without the user's own interactive browser session —
+ * Cannot be completed without the user's own interactive browser session:
  * callers must only invoke this when the user has asked to sign in now.
  */
 export async function signIn(deps: SignInDeps, options: SignInOptions): Promise<CodexTokens> {

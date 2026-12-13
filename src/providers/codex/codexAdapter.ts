@@ -49,7 +49,7 @@ export interface DynamicToolCallOutcome {
  * generate-ts`, pinned 0.177.4): `ServerRequest`'s `item/tool/call` method
  * carries `DynamicToolCallParams`, and a thread registers callable tools via
  * `ThreadStartParams.dynamicTools`. This is a genuine model-callable tool
- * loop (not CLI/TOML-only MCP config) — the mechanism "delegate_to_agent"
+ * loop (not CLI/TOML-only MCP config): the mechanism "delegate_to_agent"
  * rides on for agent-initiated delegation, never regex-parsed free text.
  */
 const DELEGATE_TOOL_SPEC = {
@@ -85,10 +85,10 @@ interface TurnStream {
  * Codex's SandboxMode string enum (thread-level `sandbox` field) and the
  * matching SandboxPolicy object (turn-level `sandboxPolicy` field), verified
  * directly against `codex app-server generate-ts --experimental` output for
- * the pinned 0.177.4 binary — never pattern-guessed, since this is
+ * the pinned 0.177.4 binary, never pattern-guessed, since this is
  * security-sensitive configuration. `workspaceWrite`'s `writableRoots`
  * defaults to `[cwd]` when a cwd is known, or `[]` (no writable roots,
- * effectively still restrictive) otherwise — erring toward the safe default
+ * effectively still restrictive) otherwise: erring toward the safe default
  * when the caller hasn't supplied one.
  */
 function sandboxMode(permissionMode: PromptOptions['permissionMode']): string {
@@ -373,7 +373,7 @@ export class CodexAdapter implements ProviderAdapter {
           network: { enabled: false },
         },
       },
-      // Only advertised when a real handler is wired — never claim a tool we'd reject.
+      // Only advertised when a real handler is wired, never claim a tool we'd reject.
       dynamicTools: this.onToolCall && this.experimentalApi ? [DELEGATE_TOOL_SPEC] : undefined,
     };
     let threadId = threadRef;
@@ -405,7 +405,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.streams.set(threadId, stream);
     try {
       // Re-asserted every turn (never silently reuses a stale cwd on an
-      // existing thread — verified field: TurnStartParams.cwd "overrides for
+      // existing thread: verified field: TurnStartParams.cwd "overrides for
       // this turn and subsequent turns").
       const turnParams: Record<string, unknown> = {
         threadId,
@@ -422,7 +422,7 @@ export class CodexAdapter implements ProviderAdapter {
       };
       // Dynamic agent-awareness refresh for an EXISTING thread: only resent
       // when the roster actually changed since the last turn on this
-      // thread — verified fields: TurnStartParams.additionalContext ("omit
+      // thread: verified fields: TurnStartParams.additionalContext ("omit
       // to keep the current set, pass a map to replace it") and
       // AdditionalContextEntry { value, kind, name? }, kind 'application'
       // for client-provided informational context (not 'untrusted' input).
@@ -583,7 +583,7 @@ export class CodexAdapter implements ProviderAdapter {
    * `item/tool/call`'s params shape (`DynamicToolCallParams`, verified):
    * `{threadId, turnId, callId, namespace, tool, arguments}`. Fails closed
    * (an error result, never a silent success) when no handler is wired or
-   * the handler itself rejects — agent-initiated delegation never succeeds
+   * the handler itself rejects: agent-initiated delegation never succeeds
    * by default.
    */
   private async handleDynamicToolCall(request: ServerRequest): Promise<void> {

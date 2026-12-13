@@ -5,17 +5,17 @@ import path from 'node:path';
 /**
  * Deliberately avoids `import.meta` so this file can be bundled to CJS by
  * esbuild (dist/extension.js, the packaged extension's actual runtime)
- * without triggering esbuild's "empty-import-meta" warning — esbuild empties
+ * without triggering esbuild's "empty-import-meta" warning: esbuild empties
  * `import.meta` for CJS output, which previously made
  * `createRequire(import.meta.url)` throw at runtime inside the packaged
  * extension (never caught by source-level tests, since those only exercise
  * `resolveCodexBinaryPath` with injected deps, not this function through an
- * actual CJS bundle — see tests/integration/providers-codex/binaryResolverBundle.test.ts).
+ * actual CJS bundle; see tests/integration/providers-codex/binaryResolverBundle.test.ts).
  *
  * In the bundled CJS extension, `require` is already a correctly-scoped
  * native global (dist/extension.js sits next to the installed
  * node_modules/@openai/codex-* packages, so Node's ordinary upward
- * node_modules search resolves them directly from there) — no `createRequire`
+ * node_modules search resolves them directly from there): no `createRequire`
  * needed at all in that case. The `createRequire` fallback only matters when
  * this module is loaded directly as native ESM, which happens today only in
  * the test suite (run via `node --experimental-strip-types`, never through
@@ -30,7 +30,7 @@ function moduleRequire(): NodeRequire {
 /**
  * Mirrors @openai/codex's own bin/codex.js platform-resolution logic (verified
  * by reading that package's shipped shim) but returns a path instead of
- * spawning with stdio:"inherit" — we need piped stdio for JSON-RPC, which the
+ * spawning with stdio:"inherit": we need piped stdio for JSON-RPC, which the
  * shim does not give us.
  */
 const PLATFORM_PACKAGE_BY_TARGET: Record<string, string> = {

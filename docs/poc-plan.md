@@ -1,13 +1,13 @@
 # Minimal Technical Proof-of-Concept Plan
 
-Purpose: convert the highest-risk **[A]**-tagged (Assumption/Unresolved) findings in `docs/provider-capabilities.md` into experimentally verified facts, and prove the core architectural bet in `docs/architecture.md`, before any MVP implementation work is scoped in detail. This plan describes what the PoC validates and how — it is not itself an implementation and should not be started without separate approval, per the discovery-phase restriction on production code.
+Purpose: convert the highest-risk **[A]**-tagged (Assumption/Unresolved) findings in `docs/provider-capabilities.md` into experimentally verified facts, and prove the core architectural bet in `docs/architecture.md`, before any MVP implementation work is scoped in detail. This plan describes what the PoC validates and how: it is not itself an implementation and should not be started without separate approval, per the discovery-phase restriction on production code.
 
 ## Scope (deliberately minimal, matches the product brief's instruction)
 
 1. **One provider integration**: Codex, via the app-server. Chosen because it's the only provider with an explicit, documented, open-source-sanctioned subscription-orchestration path (SIWC), removing the legal/ToS uncertainty that would otherwise gate even a throwaway spike.
 2. **Multiple logical agents using the same account**: two Orpheus-level agent aliases, both bound to one Codex account, proving the agent/account separation has no provider-native blocker.
 3. **Independent sessions**: two separate chat sessions, each with its own provider thread reference, proving sessions don't bleed state into each other.
-4. **Prompt execution**: a real round trip — prompt in, streamed response out, via the app-server protocol, not the CLI's interactive mode.
+4. **Prompt execution**: a real round trip: prompt in, streamed response out, via the app-server protocol, not the CLI's interactive mode.
 5. **Basic delegation**: one agent handing a task to the other within a session, with only task-relevant context passed, not the full transcript.
 
 ## Specific unresolved questions this PoC should settle
@@ -24,7 +24,7 @@ From `docs/architecture.md`:
 
 ## What the PoC explicitly does NOT need to answer
 
-- UI framework choice (a bare CLI harness or minimal test script driving the app-server is sufficient for this PoC — no VS Code extension UI needs to exist yet).
+- UI framework choice (a bare CLI harness or minimal test script driving the app-server is sufficient for this PoC: no VS Code extension UI needs to exist yet).
 - Persistence technology choice (in-memory or a flat file for the PoC's own bookkeeping is fine).
 - Claude or Copilot integration (deferred per the roadmap).
 - Automatic/adaptive routing (only manual delegation is in scope).
@@ -39,4 +39,4 @@ From `docs/architecture.md`:
 
 ## Explicit restrictions carried over from the discovery phase
 
-No dependency installs beyond what's strictly needed to run the PoC itself (the Codex CLI, since the app-server ships with it) are made without the user's separate approval to actually start building. This plan is a proposal for what Phase 0 of the roadmap should do — not an authorization to begin it.
+No dependency installs beyond what's strictly needed to run the PoC itself (the Codex CLI, since the app-server ships with it) are made without the user's separate approval to actually start building. This plan is a proposal for what Phase 0 of the roadmap should do, not an authorization to begin it.

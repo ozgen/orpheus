@@ -15,7 +15,7 @@ function deriveTitle(session: Session): string {
   return 'New conversation';
 }
 
-/** Pure, no vscode import — unit-tested directly. */
+/** Pure, no vscode import: unit-tested directly. */
 export function summarizeSession(session: Session, agents: Agent[]): SessionSummary {
   const lastEntry = session.history[session.history.length - 1];
   return {

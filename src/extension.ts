@@ -19,13 +19,13 @@ import { ManagementPanelProvider } from './ui/management/managementPanelProvider
  * adapter registry -> orchestration, then registers the chat webview view,
  * the management editor-tab panel, and the account/agent commands. `vscode`
  * is a value import here (unlike most src/ modules) because this file makes
- * real VS Code API calls — see DEVELOPMENT.md for why this file is no
+ * real VS Code API calls; see DEVELOPMENT.md for why this file is no
  * longer covered by a direct unit test.
  */
 export function activate(context: vscode.ExtensionContext): void {
   const storage = new FileStorage(context.globalStorageUri.fsPath);
   // context.secrets is a vscode.SecretStorage, which returns Thenable (not
-  // Promise) and carries extra members SecretStore doesn't need — this thin
+  // Promise) and carries extra members SecretStore doesn't need: this thin
   // pass-through satisfies SecretStore's exact (testable) shape.
   const secrets: SecretStore = {
     get: (key) => Promise.resolve(context.secrets.get(key)),
@@ -132,7 +132,7 @@ export function activate(context: vscode.ExtensionContext): void {
     () => managementProvider.refresh(),
   );
 
-  /** Shared by the sign-in/reauthenticate commands and the management panel — never reimplemented twice. */
+  /** Shared by the sign-in/reauthenticate commands and the management panel, never reimplemented twice. */
   const buildSignInDeps = () => ({
     openExternal: async (url: string): Promise<void> => {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))

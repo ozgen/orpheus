@@ -9,10 +9,10 @@ export interface TeammateInfo {
 /**
  * Founded for exactly two concrete needs hit in this pass: team-awareness
  * introduction text (below) and delegation's task-relevant summary
- * (buildTaskRelevantSummary) — not a speculative general-purpose module.
+ * (buildTaskRelevantSummary), not a speculative general-purpose module.
  *
  * Injected once per Codex thread via `developerInstructions` (see
- * codexAdapter.ts/orchestration.ts), never resent per turn — avoids
+ * codexAdapter.ts/orchestration.ts), never resent per turn: avoids
  * repeatedly injecting a large description into every prompt.
  */
 export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): string {
@@ -37,7 +37,7 @@ export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): 
 
 /**
  * The roster-only portion of the introduction, without the self-identity
- * preamble — reused every turn (not just thread creation) to refresh
+ * preamble: reused every turn (not just thread creation) to refresh
  * dynamic agent-awareness on an EXISTING thread via
  * `PromptOptions.teammatesContext` (see codexAdapter.ts/orchestration.ts).
  * Returns '' when there are no teammates (caller omits the field entirely).
@@ -57,7 +57,7 @@ export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
 }
 
 /**
- * Deliberately minimal: the task description plus a one-line attribution —
+ * Deliberately minimal: the task description plus a one-line attribution:
  * never the delegating agent's full transcript (security.md: "task-relevant,
  * not the full transcript").
  */

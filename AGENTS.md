@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Project principles for Orpheus live in [.specify/memory/constitution.md](.specify/memory/constitution.md) — read it before making any architectural or provider-integration decision.
+Project principles for Orpheus live in [.specify/memory/constitution.md](.specify/memory/constitution.md): read it before making any architectural or provider-integration decision.
 
 Engineering conventions (code style, review process, workflow) follow the repository owner's global rules, which this file does not duplicate. If you have access to them, apply them; otherwise ask.
 

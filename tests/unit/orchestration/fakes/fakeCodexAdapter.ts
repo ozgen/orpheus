@@ -13,7 +13,7 @@ export interface FakeCodexAdapterCall {
 export type FakeCodexAdapter = ProviderAdapter & { calls: FakeCodexAdapterCall[] };
 
 /**
- * In-memory fake for tests only — never used by src/. Canned responses,
+ * In-memory fake for tests only, never used by src/. Canned responses,
  * no process spawned, no real Codex transport. `calls` records every
  * submitPrompt invocation so tests can assert on what Orchestration sent
  * (e.g. team-awareness instructions on a new thread vs. none on a resumed one).

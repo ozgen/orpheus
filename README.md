@@ -4,7 +4,7 @@
 
 > **Your agents. Your accounts. Your rules.**
 
-Orpheus is a free, open-source, local-first VS Code extension that orchestrates your **own, already-authorized** AI coding agent accounts — starting with OpenAI Codex (Claude and Copilot are planned for later phases) — into a customizable AI engineering team inside one editor. Orpheus is not an AI model provider; it coordinates existing provider accounts under your own authorization and rules. See [docs/product-vision.md](docs/product-vision.md) for the full vision.
+Orpheus is a free, open-source, local-first VS Code extension that orchestrates your **own, already-authorized** AI coding agent accounts into a customizable AI engineering team inside one editor. It starts with OpenAI Codex; Claude and Copilot are planned for later phases. Orpheus is not an AI model provider; it coordinates existing provider accounts under your own authorization and rules. See [docs/product-vision.md](docs/product-vision.md) for the full vision.
 
 ## Status
 
@@ -12,18 +12,18 @@ Orpheus is a free, open-source, local-first VS Code extension that orchestrates 
 
 ## Start here
 
-- [docs/product-vision.md](docs/product-vision.md) — what Orpheus is and isn't.
-- [docs/provider-capabilities.md](docs/provider-capabilities.md) — researched, sourced capability matrix for Codex, Claude Code, Copilot, and the VS Code APIs.
-- [docs/technical-feasibility.md](docs/technical-feasibility.md) — what's feasible, blocked, or still unresolved.
-- [docs/security.md](docs/security.md) — permission/approval model and provider ToS constraints.
-- [docs/architecture.md](docs/architecture.md) — module structure, provider-adapter contract, and open decisions.
-- [docs/roadmap.md](docs/roadmap.md) and [docs/poc-plan.md](docs/poc-plan.md) — what comes next, and in what order.
-- [.specify/memory/constitution.md](.specify/memory/constitution.md) — project principles, supplementing the maintainer's own engineering rules.
-- [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/) — the initial feature spec, implementation plan, and task breakdown (GitHub Spec Kit shape).
+- [docs/product-vision.md](docs/product-vision.md): what Orpheus is and isn't.
+- [docs/provider-capabilities.md](docs/provider-capabilities.md): researched, sourced capability matrix for Codex, Claude Code, Copilot, and the VS Code APIs.
+- [docs/technical-feasibility.md](docs/technical-feasibility.md): what's feasible, blocked, or still unresolved.
+- [docs/security.md](docs/security.md): permission/approval model and provider ToS constraints.
+- [docs/architecture.md](docs/architecture.md): module structure, provider-adapter contract, and open decisions.
+- [docs/roadmap.md](docs/roadmap.md) and [docs/poc-plan.md](docs/poc-plan.md): what comes next, and in what order.
+- [.specify/memory/constitution.md](.specify/memory/constitution.md): project principles, supplementing the maintainer's own engineering rules.
+- [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/): the initial feature spec, implementation plan, and task breakdown (GitHub Spec Kit shape).
 
 ## License
 
-GNU GPLv3 — see [LICENSE](LICENSE). The pinned Apache-2.0 Codex runtime is distributed through npm and included in the extension; no global CLI installation is required. Future proprietary provider tools must remain separately installed and licensed. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+GNU GPLv3; see [LICENSE](LICENSE). The pinned Apache-2.0 Codex runtime is distributed through npm and included in the extension; no global CLI installation is required. Future proprietary provider tools must remain separately installed and licensed. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Development preview
 
