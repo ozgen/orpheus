@@ -5,7 +5,7 @@
 
 Written by hand in this discovery phase, in GitHub Spec Kit's spec-template shape, so it can be dropped into Spec Kit's workflow later without rework if the CLI is adopted.
 
-## User Scenarios & Testing *(mandatory)*
+## User Scenarios & Testing _(mandatory)_
 
 ### User Story 1 - Configure one agent on one account and talk to it (Priority: P1)
 
@@ -16,19 +16,21 @@ A developer with one Codex account configures a single Orpheus agent (alias, ins
 **Independent Test**: can be fully implemented, tested, and demoed alone — one provider, one account, one agent, one session, no delegation.
 
 **Acceptance Scenarios**:
+
 1. **Given** a developer has signed in to Codex via its own sanctioned auth flow and configured one Orpheus agent alias bound to that account, **When** they send a prompt in Orpheus's chat view, **Then** they see a streamed response attributed to that agent, and the underlying Codex account's own usage reflects the request.
 2. **Given** an active conversation, **When** the developer closes and reopens VS Code, **Then** the session and its history are still present and resumable.
 3. **Given** an active conversation, **When** the developer cancels an in-flight response, **Then** execution stops and the session remains usable for a new prompt.
 
 ### User Story 2 - Two logical agents, one account, one session (Priority: P2)
 
-The same developer configures a second agent alias (e.g. a "reviewer" persona) bound to the *same* Codex account, and addresses each by its alias within one session.
+The same developer configures a second agent alias (e.g. a "reviewer" persona) bound to the _same_ Codex account, and addresses each by its alias within one session.
 
 **Why this priority**: validates the agent/account separation that is central to the product's value proposition and was confirmed in research to have no provider-native equivalent — it is Orpheus's own logic to get right.
 
 **Independent Test**: depends on Story 1's chat surface, but is independently demoable once it exists — two aliases, one account, no second provider needed.
 
 **Acceptance Scenarios**:
+
 1. **Given** two agent aliases bound to the same account, **When** the developer mentions each alias in turn, **Then** each responds with its own configured instructions/responsibilities while both requests draw on the same account's usage allowance.
 2. **Given** both aliases are active in one session, **When** the developer inspects the session, **Then** the brief's required per-session state (participating agents, provider thread references) is visibly present and distinguishes the two.
 
@@ -43,18 +45,21 @@ The developer, with the two agent aliases from Story 2 already configured, manua
 **Independent Test**: depends on Stories 1–2's infrastructure but is a distinct, independently demoable capability — manual delegation only, no automatic routing, no second provider.
 
 **Acceptance Scenarios**:
+
 1. **Given** an active session with two Codex-bound agent aliases (from Story 2), **When** the developer explicitly delegates a task from one alias to the other (e.g. `@cox ... ask @coxreviewer to review it`), **Then** the receiving alias gets task-relevant context (not the full raw transcript verbatim) and responds within the same session.
-2. **Given** the receiving agent's permission mode differs from the delegating agent's, **When** a delegated action requires approval, **Then** the approval is evaluated under the *receiving* agent's configured permission mode and all applicable global/workspace/account/session/provider/task restrictions — never inherited or loosened from the delegating agent's state.
+2. **Given** the receiving agent's permission mode differs from the delegating agent's, **When** a delegated action requires approval, **Then** the approval is evaluated under the _receiving_ agent's configured permission mode and all applicable global/workspace/account/session/provider/task restrictions — never inherited or loosened from the delegating agent's state.
 
 ### Edge Cases
+
 - What happens when the bound account's provider reports a rate-limit/quota error mid-response (documented reactive signal for Claude; documented proactive read for Codex/Copilot)?
 - What happens when a provider's CLI/SDK process crashes or is not installed/authenticated when an agent bound to it is addressed?
 - What happens when two aliases bound to the same account are both actively running turns concurrently (relevant per the Copilot SDK's documented "concurrent access to the same session is undefined" constraint)?
 - What happens when a delegated task's context, if transferred verbatim, would exceed the receiving provider's context/compaction behavior?
 
-## Requirements *(mandatory)*
+## Requirements _(mandatory)_
 
 ### Functional Requirements
+
 - **FR-001**: System MUST let a user configure at least one Orpheus agent (alias, bound account, provider, custom instructions, model/reasoning where the provider supports it) without requiring any new subscription or API key beyond what the user already holds for that provider.
 - **FR-002**: System MUST support at least the Codex provider end-to-end for the MVP (programmatic prompt submission, streaming, session resume, cancellation), per the provider-capabilities findings.
 - **FR-003**: Users MUST be able to address a configured agent by its alias in the chat view and receive a response attributed to that agent.
@@ -67,15 +72,17 @@ The developer, with the two agent aliases from Story 2 already configured, manua
 - **FR-010**: System MUST reuse each provider's native context-compaction mechanism rather than re-implementing compaction per provider.
 
 ### Key Entities
+
 - **Provider**: a supported AI agent product (Codex, Claude Code, Copilot, extensible). Represents the integration adapter, not the account or the agent.
 - **Account**: one authenticated credential for one provider, isolated per the provider's own documented mechanism (`CLAUDE_CONFIG_DIR`, app-server `ACCESS_TOKEN`/`auth.json`, Copilot SDK `account.list`/`setActive`).
 - **Agent**: a user-configured logical identity (alias, instructions, model/reasoning, permission policy) bound to exactly one account.
 - **Session**: an Orpheus-level persistent unit holding conversation history, participating agents, provider thread references, task state, delegations, decisions, and checkpoints, per the product brief's full list.
 - **Task**: a unit of work within a session, potentially delegated from one agent to another.
 
-## Success Criteria *(mandatory)*
+## Success Criteria _(mandatory)_
 
 ### Measurable Outcomes
+
 - **SC-001**: A developer can go from "Codex account already signed in" to "first streamed response from a configured Orpheus agent" without creating any new provider credential.
 - **SC-002**: A session's history and configuration survive a full VS Code restart with zero data loss, verified by closing and reopening the editor and finding the prior conversation intact.
 - **SC-003**: Two agent aliases bound to one account can both be addressed within a single session, each visibly maintaining distinct instructions/responsibilities, with zero additional account sign-ins.

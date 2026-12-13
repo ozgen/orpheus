@@ -14,10 +14,11 @@ Orpheus's own orchestration logic sits on top of these mechanisms and must never
 
 ## Agents must not approve their own requests or grant permissions to others
 
-This is a brief requirement, not yet something any researched provider enforces for Orpheus specifically — each provider's permission system is scoped to *that provider's* tool calls within *that provider's* session. Cross-agent delegation (e.g. Codex asking Claude to do something) therefore needs an Orpheus-level policy layer that:
+This is a brief requirement, not yet something any researched provider enforces for Orpheus specifically — each provider's permission system is scoped to _that provider's_ tool calls within _that provider's_ session. Cross-agent delegation (e.g. Codex asking Claude to do something) therefore needs an Orpheus-level policy layer that:
+
 - Treats a delegation request from Agent A to Agent B as a new permission decision, not an inherited one.
 - Never lets Agent A's own approval state (e.g. it being in `bypassPermissions` mode) carry over to work it delegates to Agent B.
-- Surfaces delegated actions to the user for approval according to the *receiving* agent's configured permission mode, not the delegating agent's.
+- Surfaces delegated actions to the user for approval according to the _receiving_ agent's configured permission mode, not the delegating agent's.
 
 This is an architectural requirement for the orchestration core (see `docs/architecture.md`), not something any provider gives Orpheus for free.
 
@@ -34,19 +35,21 @@ VS Code's Workspace Trust model (`capabilities.untrustedWorkspaces`, `workspace.
 
 ## No account-switching to circumvent restrictions
 
-Reaffirming the product brief directly: Orpheus's adaptive routing (`docs/architecture.md`) may select among the user's own configured accounts based on availability and quota, but must never use multi-accounting or account-switching as a means to exceed a single account's rate limits or ToS. The one documented exception where multiple *accounts* are a first-class, sanctioned feature is the Copilot SDK (`account.list`/`setActive`) — and even there, each account's own entitlement is the ceiling, not something to be pooled or laundered across accounts.
+Reaffirming the product brief directly: Orpheus's adaptive routing (`docs/architecture.md`) may select among the user's own configured accounts based on availability and quota, but must never use multi-accounting or account-switching as a means to exceed a single account's rate limits or ToS. The one documented exception where multiple _accounts_ are a first-class, sanctioned feature is the Copilot SDK (`account.list`/`setActive`) — and even there, each account's own entitlement is the ceiling, not something to be pooled or laundered across accounts.
 
 ## Credential handling
 
 No provider researched allows (or needs) Orpheus to read credentials through unsupported mechanisms:
+
 - Codex: `~/.codex/auth.json`, or a provided `ACCESS_TOKEN` under SIWC — Orpheus never needs to read this file's contents beyond what the CLI/app-server itself consumes; it supplies the OAuth flow, not raw file scraping.
 - Claude Code: macOS Keychain or `~/.claude/.credentials.json` (0600) — per-account via `CLAUDE_CONFIG_DIR`, again mediated entirely through the CLI's own `/login`/`setup-token` flow.
 - Copilot: GitHub OAuth session, PAT, or SDK-provided `tokenProvider` callback.
 
-Orpheus's own responsibility is to orchestrate *these documented auth flows* (triggering `/login`, holding the resulting config-dir path or access token in memory/at-rest per the provider's own convention) — never to parse keychains directly, scrape browser sessions, or store a provider's secret in a location the provider itself doesn't use.
+Orpheus's own responsibility is to orchestrate _these documented auth flows_ (triggering `/login`, holding the resulting config-dir path or access token in memory/at-rest per the provider's own convention) — never to parse keychains directly, scrape browser sessions, or store a provider's secret in a location the provider itself doesn't use.
 
 ## Open security questions carried to the roadmap
 
 1. Legal review of GitHub's Generative AI Services Terms / Marketplace Terms of Use (texts not retrieved).
-2. Whether to pursue Anthropic's "prior approval" path for subscription orchestration, or ship MVP Claude support as API-key-only.
+2. Whether to pursue Anthropic's "prior approval" path for subscription orchestration at all — Claude is deferred past this MVP entirely (resolved FR-008); this is a Phase 2 question, not an MVP one.
 3. Design of the cross-agent delegation permission layer described above — this is net-new Orpheus logic with no provider precedent to lean on, and deserves its own spec once the PoC's basic delegation path is validated.
+4. The real Codex integration mechanism (CLI vs. `@openai/codex-sdk` as a project dependency vs. direct Responses API via SIWC) — open, user-gated, see `docs/technical-feasibility.md` §"Codex integration mechanism."

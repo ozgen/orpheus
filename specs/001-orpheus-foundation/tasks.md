@@ -2,36 +2,37 @@
 
 Written by hand in GitHub Spec Kit's tasks-template shape. Task ID format: `[ID] [P?] [Story] Description`, where `[P]` = parallelizable (different files, no dependency) and `[Story]` = `US1`/`US2`/`US3` for traceability to `spec.md`. Tests are included because `spec.md`'s acceptance scenarios amount to an explicit test request (Spec Kit's own rule: tests are optional unless the spec requests them — these scenarios do).
 
-This is a task breakdown for planning purposes. **No implementation starts from this file without separate approval** — it documents what Phase 1 would consist of, consistent with the discovery phase's standing restriction on production code.
+Implementation is approved and underway. Checkboxes below reflect true completion state, updated as work lands — see `DEVELOPMENT.md` for the current narrative status.
 
 ## Phase 1: Setup
 
 - [x] T001 Technical stack accepted (TypeScript/VS Code Extension API, `child_process` supervision, JSON/JSONL storage, webview UI) per `plan.md` Technical Context.
-- [ ] T002 [P] Initialize the VS Code extension project skeleton (`package.json`, `tsconfig.json`, extension manifest).
-- [ ] T003 [P] Set up the `tests/` tree shape from `docs/architecture.md` (empty `unit/`, `integration/`, `e2e/`, `fixtures/` directories) once a testing framework is chosen.
+- [x] T002 [P] Initialize the VS Code extension project skeleton (`package.json`, `tsconfig.json`, extension manifest, `esbuild.js`, `eslint.config.js`, `.prettierrc.json`, `.vscodeignore`). `npm run compile` produces `dist/extension.js`.
+- [x] T003 [P] Set up the `tests/` tree (`tests/unit/{agents,sessions,orchestration}`) — Node's built-in `node:test` via `--experimental-strip-types`, no added framework.
 
 ## Phase 2: Foundational (blocking — no user story work until complete)
 
-- [ ] T010 `storage`: leaf persistence boundary — read/write JSON(L) for whatever shape is handed to it; no entity knowledge.
-- [ ] T011 `accounts`: model one Codex credential; drive Codex's sanctioned auth flow (ChatGPT sign-in or SIWC `ACCESS_TOKEN`); persist the opaque handle via `storage`.
-- [ ] T012 `agents`: CRUD for agent config (alias, bound account id, provider id, instructions, model/reasoning, permission policy); persist via `storage`.
-- [ ] T013 `sessions`: Session entity (history, participating agents, provider thread references, task state, delegation records, checkpoints); persist via `storage`.
-- [ ] T014 `providers/codex`: adapter implementing the core contract (`connect`, `submitPrompt`, `streamResponse`) plus required capability `cancel` (`turn/interrupt`) and declared capabilities `resumeSession`, `requestCompaction`, `readQuota` (`account/rateLimits/read`, flagging the SIWC-scoping caveat from `docs/provider-capabilities.md`), `resolvePermissionRequest`.
-- [ ] T015 `extension.ts`: activation/deactivation lifecycle, composition root wiring the modules above — no business logic.
+- [x] T010 `storage`: leaf persistence boundary — `FileStorage` (read/write JSON for whatever shape is handed to it; no entity knowledge).
+- [x] T011 `accounts`: `AccountStore` — models one credential per provider, persists the opaque handle via `storage`. **Scope note**: only storage/CRUD; driving Codex's actual sanctioned auth flow is part of T014b (blocked).
+- [x] T012 `agents`: `AgentStore` — CRUD for agent config (alias, bound account id, provider id, instructions, model/reasoning); validates the bound account exists; rejects duplicate aliases; persists via `storage`.
+- [x] T013 `sessions`: `SessionStore` — Session entity (history, participating agents, provider thread references); persist via `storage`. **Scope note**: task state/delegation records/checkpoints fields will be added when Phase 5 needs them, not spoken for speculatively now.
+- [x] T014a `providers/provider.contract.ts`: the capability-discovery contract (`connect`, `submitPrompt`, `streamResponse`, capability map for `cancel`/`resumeSession`/`requestCompaction`/`readQuota`/`resolvePermissionRequest`) — provider-agnostic, no real transport.
+- [ ] T014b `providers/codex` **real adapter** — implements T014a's contract via one of three options (CLI, `@openai/codex-sdk`, or direct Responses API via SIWC), required `cancel` (`turn/interrupt` if CLI/SDK), declared `resumeSession`/`requestCompaction`/`readQuota`/`resolvePermissionRequest`. **Blocked**: the integration mechanism is an open, user-gated decision — see `docs/technical-feasibility.md` §"Codex integration mechanism." Do not start until the user chooses.
+- [x] T015 `extension.ts`: activation/deactivation lifecycle stub — no business logic. Composition-root wiring to a real adapter deferred to when T014b lands.
 
-**Checkpoint**: a Codex-bound account and one agent config can be created and persisted; the adapter can connect and report its declared capabilities. No chat UI yet.
+**Checkpoint reached**: `npm run typecheck && npm run lint && npm test` all pass (9/9 unit tests green). No real Codex account/adapter exists yet — this checkpoint is "foundation compiles and is unit-tested against a fake," not "connects to a real account."
 
 ## Phase 3: User Story 1 - Configure one agent on one account and talk to it (Priority: P1)
 
 **Goal**: end-to-end single-agent chat turn, streaming, cancellation, resume across restart (spec.md Story 1).
 
-- [ ] T020 [US1] `ui`: minimal chat view (webview) — input box, streamed output rendering, cancel control.
-- [ ] T021 [US1] `orchestration.handlePrompt(sessionId, text)`: resolve agent via `agents`, resolve/open thread via `sessions` + `providers/codex`, stream response back to `ui`, append history via `sessions`.
-- [ ] T022 [US1] `orchestration.cancel(sessionId)`: capability-check `cancel` on the adapter before calling it; wire to `ui`'s cancel control.
-- [ ] T023 [US1] Session resume: reopen a persisted session after a simulated VS Code restart and confirm history/thread reference integrity.
-- [ ] T024 [P] [US1] Unit tests: `agents` resolution, `sessions` append/persist round-trip, `orchestration.handlePrompt` against a faked Codex adapter.
-- [ ] T025 [P] [US1] Integration test: `providers/codex` against recorded app-server fixtures (prompt submit, stream, cancel, resume) — no live account.
-- [ ] T026 [US1] E2E: `story-1-single-agent-chat` — acceptance scenarios 1–3 from `spec.md`.
+- [ ] T020 [US1] `ui`: minimal chat view (webview) — input box, streamed output rendering, cancel control. **Deferred** — the user's priority order puts the chat webview near the end of this effort; not part of the current increment.
+- [x] T021 [US1] `orchestration.handlePrompt(sessionId, agentAlias, text)`: resolves agent via `agents`, resolves/opens thread via `sessions` + the injected adapter. **Built and unit-tested against the fake adapter only** — real streaming to a real `ui` waits on T014b/T020.
+- [x] T022 [US1] `orchestration.cancel(sessionId, agentAlias)`: capability-checks `cancel` on the adapter before calling it; throws a clear error when unsupported. **Unit-tested against the fake; not wired to a real `ui` yet.**
+- [x] T023 [US1] Session resume: unit-tested via a fresh `SessionStore` instance over the same storage dir, confirming thread-ref/history integrity — simulates the restart case without a running extension host.
+- [x] T024 [P] [US1] Unit tests: `agents` resolution (incl. duplicate-alias and unknown-account rejection), `sessions` append/persist round-trip, `orchestration.handlePrompt`/`cancel` against `fakeCodexAdapter.ts` — 9 tests, all passing.
+- [ ] T025 [P] [US1] Integration test: `providers/codex` against recorded app-server fixtures (prompt submit, stream, cancel, resume) — no live account. **Blocked on T014b** (no real adapter code exists yet to integration-test).
+- [ ] T026 [US1] E2E: `story-1-single-agent-chat` — acceptance scenarios 1–3 from `spec.md`. **Blocked on T014b + T020.**
 
 **Checkpoint**: Story 1 is independently demoable — one provider, one account, one agent, streaming, cancellation, persistence.
 
@@ -73,11 +74,11 @@ This is a task breakdown for planning purposes. **No implementation starts from 
 
 ## Dependencies & Execution Order
 
-Phase 1 → Phase 2 (blocking) → Phase 3 (US1) → Phase 4 (US2, depends on US1's chat/orchestration plumbing) → Phase 5 (US3, depends on US1+US2, blocked on FR-008) → Phase 6.
+Phase 1 → Phase 2 (blocking) → Phase 3 (US1) → Phase 4 (US2, depends on US1's orchestration plumbing) → Phase 5 (US3, depends on US1+US2 — deferred past MVP per resolved FR-008 only insofar as it was originally cross-provider; rescoped to same-provider, so not blocked by FR-008 anymore) → Phase 6. **The real Codex transport (T014b) blocks T025/T026/T020 specifically, not the rest of Phases 2–5**, which proceed against the fake adapter.
 
 ## Parallel Opportunities
 
-Within Phase 2: T010–T012 (storage, accounts, agents) have no cross-dependency and can proceed in parallel; T014 (provider adapter) can proceed in parallel with those once T010 (storage) exists. Within each story phase, test tasks marked `[P]` can proceed alongside their corresponding implementation task once that task's interface is stable.
+Within Phase 2: T010–T012 (storage, accounts, agents) have no cross-dependency and can proceed in parallel; T014a (provider contract) has no dependency at all and can proceed immediately; T014b (real adapter) waits on the user's integration-mechanism decision. Within each story phase, test tasks marked `[P]` can proceed alongside their corresponding implementation task once that task's interface is stable.
 
 ## Implementation Strategy
 

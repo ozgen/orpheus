@@ -13,11 +13,13 @@ Purpose: convert the highest-risk **[A]**-tagged (Assumption/Unresolved) finding
 ## Specific unresolved questions this PoC should settle
 
 From `docs/provider-capabilities.md` §2 (the corrected app-server section):
+
 - Does `account/rateLimits/read` return meaningful data when authenticated via a SIWC `ACCESS_TOKEN` (as opposed to a native ChatGPT-login session)? This was flagged as unresolved by docs alone.
 - Does a single app-server process reliably support multiple concurrent threads (one per Orpheus agent alias) without cross-talk, as the docs imply but don't explicitly stress-test?
 - Does `turn/interrupt` cleanly cancel a thread's in-flight turn without corrupting that thread's resumability?
 
 From `docs/architecture.md`:
+
 - Does the "session holds a reference to the provider's native thread" model actually work end-to-end across a process restart (app-server relaunch), or does something about thread resumption require the original process?
 
 ## What the PoC explicitly does NOT need to answer

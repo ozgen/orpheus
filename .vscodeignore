@@ -1,0 +1,17 @@
+src/**
+tests/**
+docs/**
+specs/**
+.specify/**
+.claude/**
+.github/**
+*.ts
+tsconfig.json
+eslint.config.js
+.prettierrc.json
+esbuild.js
+.gitignore
+.vscodeignore
+node_modules/**
+DEVELOPMENT.md
+AGENTS.md

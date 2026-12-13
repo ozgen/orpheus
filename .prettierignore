@@ -1,0 +1,12 @@
+# Vendored GitHub Spec Kit scaffolding — keep byte-identical to upstream so
+# `specify integration upgrade`/`specify init --force` diffs stay clean.
+.specify/templates/
+.specify/scripts/
+.specify/workflows/
+.specify/integration.json
+.specify/init-options.json
+.claude/skills/
+
+node_modules/
+dist/
+package-lock.json

@@ -7,26 +7,32 @@ Written by hand in this repository's discovery/specification phase, in the exact
 ## Core Principles
 
 ### I. Orchestration, Not Provision
+
 Orpheus never generates AI output itself. Every piece of AI-produced content Orpheus surfaces to the user comes from a supported provider integration (Codex, Claude Code, Copilot, or a future provider added without redesigning the core), under the user's own authorization. Orpheus holds no model, no inference endpoint, and claims no AI capability it did not get from a provider.
 **Rationale**: this is the product's entire reason for existing — "Your agents. Your accounts. Your rules." A violation of this principle is a violation of the product's identity, not a bug.
 
 ### II. Provider Terms Are Load-Bearing, Not Advisory
+
 Every provider integration must operate within that provider's documented, current terms of service and technical restrictions, as recorded in `docs/provider-capabilities.md`. Where a provider's terms prohibit a pattern (e.g., Anthropic's prohibition on offering claude.ai login/rate limits in a third-party product without prior approval), Orpheus does not implement that pattern — not experimentally, not behind a flag — until the provider sanctions it.
 **Rationale**: Orpheus's legitimacy depends entirely on legitimate provider relationships. A technically-possible-but-prohibited integration is not a feature; it is existential risk to the project and to users who rely on their provider accounts staying in good standing.
 
 ### III. Runtime-Enforced Permissions
+
 Permissions and approvals are enforced by supported runtime mechanisms (provider-native approval RPCs/hooks, VS Code Workspace Trust, Orpheus's own cross-agent delegation gate) — never by prompt instructions alone. An agent must never approve its own permission request or grant additional permissions to another agent; delegation and automatic fallback must never bypass a security restriction that would have applied to a direct request.
 **Rationale**: stated directly in the product brief and confirmed necessary by research — every provider's own permission system is scoped to that provider's session, so cross-agent delegation is a gap only Orpheus's own enforcement layer can close.
 
 ### IV. No Invented Facts
+
 Orpheus never fabricates integration capabilities, usage/quota data a provider does not expose, or business rules/defaults/API contracts not found in a provider's documentation or the user's explicit instruction. Where a capability is undocumented or unverifiable, it is recorded and surfaced as unknown — never assumed to work because something with a similar name exists.
 **Rationale**: directly extends the Global Engineering Rules' "No Implicit Decisions" to the provider-integration domain, where guessing about a third party's undocumented behavior is both an engineering risk and (per Principle II) a legal one.
 
 ### V. Local-First, No Mandatory Backend
+
 Orpheus runs entirely on the user's machine with no mandatory external service. Any optional cloud-session surface a provider exposes is used opportunistically, never required for Orpheus's own core functionality.
 **Rationale**: stated directly in the architectural principles section of the product brief; it is also what keeps Orpheus's own trust surface small — it never becomes a man-in-the-middle service for the user's provider credentials.
 
 ### VI. Minimal, Justified Abstraction
+
 Provider-specific behavior stays inside its own integration boundary (adapter). New abstractions, dependencies, or architectural layers require a demonstrated need, not a hypothetical one. Deterministic software logic is preferred over AI reasoning for scheduling, permissions, routing, and state management — AI reasoning is used only where it provides meaningful value the deterministic approach cannot.
 **Rationale**: extends the Global Engineering Rules' "Avoid Overengineering" into the specific temptation an orchestration product faces — using an LLM to make a decision a simple rule could make correctly and auditably.
 

@@ -51,6 +51,19 @@ Three documented auth pathways at the app-server level: ChatGPT login (workspace
 
 All other app-server rows (prompt submission, streaming, thread lifecycle, model listing, MCP, approvals, cancellation, parallelism, persistence, license) are unchanged from the original research — see `docs/technical-feasibility.md` for the full restated table if needed; this file keeps the correction scoped to the two rows that were actually wrong.
 
+### 2a. Addendum — the installed VS Code extension vs. the three real integration options
+
+Re-checked in a later implementation session, specifically because a user may already have the official Codex VS Code extension installed and authenticated and might expect Orpheus to reuse it directly:
+
+- **No documented API for a third party to drive the installed extension.** Re-checked `learn.chatgpt.com/docs/codex/ide` directly for an exported `activate()` API, a `vscode://` URI handler/deep link usable by another extension, or any documented command — none found. Also not documented: whether the extension bundles the `codex app-server` binary in a way a third party could detect/reuse, or any way to inherit its authenticated session. **[U]** for direct reuse; the original "not open source, no documented API" finding stands and is sharpened, not reversed.
+- OpenAI has publicly described a single "App Server" architecture powering the CLI, the VS Code extension, the web app, and third-party IDE integrations (JetBrains, Xcode). **[D]** (general architecture statement) — suggestive that the app-server protocol is the intended cross-surface integration point, but **[A]** as to whether/how a third party obtains that binary without the CLI or the SDK below; nothing documents this.
+- **A third integration path beyond "CLI vs. SDK" exists: direct Responses API access via a Sign-in-with-ChatGPT (SIWC) token.** Verified against `developers.openai.com/siwc/token-sharing-open-source`, `/models-and-inference`, `/preview-limitations`:
+  - `POST https://api.openai.com/v1/responses` is directly callable with a SIWC bearer token (`store: false`, `stream: true`); streaming confirmed; model discovery via `GET /v1/models` (filtered `visibility: "list"`). **[D]**
+  - Excluded under this token: image generation, file search, Code Interpreter, native computer use, hosted MCP/connectors, `tool_search`, audio/video input, Files upload API, transcription API; several Responses parameters must be omitted (`background`, `conversation`, `max_output_tokens`, `metadata`, `temperature`, etc.). **[D]**
+  - No documented conversation persistence (stateless per request) and no documented usage/quota API for this token. **[D for absence — confirmed missing, not just unverified]**
+  - No sandboxing, file-editing tool, shell-execution tool, or approval/permission system — those live in the Codex CLI/app-server layer on top of the same model, not in the Responses API itself. **[D for absence]**. Plain client-defined tool/function-calling is not on the exclusion list, so likely available, but execution of whatever a tool call requests would be entirely Orpheus's own responsibility. **[A]**
+- Full three-way comparison (binary dependency, agentic-loop ownership, auth, persistence) in `docs/technical-feasibility.md` §"Codex integration mechanism." No option is chosen there or here — this remains an open, user-gated decision.
+
 ---
 
 ## 3. Claude Code (CLI + VS Code extension) and Claude Agent SDK
