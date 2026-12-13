@@ -4,6 +4,7 @@ docs/**
 specs/**
 .specify/**
 .claude/**
+.vscode/**
 .github/**
 *.ts
 tsconfig.json
@@ -13,5 +14,7 @@ esbuild.js
 .gitignore
 .vscodeignore
 node_modules/**
+!node_modules/@openai/codex/**
+!node_modules/@openai/codex-*/**
 DEVELOPMENT.md
 AGENTS.md

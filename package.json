@@ -4,6 +4,12 @@
   "description": "Local-first AI agent orchestration for VS Code. Your agents. Your accounts. Your rules.",
   "version": "0.0.1",
   "license": "GPL-3.0-only",
+  "publisher": "orpheus-project",
+  "icon": "media/orpheus-icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ozgen/orpheus.git"
+  },
   "private": true,
   "engines": {
     "vscode": "^1.90.0",
@@ -21,8 +27,11 @@
     "lint": "eslint src tests",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --experimental-strip-types --test tests/unit/**/*.test.ts",
+    "test": "node --experimental-strip-types --test tests/unit/**/*.test.ts tests/integration/**/*.test.ts",
     "package": "npm run compile && vsce package"
+  },
+  "dependencies": {
+    "@openai/codex": "0.177.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

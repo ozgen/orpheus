@@ -39,10 +39,11 @@ Claude is explicitly **not** in this MVP (resolved FR-008): offering claude.ai l
 
 ## Decisions resolved
 
-UI framework (VS Code webview), persistence technology (flat JSON/JSONL), process supervision (Node `child_process`), testing (Node's built-in `node:test`), and FR-008 (Claude deferred past MVP) are all decided — see `docs/architecture.md` §"Technical stack (decided) and remaining open decisions" and `specs/001-orpheus-foundation/spec.md`'s resolved FR-008.
+UI framework (VS Code webview), persistence technology (flat JSON/JSONL), process supervision (Node `child_process`), testing (Node's built-in `node:test`), FR-008 (Claude deferred past MVP), and the **real Codex integration mechanism** (Option A: `@openai/codex` npm package for binary distribution + Orpheus's own JSON-RPC client talking directly to `codex app-server`) are all decided — see `docs/architecture.md` §"Technical stack (decided)", `specs/001-orpheus-foundation/spec.md`'s resolved FR-008/FR-002, and `docs/technical-feasibility.md` §"Codex integration mechanism."
 
 ## Decisions still open
 
 - Whether Orpheus can register as a fourth VS Code Agent Host harness.
 - The GitHub ToS text needed before a Copilot adapter ships.
-- **The real Codex integration mechanism** (CLI, `@openai/codex-sdk` as a project dependency, or direct Responses API via SIWC) — see `docs/technical-feasibility.md` §"Codex integration mechanism." This blocks Phase 1 item 1 above from being implemented against a real account; the provider-independent foundation (items 2–4, 7) proceeds regardless, tested against a fake adapter.
+- Whether to trim `@openai/codex-darwin-arm64`'s bundled voice/ripgrep/code-mode-host assets from the packaged `.vsix` (currently ~139 MB) or move to per-platform `vsce package --target` builds — flagged, not yet decided.
+- When to run the real-provider test tier (live SIWC sign-in, `thread/start`/`turn/start` against a real account) — requires the user's own interactive involvement; not yet scheduled.

@@ -18,10 +18,17 @@ export interface SubmitPromptResult {
 export type StreamEvent =
   { type: 'delta'; text: string } | { type: 'done' } | { type: 'error'; message: string };
 
+/**
+ * Normalized to what was actually verified live against Codex's
+ * account/rateLimits/read (docs/provider-capabilities.md §2a) — Codex reports
+ * percent-used rolling windows, not a used/limit pair. `raw` carries the
+ * provider-native payload for anything the normalized fields don't cover,
+ * rather than inventing fields no provider actually returns.
+ */
 export interface QuotaInfo {
-  used: number;
-  limit: number | 'unlimited';
-  remainingPercent: number;
+  usedPercent: number;
+  resetsAt: number;
+  raw: unknown;
 }
 
 export interface ProviderAdapter {

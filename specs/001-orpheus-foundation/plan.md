@@ -8,12 +8,12 @@ Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec 
 
 Implement the Phase-1 MVP from `spec.md` (Stories 1–3: single Codex-bound agent chat, two agent aliases sharing one account, manual delegation between two Codex-bound agents with receiving-agent permission re-evaluation) as a modular monolith inside a VS Code extension. Each provider (Codex first) is an out-of-process adapter behind a capability-discovery contract; agent identity, account credentials, and session state are kept as independent modules per `docs/architecture.md`'s module structure; delegation permission re-evaluation is a dedicated, multi-layered, non-escalating policy evaluation, never inherited from the delegating agent.
 
-**Real Codex transport mechanism is an open, user-gated decision, not an implementation default.** Three documented options exist (see `docs/technical-feasibility.md` §"Codex integration mechanism"): (1) `@openai/codex-sdk` as an npm project dependency, (2) a separately-installed `codex` CLI wired as an optional/configurable integration, (3) direct Responses API via Sign-in-with-ChatGPT (SIWC), which would require Orpheus to own the entire agentic loop itself. None is chosen or implemented here. This increment builds only the provider-independent foundation (`storage`, `accounts`, `agents`, `sessions`, the provider-adapter contract) and tests it against an in-memory fake — real Codex transport code is deferred until the user picks one of the three options.
+**Real Codex transport mechanism — resolved: Option A.** `@openai/codex` (npm, pinned `0.177.4`) for platform-specific binary distribution only, with Orpheus's own JSON-RPC client (`src/providers/codex/{binaryResolver,jsonRpcClient,codexAdapter,codexAuth}.ts`) talking directly to `codex app-server` over its documented NDJSON protocol — not a global CLI install, not `@openai/codex-sdk` (verified materially thinner than raw app-server — see `docs/technical-feasibility.md`), not a custom binary downloader, not a from-scratch agentic loop against the raw Responses API. `initialize`/`account/read`/`account/rateLimits/read`/`model/list` shapes are live-verified against the real binary (read-only); `thread/start`/`turn/start`/`turn/interrupt`/`thread/resume`/`thread/compact/start`/approval-response remain documented-only, exercised against a fake fixture server.
 
 ## Technical Context
 
 - **Language/Version**: TypeScript, targeting the VS Code Extension API's supported Node.js runtime.
-- **Primary Dependencies**: VS Code Extension API; Node's `child_process` for provider process supervision (accepted — see `docs/architecture.md` §"Technical stack (decided)"). No provider CLI/SDK is vendored — each is a user-installed, separately-licensed external dependency invoked at runtime (constitution's license-discipline constraint).
+- **Primary Dependencies**: VS Code Extension API; Node's `child_process` for provider process supervision (accepted — see `docs/architecture.md` §"Technical stack (decided)"); `@openai/codex` (pinned `0.177.4`, npm `dependencies`) solely for npm-managed platform-specific binary distribution — Orpheus's own code speaks the app-server's JSON-RPC protocol directly rather than using that package's own CLI entry point or the separate `@openai/codex-sdk` package. No provider binary is vendored by Orpheus itself — `@openai/codex`'s own `optionalDependencies` mechanism supplies the platform binary at `npm install` time (constitution's license-discipline constraint; Apache-2.0, one-way GPLv3-compatible).
 - **Storage**: flat JSON/JSONL files under the extension's global storage URI for Phase 1 (accepted — `docs/architecture.md`).
 - **Testing**: Node's built-in `node:test`/`node:assert` via `--experimental-strip-types` (available since Node 22.6 LTS) — no added test-framework dependency. Directory shape per `docs/architecture.md` §"tests/ tree shape".
 - **Target Platform**: VS Code desktop extension.
@@ -48,16 +48,23 @@ specs/001-orpheus-foundation/
 └── tasks.md      # Phase 1 task breakdown (this continuation)
 ```
 
-### Source code (this increment creates only the provider-independent subset — real provider transport, `ui/`, `permissions/`, `context/` are not created yet)
+### Source code (real Codex transport now built; `ui/`, `permissions/`, `context/` still not created)
 
 ```
 src/
-├── extension.ts         # activation/deactivation lifecycle only
+├── extension.ts         # activation/deactivation lifecycle only — no composition-root wiring yet
 ├── providers/
-│   └── provider.contract.ts   # capability-discovery contract — provider-agnostic
-│   # codex/ real adapter deferred — mechanism not yet chosen (see Summary above)
+│   ├── provider.contract.ts   # capability-discovery contract — provider-agnostic
+│   └── codex/
+│       ├── binaryResolver.ts  # resolves @openai/codex-<platform>'s native binary path
+│       ├── jsonRpcClient.ts   # NDJSON JSON-RPC over stdio, request/response correlation
+│       ├── codexAdapter.ts    # implements provider.contract.ts against the real binary
+│       └── codexAuth.ts       # SIWC OAuth/PKCE sign-in + refresh (not yet exercised live)
 │   # claude/, copilot/ — Phase 2, out of scope here
 ├── accounts/
+│   ├── accounts.ts / accounts.types.ts
+│   ├── secretStore.types.ts       # mirrors vscode.SecretStorage's shape
+│   └── codexCredentialStore.ts    # Codex OAuth tokens, secret-storage-backed, never in plain JSON
 ├── agents/
 ├── orchestration/        # handlePrompt + cancel only (US1 scope); delegate() is Phase 5
 ├── sessions/
@@ -66,10 +73,12 @@ src/
     # context/ in particular is reserved, founded only when a concrete trigger
     # (independent threads, optimization, handover, decision/checkpoint
     # preservation, same- or cross-provider delegation) is actually hit during
-    # implementation, per docs/architecture.md.
+    # implementation, per docs/architecture.md. extension.ts does not yet wire
+    # providers/codex into orchestration — that composition-root work happens
+    # alongside ui/.
 ```
 
-**Structure Decision**: single-project modular monolith inside the VS Code extension, matching the module table in `docs/architecture.md`. This increment scaffolds only the provider-independent subset; `src/providers/codex/`, `src/permissions/`, and `src/ui/` are created in later increments once their blocking decisions (transport mechanism; delegation work; UI work) are reached.
+**Structure Decision**: single-project modular monolith inside the VS Code extension, matching the module table in `docs/architecture.md`. `src/providers/codex/` is now built (transport mechanism resolved); `src/permissions/` and `src/ui/` are still created in later increments once their blocking work (delegation; UI) is reached.
 
 ## Complexity Tracking
 

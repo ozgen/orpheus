@@ -41,7 +41,7 @@ Reaffirming the product brief directly: Orpheus's adaptive routing (`docs/archit
 
 No provider researched allows (or needs) Orpheus to read credentials through unsupported mechanisms:
 
-- Codex: `~/.codex/auth.json`, or a provided `ACCESS_TOKEN` under SIWC — Orpheus never needs to read this file's contents beyond what the CLI/app-server itself consumes; it supplies the OAuth flow, not raw file scraping.
+- Codex: Orpheus runs its own SIWC OAuth/PKCE flow (`src/providers/codex/codexAuth.ts`) rather than reading `~/.codex/auth.json` or any other file the installed Codex VS Code extension manages — confirmed during implementation that an ambient authenticated session exists in `~/.codex` on at least one dev machine, and deliberately **not relied upon**, per the explicit decision to keep Orpheus's own account isolation separate from whatever the installed extension shares. Resulting tokens are stored via VS Code's `SecretStorage` API (`src/accounts/codexCredentialStore.ts`), never in the plain-JSON `storage` module used for non-secret account metadata.
 - Claude Code: macOS Keychain or `~/.claude/.credentials.json` (0600) — per-account via `CLAUDE_CONFIG_DIR`, again mediated entirely through the CLI's own `/login`/`setup-token` flow.
 - Copilot: GitHub OAuth session, PAT, or SDK-provided `tokenProvider` callback.
 
@@ -52,4 +52,4 @@ Orpheus's own responsibility is to orchestrate _these documented auth flows_ (tr
 1. Legal review of GitHub's Generative AI Services Terms / Marketplace Terms of Use (texts not retrieved).
 2. Whether to pursue Anthropic's "prior approval" path for subscription orchestration at all — Claude is deferred past this MVP entirely (resolved FR-008); this is a Phase 2 question, not an MVP one.
 3. Design of the cross-agent delegation permission layer described above — this is net-new Orpheus logic with no provider precedent to lean on, and deserves its own spec once the PoC's basic delegation path is validated.
-4. The real Codex integration mechanism (CLI vs. `@openai/codex-sdk` as a project dependency vs. direct Responses API via SIWC) — open, user-gated, see `docs/technical-feasibility.md` §"Codex integration mechanism."
+4. ~~The real Codex integration mechanism~~ — **resolved**: Option A (`@openai/codex` npm package for binary distribution + Orpheus's own JSON-RPC client), see `docs/technical-feasibility.md` §"Codex integration mechanism." Remaining sub-question: the real-provider test tier (live sign-in + `thread/start`/`turn/start`) has not yet run — see `DEVELOPMENT.md`.

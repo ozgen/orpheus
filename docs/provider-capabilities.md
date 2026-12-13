@@ -62,7 +62,18 @@ Re-checked in a later implementation session, specifically because a user may al
   - Excluded under this token: image generation, file search, Code Interpreter, native computer use, hosted MCP/connectors, `tool_search`, audio/video input, Files upload API, transcription API; several Responses parameters must be omitted (`background`, `conversation`, `max_output_tokens`, `metadata`, `temperature`, etc.). **[D]**
   - No documented conversation persistence (stateless per request) and no documented usage/quota API for this token. **[D for absence — confirmed missing, not just unverified]**
   - No sandboxing, file-editing tool, shell-execution tool, or approval/permission system — those live in the Codex CLI/app-server layer on top of the same model, not in the Responses API itself. **[D for absence]**. Plain client-defined tool/function-calling is not on the exclusion list, so likely available, but execution of whatever a tool call requests would be entirely Orpheus's own responsibility. **[A]**
-- Full three-way comparison (binary dependency, agentic-loop ownership, auth, persistence) in `docs/technical-feasibility.md` §"Codex integration mechanism." No option is chosen there or here — this remains an open, user-gated decision.
+- Full option comparison (binary dependency, agentic-loop ownership, auth, persistence) in `docs/technical-feasibility.md` §"Codex integration mechanism." **Option A selected and implemented**: `@openai/codex` npm package for platform-binary distribution + Orpheus's own JSON-RPC client talking directly to `codex app-server`.
+
+### 2b. Live-verified RPC shapes (Option A implementation) — superseding the §2 docs-prose guesses where they conflict
+
+Probed read-only (no `thread/start`+`turn/start` — never invoked the agent) against the real, locally-installed `0.177.4` `darwin-arm64` binary:
+
+- **`initialize`** result: `{ userAgent, codexHome, platformFamily, platformOs }`. **[Experimentally verified]**
+- **`account/read`** result: `{ account: { type, email, planType, workspaceName }, userId, requiresOpenaiAuth, workspaceRouting: { chatgptAccountId, backendOrigin, accountRoutingOverride } }`. **[Experimentally verified]**
+- **`account/rateLimits/read`** result — **corrects the §2 guess above** ("used, limit, remainingPercent" was wrong): actual shape is `{ ordinaryUsageAllowed, rateLimits: { primary: { usedPercent, windowDurationMins, resetsAt }, secondary: {...}, credits: { hasCredits, unlimited, balance }, ... }, rateLimitsByLimitId, accountId }` — percent-used rolling windows (5h primary / 7-day secondary observed), not a used/limit pair. **[Experimentally verified]**
+- **`model/list`** result: `{ data: [{ id, model, displayName, description, supportedReasoningEfforts: [{reasoningEffort, description}], defaultReasoningEffort, inputModalities, isDefault, ... }], nextCursor }`. **[Experimentally verified]**
+- **`thread/start`, `turn/start`, `turn/interrupt`, `thread/resume`, `thread/compact/start`, approval-response RPC**: still **[Documented/Assumption]** only — implemented in `src/providers/codex/codexAdapter.ts` per docs prose and exercised against a fake fixture server, but deliberately not probed live (would invoke the agent / consume real usage). Do not treat as verified until the real-provider test tier runs with the user present for sign-in.
+- The SIWC-scoping question from §2 (whether `account/rateLimits/read` behaves identically under a SIWC token vs. a native ChatGPT-login session) is **still unresolved** — these probes ran against an ambient local `~/.codex` session, not a SIWC token, so they don't settle that specific question.
 
 ---
 

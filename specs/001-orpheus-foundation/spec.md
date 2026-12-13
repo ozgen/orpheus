@@ -61,7 +61,7 @@ The developer, with the two agent aliases from Story 2 already configured, manua
 ### Functional Requirements
 
 - **FR-001**: System MUST let a user configure at least one Orpheus agent (alias, bound account, provider, custom instructions, model/reasoning where the provider supports it) without requiring any new subscription or API key beyond what the user already holds for that provider.
-- **FR-002**: System MUST support at least the Codex provider end-to-end for the MVP (programmatic prompt submission, streaming, session resume, cancellation), per the provider-capabilities findings.
+- **FR-002 (resolved)**: System MUST support at least the Codex provider end-to-end for the MVP (programmatic prompt submission, streaming, session resume, cancellation), per the provider-capabilities findings. **Integration mechanism**: `@openai/codex` npm package (pinned) for platform-specific binary distribution, with Orpheus's own JSON-RPC client talking directly to `codex app-server` (Option A, `docs/technical-feasibility.md` §"Codex integration mechanism") — not a global CLI install, not `@openai/codex-sdk`, not a custom binary downloader.
 - **FR-003**: Users MUST be able to address a configured agent by its alias in the chat view and receive a response attributed to that agent.
 - **FR-004**: System MUST persist each chat view as an independent session (history, participating agents, provider thread references) that survives a VS Code restart.
 - **FR-005**: System MUST support multiple agent aliases bound to the same provider account within one session, without the provider needing any native multi-identity feature.
