@@ -2,6 +2,12 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Activity-bar icon correction
+
+Removed the placeholder `media/orpheus-activitybar.svg`. The sidebar container and
+chat view now reference the existing `media/orpheus-icon_v0.png`, as requested.
+Manifest paths and formatting were checked. Visual appearance still needs F5.
+
 ## Content blocks and verified file changes (current)
 
 This increment refines the existing renderer and clipboard flow. It adds no

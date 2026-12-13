@@ -25,7 +25,7 @@
         {
           "id": "orpheus",
           "title": "Orpheus",
-          "icon": "media/orpheus-activitybar.svg"
+          "icon": "media/orpheus-icon_v0.png"
         }
       ]
     },
@@ -35,7 +35,7 @@
           "type": "webview",
           "id": "orpheus.chatView",
           "name": "Chat",
-          "icon": "media/orpheus-activitybar.svg"
+          "icon": "media/orpheus-icon_v0.png"
         }
       ]
     },
