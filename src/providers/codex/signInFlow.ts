@@ -15,20 +15,12 @@ export interface SignInFlowDeps {
   accounts: AccountStore;
   credentials: CodexCredentialStore;
   codexAdapters: CodexAdapterRegistry;
-  /** Injectable for tests; defaults to node:crypto randomUUID. */
   randomId?: () => string;
-  /** Injectable for tests; defaults to the real codexAuth.signIn OAuth/PKCE flow. */
   signIn?: (deps: SignInDeps, options: SignInOptions) => Promise<CodexTokens>;
-  /** Injectable for tests; defaults to a real `new CodexAdapter()` used only to probe new credentials. */
   makeProbeAdapter?: () => CodexAdapter;
 }
 
-/**
- * Runs the full SIWC sign-in, then records the result: tokens are saved
- * before the account is created, so a failure partway through leaves at most
- * orphaned secret-storage tokens (cleaned up below) rather than an account
- * entry with no usable credentials behind it.
- */
+// Save secrets first so account creation cannot leave an entry without credentials.
 export async function performSignIn(deps: SignInFlowDeps, labelHint: string): Promise<Account> {
   const signInFn = deps.signIn ?? defaultSignIn;
   const randomId = deps.randomId ?? randomUUID;
@@ -58,15 +50,8 @@ export async function performSignIn(deps: SignInFlowDeps, labelHint: string): Pr
   }
 }
 
-/**
- * Re-runs SIWC sign-in for an EXISTING account, replacing its stored
- * credentials only after verifying (a) the newly authenticated identity
- * matches the account's existing identity (never silently swap which
- * ChatGPT account backs an existing Orpheus account) and (b) the new
- * credentials actually connect. Old credentials are left untouched until
- * both checks pass, so a partial failure never corrupts the existing
- * account.
- */
+// Replace credentials only after identity and connection checks succeed.
+// A failed reauthentication must preserve the existing credentials.
 export async function performReauthentication(
   deps: SignInFlowDeps,
   accountId: string,
@@ -87,9 +72,7 @@ export async function performReauthentication(
     );
   }
 
-  // Validate the new tokens actually connect BEFORE persisting anything, using
-  // a disposable isolated home so this probe never touches the account's live
-  // runtime home or an active session.
+  // Probe in an isolated home to avoid changing the live account or its active sessions.
   const probeHome = await mkdtemp(join(tmpdir(), 'orpheus-reauth-probe-'));
   const probe = (deps.makeProbeAdapter ?? (() => new CodexAdapter()))();
   try {

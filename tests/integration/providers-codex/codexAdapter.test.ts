@@ -105,6 +105,133 @@ test('resolvePermissionRequest rejects unknown approval IDs', async () => {
   }
 });
 
+test('an unrecognized server request method is logged with its method name before being rejected, not silently', async () => {
+  const logs: string[] = [];
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    async () => true,
+    undefined,
+    (message) => logs.push(message),
+  );
+  try {
+    await adapter.connect({ accessToken: 'fake-access-token' });
+    const { threadRef } = await adapter.submitPrompt(
+      undefined,
+      'approval:some/unrecognized/method',
+    );
+    for await (const _event of adapter.streamResponse(threadRef)) {
+      /* drain */
+    }
+    assert.ok(
+      logs.some(
+        (line) =>
+          line.includes('[approval]') &&
+          line.includes('rejecting unrecognized server request method') &&
+          line.includes('some/unrecognized/method'),
+      ),
+      `expected an approval diagnostic log naming the method, got: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
+for (const selection of ['accept', 'decline', 'cancel', 'acceptForSession']) {
+  test(`MCP approval preserves its string request ID and responds to ${selection} with the elicitation envelope`, async () => {
+    const logs: string[] = [];
+    let approvalRequested = false;
+    const adapter = new CodexAdapter(
+      () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+      async (request) => {
+        approvalRequested = true;
+        assert.equal(request.method, 'mcpServer/elicitation/request');
+        assert.deepEqual(
+          request.options?.map((option) => option.id),
+          ['accept', 'decline', 'cancel'],
+        );
+        assert.match(request.options?.[0].detail ?? '', /Review the diff/);
+        return selection;
+      },
+      undefined,
+      (message) => logs.push(message),
+    );
+    try {
+      await adapter.connect({ accessToken: 'test' });
+      const { threadRef } = await adapter.submitPrompt(undefined, 'mcp-elicitation:form');
+      let text = '';
+      for await (const event of adapter.streamResponse(threadRef))
+        if (event.type === 'delta') text += event.text;
+      const action = selection === 'acceptForSession' ? 'decline' : selection;
+      assert.deepEqual(JSON.parse(text), {
+        action,
+        content: action === 'accept' ? {} : null,
+        _meta: null,
+      });
+      assert.equal(approvalRequested, true);
+      assert.ok(logs.includes('[approval] MCP tool approval requested'));
+      assert.ok(!logs.some((line) => /Review the diff|unrecognized/.test(line)));
+    } finally {
+      adapter.dispose();
+    }
+  });
+}
+
+test('unsupported MCP elicitations are declined without invoking the approval callback', async () => {
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    async () => assert.fail('Unsupported elicitation must not request approval'),
+  );
+  try {
+    await adapter.connect({ accessToken: 'test' });
+    const { threadRef } = await adapter.submitPrompt(undefined, 'mcp-elicitation:url');
+    let text = '';
+    for await (const event of adapter.streamResponse(threadRef))
+      if (event.type === 'delta') text += event.text;
+    assert.deepEqual(JSON.parse(text), { action: 'decline', content: null, _meta: null });
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test("Guardian's MCP-tool-call auto-review decision is logged (sanitized: no arguments/secrets), never silently dropped", async () => {
+  const logs: string[] = [];
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    undefined,
+    (message) => logs.push(message),
+  );
+  try {
+    await adapter.connect({ accessToken: 'fake-access-token' });
+    const { threadRef } = await adapter.submitPrompt(undefined, 'guardian-mcp-denied');
+    for await (const _event of adapter.streamResponse(threadRef)) {
+      /* drain */
+    }
+    assert.ok(
+      logs.some(
+        (line) =>
+          line.includes('[guardian]') &&
+          line.includes('auto-review started') &&
+          line.includes('server=orpheus') &&
+          line.includes('tool=list_teammates'),
+      ),
+      `expected a guardian start log, got: ${JSON.stringify(logs)}`,
+    );
+    assert.ok(
+      logs.some(
+        (line) =>
+          line.includes('[guardian]') &&
+          line.includes('auto-review completed') &&
+          line.includes('status=denied') &&
+          line.includes('riskLevel=high'),
+      ),
+      `expected a guardian completion log with the denial reason, got: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
 test('concurrent threads on one adapter instance stay independent', async () => {
   const adapter = await createConnectedAdapter();
   try {

@@ -16,6 +16,8 @@ import type { WebviewMessage } from '../../../src/ui/chatProtocol.ts';
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 import type { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
 import type { ProviderAvailabilityCheck } from '../../../src/orchestration/orchestration.ts';
+import { nativeApprovalOptions } from '../../../src/providers/codex/codexApprovals.ts';
+import type { PendingApproval } from '../../../src/ui/approvalRegistry.ts';
 
 const entry = fileURLToPath(new URL('../../../src/ui/chatViewProvider.ts', import.meta.url));
 
@@ -39,6 +41,7 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
   const clipboardWrites: string[] = [];
   const clipboardReplies: HostMessage[] = [];
   const picks: Record<string, unknown>[] = [];
+  const menus: unknown[][] = [];
   const warnings: { message: string; detail?: string }[] = [];
   let warningChoice = 'Delete';
   const opened: { document: unknown; options: unknown }[] = [];
@@ -93,7 +96,10 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
       showTextDocument: async (document: unknown, options: unknown) => {
         opened.push({ document, options });
       },
-      showQuickPick: async () => picks.shift() ?? { mode: 'conversation' },
+      showQuickPick: async (items: unknown[]) => {
+        menus.push(items);
+        return picks.shift() ?? { mode: 'conversation' };
+      },
       showInformationMessage: async () => undefined,
       showInputBox: async () => 'Renamed',
       showWarningMessage: async (message: string, options?: { detail?: string }) => {
@@ -179,6 +185,7 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
     diffCommands,
     gitChanges,
     picks,
+    menus,
     warnings,
     setWarningChoice: (choice: string) => {
       warningChoice = choice;
@@ -205,15 +212,43 @@ test('host persists the auto-selected repository and submitted message before a 
 });
 
 test('host supports persisted general-conversation selection and native rename/delete dialogs', async () => {
-  const { dir, host, sessions, states } = await setup();
+  const { dir, host, sessions, states, setWarningChoice } = await setup();
   try {
     await host.selectWorkspace();
     assert.equal((await sessions.get('default'))?.workspacePath, null);
     await host.renameSession('default');
     assert.equal((await sessions.get('default'))?.title, 'Renamed');
+    setWarningChoice('Cancel');
+    await host.deleteSession('default');
+    assert.ok(await sessions.get('default'));
+    setWarningChoice('Delete');
     await host.deleteSession('default');
     assert.equal(await sessions.get('default'), undefined);
     assert.equal(states.at(-1)?.history.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Settings menu targets the existing Management settings tab and preserves other actions', async () => {
+  const { dir, provider, picks, menus, diffCommands } = await setup();
+  try {
+    picks.push({ label: 'Settings', command: 'orpheus.manageAgents', args: ['settings'] });
+    await provider.showSettings();
+    assert.deepEqual(
+      Array.from(menus[0], (item) => (item as { label: string }).label),
+      [
+        'Settings',
+        'Configure Agent',
+        'Delegate Task',
+        'Sign in with ChatGPT',
+        'Disconnect Account',
+      ],
+    );
+    assert.deepEqual(diffCommands, [['orpheus.manageAgents', 'settings']]);
+    picks.push({ label: 'Configure Agent', command: 'orpheus.configureAgent' });
+    await provider.showSettings();
+    assert.deepEqual(diffCommands.at(-1), ['orpheus.configureAgent']);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -479,6 +514,90 @@ test('diff messages resolve persisted provider identities and reject stale, forg
   }
 });
 
+for (const selection of ['accept', 'disconnect']) {
+  test(`MCP tool approval uses the existing inline UI and resolves on ${selection}`, async () => {
+    const { dir, repo, sessions, provider, host, states } = await setup();
+    try {
+      await sessions.create('default');
+      await sessions.setWorkspacePath('default', repo);
+      await sessions.setThreadRef('default', 'coder', 'mcp-thread');
+      const method = 'mcpServer/elicitation/request';
+      const params = {
+        threadId: 'mcp-thread',
+        turnId: 'mcp-turn',
+        serverName: 'orpheus',
+        environmentId: null,
+        mode: 'form',
+        message: 'Allow the orpheus MCP server to run tool "delegate_task"?',
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: {
+          codex_approval_kind: 'mcp_tool_call',
+          tool_name: 'delegate_task',
+          tool_params: { alias: 'reviewer', task: 'Review the diff' },
+        },
+      };
+      const posted = new Promise<PendingApproval>((resolve) => {
+        host.view = {
+          webview: {
+            postMessage: (message: HostMessage) => {
+              if (message.type !== 'state') return;
+              states.push(message.state);
+              const approval = message.state.pendingApprovals[0];
+              if (approval) resolve(approval);
+            },
+          },
+        };
+      });
+      const pending = provider.requestApproval('account', {
+        method,
+        params,
+        options: nativeApprovalOptions(method, params).map(
+          ({ response: _response, ...option }) => option,
+        ),
+      });
+      const approval = await posted;
+      assert.equal(approval.summary, params.message);
+      assert.equal(approval.sessionId, 'default');
+      assert.equal(approval.agentId, 'coder');
+      assert.match(approval.options?.[0].detail ?? '', /Review the diff/);
+      if (selection === 'disconnect') provider.rejectApprovalsForAccount('account');
+      else
+        await host.handleMessage({
+          type: 'resolveApproval',
+          requestId: approval.requestId,
+          decision: selection,
+        });
+      assert.equal(await pending, selection === 'accept' ? 'accept' : false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('MCP tool approval fails closed without a trusted workspace or a known caller thread', async () => {
+  const { dir, repo, sessions, provider, api } = await setup();
+  try {
+    await sessions.create('default');
+    await sessions.setThreadRef('default', 'coder', 'mcp-thread');
+    const request = {
+      method: 'mcpServer/elicitation/request',
+      params: { threadId: 'mcp-thread', message: 'Approve MCP tool?' },
+    };
+    assert.equal(await provider.requestApproval('account', request), false);
+    await sessions.setWorkspacePath('default', repo);
+    api.workspace.isTrusted = false;
+    assert.equal(await provider.requestApproval('account', request), false);
+    api.workspace.isTrusted = true;
+    assert.equal(await provider.requestApproval('another-account', request), false);
+    assert.equal(
+      await provider.requestApproval('account', { ...request, params: { threadId: 'unknown' } }),
+      false,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('T042 Account layer: a cross-account delegation approval names both accounts and the shared task content', async () => {
   const { dir, host, provider, states } = await setup(true);
   try {
@@ -529,15 +648,11 @@ test('T059: retryTask re-invokes orchestration.retry for the addressed task and 
     const failed = (await sessions.get('default'))?.tasks?.[0];
     assert.equal(failed?.status, 'failed');
 
-    // Unknown session/task: silently ignored, same as openChangeDiff's stale-session guard.
     await host.handleMessage({ type: 'retryTask', sessionId: 'not-default', taskId: failed!.id });
     assert.equal((await sessions.get('default'))?.tasks?.length, 1);
 
     await host.handleMessage({ type: 'retryTask', sessionId: 'default', taskId: failed!.id });
     const retried = (await sessions.get('default'))?.tasks?.find((t) => t.id === failed!.id);
-    // Still fails (the fixture's connection always fails), but it is the
-    // SAME retried task, not a new unrelated one, and the state posted
-    // afterward reflects it.
     assert.equal((await sessions.get('default'))?.tasks?.length, 1);
     assert.equal(retried?.status, 'failed');
     assert.equal(retried?.previousAttempts?.length, 1);
@@ -562,9 +677,7 @@ test('getDelegationContext/previewDelegation/requestDelegation wrap buildBaseSta
     });
 
     await host.submitPrompt('coder', 'First message');
-    // This fixture's Orchestration has no approval callback injected (fails
-    // closed to "denied"); mark reviewer as already participating so the
-    // Session-layer floor doesn't force an "ask" this test can't satisfy.
+    // Mark the reviewer as participating; this fixture has no delegation approval callback.
     await sessions.setThreadRef('default', 'reviewer', 'prior-thread');
 
     const context = await provider.getDelegationContext();
@@ -583,8 +696,6 @@ test('getDelegationContext/previewDelegation/requestDelegation wrap buildBaseSta
       ),
       true,
     );
-    // Results stream into the SAME chat session's state, same as the
-    // former QuickPick-driven runDelegation path.
     assert.equal(states.at(-1)?.sessionId, 'default');
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -601,14 +712,13 @@ test('composerAgentSelected overrides the history-derived default and is scoped 
       accountId: 'account',
     });
 
-    // History would otherwise suggest "coder" (the only agent to have sent a message).
+    // History alone would select coder.
     await host.submitPrompt('coder', 'First message');
     await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'reviewer' });
 
     const context = await provider.getDelegationContext();
     assert.equal(context.defaultFromAlias, 'reviewer');
 
-    // A composer selection reported for an unknown alias is never trusted as a default.
     await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'no-such-alias' });
     const contextAfterUnknown = await provider.getDelegationContext();
     assert.equal(contextAfterUnknown.defaultFromAlias, 'coder');
@@ -618,14 +728,12 @@ test('composerAgentSelected overrides the history-derived default and is scoped 
 });
 
 test('handleAgentToolCall (agent-initiated delegation) applies the same restart-regression fix as manual delegation: an authenticated but not-yet-connected teammate is not reported unavailable', async () => {
-  const { dir, host, provider, agents, sessions, adapter, registry } = await setup(
+  const { dir, host, provider, agents, sessions, adapter, registry, states } = await setup(
     false,
     async () => ({ available: true }),
   );
   try {
-    // The shared fixture's `ensureConnected` hardcodes a one-shot history
-    // assertion for the simple single-submit case; this test triggers a
-    // second turn (the delegated one), so it needs its own, unconditional stub.
+    // The shared fixture assumes one submit; delegation needs an unconditional connection stub.
     (registry as unknown as { ensureConnected: () => Promise<typeof adapter> }).ensureConnected =
       async () => adapter;
     await agents.create({
@@ -661,6 +769,17 @@ test('handleAgentToolCall (agent-initiated delegation) applies the same restart-
 
     await host.submitPrompt('coder', 'Start');
     assert.equal((outcome as { success: boolean }).success, true);
+    assert.equal((outcome as { text: string }).text, 'ok');
+    assert.ok(
+      states.some((state) =>
+        state.tasks?.some(
+          (task) =>
+            task.delegatedBy === 'coder' &&
+            task.status === 'running' &&
+            task.partialResult === 'ok',
+        ),
+      ),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

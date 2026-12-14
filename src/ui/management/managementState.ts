@@ -1,6 +1,6 @@
 import type { AgentDetail } from './managementProtocol.ts';
 
-/** Pure client-side pre-validation: server-side AgentStore.create/update remains the real enforcement. */
+// UI validation is advisory; AgentStore enforces alias uniqueness.
 export function isAliasTaken(
   agents: Pick<AgentDetail, 'id' | 'alias'>[],
   alias: string,

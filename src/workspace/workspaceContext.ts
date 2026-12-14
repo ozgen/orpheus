@@ -1,11 +1,6 @@
 import { dirname, resolve } from 'node:path';
 
-/**
- * Pure, no `vscode` import: unit-testable directly. Walks up from
- * `startPath` looking for a `.git` entry (file or directory: git worktrees
- * use a `.git` FILE pointing at the real gitdir, so existence alone is
- * enough; no parsing needed). Stops at the filesystem root.
- */
+// Git worktrees use a .git file; existence checks must accept both files and directories.
 export function findGitRoot(
   startPath: string,
   exists: (path: string) => boolean,
@@ -24,7 +19,6 @@ export interface WorkspaceFolderLike {
   name: string;
 }
 
-/** A short label for display in the chat header, never a raw absolute path dump. */
 export function describeWorkspace(
   path: string | null | undefined,
   folders: WorkspaceFolderLike[],

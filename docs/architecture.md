@@ -53,6 +53,7 @@ Modular monolith, one module per concrete, documented concern. No module is a ge
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `extension.ts` (entry file, not a module) | VS Code activation/deactivation lifecycle: register commands/views, construct the composition root, wire disposables                                                                                                                                                                                                                                                                                                                                                                                                                                       | Business logic, provider protocol code, permission logic                                                                                           | → all modules (wiring only)                                                                             |
 | `providers`                               | One adapter per provider (`providers/codex`, `providers/claude`, `providers/copilot`) implementing the shared adapter contract below; owns process/subprocess/SDK-client lifecycle and protocol translation                                                                                                                                                                                                                                                                                                                                                | Cross-provider policy, agent/session concepts, UI, orchestration decisions (who talks to whom)                                                     | → `accounts` (read credential/config handle only)                                                       |
+| `providers/mcp`                           | Provider-independent agent discovery + task delegation surface: an in-process MCP server (one per connected account, gated by `orpheus.mcpDelegationEnabled`, off by default) and the thin stdio↔socket bridge script Codex's own process spawns as its configured `mcp_servers.orpheus` command. Reuses `orchestration`/`agents`/`sessions` exactly as the dynamic-tools path does — no second authorization/execution path                                                                                                                               | A second authorization or execution path, provider-specific wire details beyond the MCP spec itself, a generic policy engine                       | → `orchestration`, `agents`, `sessions` (read/dispatch only, same as `ui`)                              |
 | `accounts`                                | Model one authenticated credential per provider; drive each provider's own sanctioned auth flow; store/retrieve the opaque handle (`CLAUDE_CONFIG_DIR` path, Codex `ACCESS_TOKEN`/`auth.json` ref, Copilot account id)                                                                                                                                                                                                                                                                                                                                     | Agent config, session state, UI, provider protocol detail beyond handing out a handle                                                              | → `storage`                                                                                             |
 | `agents`                                  | CRUD for agent config: alias, bound account id, provider id, instructions, model/reasoning, permission policy                                                                                                                                                                                                                                                                                                                                                                                                                                              | Running/streaming logic, provider protocol, session history                                                                                        | → `accounts`, `storage`                                                                                 |
 | `orchestration`                           | The composition/decision core: owns a running session's turn-taking; routes a prompt from UI → correct agent → correct provider adapter instance; owns the manual/agent-initiated delegation workflow (`delegate`) and explicit retry (`retry`, FR-011), invoking `permissions` for the per-layer decision (`evaluateDelegationDecision`) and ceiling (`computeDelegationCeiling`), and `context` for task-relevant handoff; also exposes a read-only `previewDelegation` for UI display that reuses but never substitutes for `delegate`'s own checks     | Provider protocol details, persistence format, UI rendering, permission _policy rules_ themselves (it calls `permissions`, never defines the rule) | → `providers`, `agents`, `sessions`, `permissions`, `context`                                           |
@@ -255,3 +256,65 @@ using its public v1 repository API and `git.openChange`; no Git mutation or patc
 application is introduced. This comparison can include existing user changes and
 is labeled separately from the historical provider patch. Existing workspace path
 checks also guard file and diff actions, including deleted paths and symlinks.
+
+## Architectural amendment: Orpheus-managed local MCP server (2026-12-14)
+
+Agent-initiated delegation's dynamic-tools mechanism (`item/tool/call`, gated
+by `capabilities.experimentalApi`) is, by Codex's own documentation, explicitly
+experimental and may change without deprecation notice. An approved empirical
+spike against the pinned `0.177.4` binary (isolated `CODEX_HOME`, no model
+inference) confirmed Codex's stable, documented MCP surface is a viable
+provider-independent replacement for exactly two capabilities — agent
+discovery and task delegation — and resolved the one open design question:
+Codex's outbound `tools/call` request carries `params._meta.threadId`,
+server-asserted, architecturally equivalent to today's
+`DynamicToolCallParams.threadId`.
+
+**Implemented, behind `orpheus.mcpDelegationEnabled` (boolean, default
+`false`, scope `application`)**: `src/providers/mcp/` — an in-process MCP
+`Server` (`@modelcontextprotocol/sdk`, low-level `Server` class only, plain
+JSON Schema tool definitions, never the `zod`-based `McpServer` wrapper or
+the HTTP/SSE transports) listening on a per-account local socket (Unix domain
+socket on macOS/Linux, a named pipe on Windows), and a thin, dependency-free
+stdio↔socket bridge script (`mcpBridge.ts`, built as its own esbuild entry
+point, `dist/mcpBridge.js`) that Codex's own process spawns per that
+account's `[mcp_servers.orpheus]` config.toml registration. The bridge is
+launched via `process.execPath` with `ELECTRON_RUN_AS_NODE=1` rather than
+`command: "node"`, since the bridge is spawned by Codex's own process, not by
+VS Code/Electron, and a system-installed Node cannot be assumed.
+
+**Identity, never filesystem permissions alone.** A per-account secret token,
+rotated every connection generation, is sent as one preamble line by the
+bridge before any MCP protocol byte; the listener rejects a missing, wrong,
+or stale-generation token before promoting the connection to a real MCP
+`Server`. Above that transport-level gate, the existing reverse
+`threadId -> {agentId, sessionId}` lookup (extracted from `chatViewProvider`'s
+private `resolveApprovalContext` into a shared `threadIdentity.ts`, used by
+both the dynamic-tools and MCP paths now) scopes candidates to the
+already-authenticated account and fails closed — not silently guesses — on a
+missing, unknown, or ambiguous thread identity. The `accountId` itself is
+never read off the wire; it is which per-account socket/pipe a connection
+arrived on, the same trust model `CodexAdapter`'s `accountId` closure already
+uses.
+
+**No second authorization or execution path.** The MCP tool handlers
+(`orpheusMcpTools.ts`: `list_teammates`, `delegate_task`) are thin adapters
+onto the exact same `Orchestration.delegate`/`listAvailableTeammates` calls
+the dynamic-tools handler already makes — T042's seven layers and T059's
+checkpoint/recovery guarantees apply identically, by construction, because
+nothing new was built on that side.
+
+**Mutually exclusive with dynamic tools, by construction, not a runtime
+guard.** `CodexAdapterRegistry` tracks actual per-account MCP readiness
+(`mcpReadyFor`, true only once that account's socket is listening and its
+`config.toml` block was written successfully for the current connection
+generation) — never the raw setting directly. `CodexAdapter`'s `dynamicTools`
+gate consults that readiness, not the setting. The MCP registration is
+written once, before that account's app-server process is spawned, and
+`config/mcpServer/reload` is never called — a setting change takes effect
+only on that account's next connect, never mid-thread or mid-turn, so there
+is no code path that could switch mechanisms during an active execution.
+Dynamic tools remain the fully-functional default; this stays true until a
+maintainer-run manual side-by-side comparison (real model-initiated MCP
+calls, live account) is performed and the default is deliberately changed —
+not part of this increment.

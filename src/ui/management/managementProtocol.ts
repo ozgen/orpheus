@@ -6,14 +6,9 @@ import type {
 import type { CodexModel } from '../../providers/codex/codexAdapter.ts';
 import type { DelegationPreview } from '../../orchestration/orchestration.ts';
 
-export type ManagementSection = 'agents' | 'accounts' | 'delegation';
+export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
-/**
- * 'accountRemoved': the agent's account record no longer exists (disconnect
- * hard-deletes it) — permanent until reassigned to a different account.
- * 'accountDisconnected': the account still exists but isn't live-connected
- * right now — temporary, not a reason to treat the agent as unusable.
- */
+// Removed accounts require reassignment; disconnected accounts can reconnect lazily.
 export type AgentStatus = 'active' | 'accountDisconnected' | 'accountRemoved';
 
 export interface AgentDetail {
@@ -31,7 +26,7 @@ export interface AgentDetail {
   approvalPolicy?: ApprovalPolicy;
   networkAccess?: boolean;
   delegationAuthorization?: DelegationAuthorization;
-  /** Server-computed; absent on a createAgent/updateAgent message sent FROM the webview, always present in buildState()'s output TO it. */
+  // Computed by the host; omitted from webview mutation messages.
   status?: AgentStatus;
 }
 
@@ -53,6 +48,22 @@ export interface DelegationContext {
   busy: boolean;
 }
 
+export interface OrpheusSettingsValues {
+  delegationEnabled: boolean;
+  mcpDelegationEnabled: boolean;
+}
+
+// Configured and active mechanisms may differ until the next account connection.
+export interface AccountMechanismStatus {
+  accountId: string;
+  label: string;
+  connected: boolean;
+  configuredMechanism: 'mcp' | 'dynamicTools';
+  activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected';
+  mcpFailureReason?: string;
+  reconnectRequired: boolean;
+}
+
 export interface ManagementRenderState {
   accounts: AccountDetail[];
   agents: AgentDetail[];
@@ -60,10 +71,12 @@ export interface ManagementRenderState {
   error?: string;
   delegationContext?: DelegationContext;
   delegationPreview?: DelegationPreview | { error: string };
-  /** Echoes the `previewDelegation` message's `token`: lets the client discard an out-of-order stale response. */
+  // Echoed token lets the webview discard stale preview responses.
   delegationPreviewToken?: number;
-  /** Ack for a `submitDelegation` message; never a substitute for the chat view's own result display. */
+  // Submission acknowledgement; results appear in chat.
   delegationSubmitResult?: { ok: boolean; error?: string };
+  settingsValues?: OrpheusSettingsValues;
+  accountMechanisms?: AccountMechanismStatus[];
 }
 
 export type ManagementHostMessage =
@@ -95,4 +108,9 @@ export type ManagementWebviewMessage =
       fromAlias: string;
       toAlias: string;
       task: string;
+    }
+  | {
+      type: 'updateSetting';
+      key: keyof OrpheusSettingsValues;
+      value: boolean;
     };

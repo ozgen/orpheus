@@ -13,21 +13,13 @@ import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts'
 import { performSignIn } from './providers/codex/signInFlow.ts';
 import { ChatViewProvider } from './ui/chatViewProvider.ts';
 import { ManagementPanelProvider } from './ui/management/managementPanelProvider.ts';
+import type { ManagementSection } from './ui/management/managementProtocol.ts';
+import { createMcpServerHost } from './providers/mcp/mcpServerHost.ts';
 
-/**
- * Composition root. Wires storage -> accounts/agents/sessions -> the Codex
- * adapter registry -> orchestration, then registers the chat webview view,
- * the management editor-tab panel, and the account/agent commands. `vscode`
- * is a value import here (unlike most src/ modules) because this file makes
- * real VS Code API calls; see DEVELOPMENT.md for why this file is no
- * longer covered by a direct unit test.
- */
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('Orpheus');
   const storage = new FileStorage(context.globalStorageUri.fsPath);
-  // context.secrets is a vscode.SecretStorage, which returns Thenable (not
-  // Promise) and carries extra members SecretStore doesn't need: this thin
-  // pass-through satisfies SecretStore's exact (testable) shape.
+  // Adapt VS Code Thenables to SecretStore's native Promise contract.
   const secrets: SecretStore = {
     get: (key) => Promise.resolve(context.secrets.get(key)),
     store: (key, value) => Promise.resolve(context.secrets.store(key, value)),
@@ -42,15 +34,27 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.showErrorMessage(`Orpheus task recovery failed: ${error.message}`),
   );
 
-  // Forward reference: the adapter factory's `approve` callback needs
-  // chatViewProvider.requestApproval, but chatViewProvider needs
-  // `orchestration`/`codexAdapters` to exist first. The factory is only
-  // ever invoked lazily (on first `ensureConnected`), never during
-  // construction, so a simple forward-declared binding resolves the cycle
-  // without any unsafe cast.
+  // Factories run lazily after initialization, allowing callbacks to reference these bindings.
   let chatViewProvider: ChatViewProvider;
+  let orchestration: Orchestration;
+  let managementProvider: ManagementPanelProvider;
 
-  const codexAdapters = new CodexAdapterRegistry(
+  const listAvailableTeammates = async (excludingAgentId: string) => {
+    const [all, accountList] = await Promise.all([agents.list(), accounts.list()]);
+    // Unused accounts connect lazily; exclude only teammates whose accounts were removed.
+    return all
+      .filter(
+        (a) =>
+          a.id !== excludingAgentId &&
+          a.delegationAuthorization !== 'deny' &&
+          accountList.some((account) => account.id === a.accountId),
+      )
+      .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
+  };
+
+  const bridgeScriptPath = vscode.Uri.joinPath(context.extensionUri, 'dist', 'mcpBridge.js').fsPath;
+
+  const codexAdapters: CodexAdapterRegistry = new CodexAdapterRegistry(
     credentials,
     (accountId) => {
       const adapter = new CodexAdapter(
@@ -58,6 +62,7 @@ export function activate(context: vscode.ExtensionContext): void {
         (request) => chatViewProvider.requestApproval(accountId, request),
         (call) => chatViewProvider.handleAgentToolCall(accountId, call),
         (message) => output.appendLine(message),
+        () => codexAdapters.mcpReadyFor(accountId),
       );
       const config = vscode.workspace.getConfiguration('orpheus');
       adapter.connectionTimeoutMs = config.get<number>('connectionTimeoutSeconds', 0) * 1000;
@@ -66,29 +71,28 @@ export function activate(context: vscode.ExtensionContext): void {
       return adapter;
     },
     vscode.Uri.joinPath(context.globalStorageUri, 'codex').fsPath,
+    (accountId, codexHome) =>
+      createMcpServerHost(
+        accountId,
+        codexHome,
+        {
+          agents,
+          sessions,
+          orchestration,
+          listAvailableTeammates,
+          refresh: () => chatViewProvider.refresh(),
+        },
+        (message) => output.appendLine(message),
+      ),
+    () => vscode.workspace.getConfiguration('orpheus').get<boolean>('mcpDelegationEnabled', false),
+    bridgeScriptPath,
+    (message) => output.appendLine(message),
   );
-  const orchestration = new Orchestration(
+  orchestration = new Orchestration(
     agents,
     sessions,
     (accountId) => codexAdapters.resolve(accountId),
-    async (excludingAgentId) => {
-      const [all, accountList] = await Promise.all([agents.list(), accounts.list()]);
-      // Discoverability lists every non-denied configured agent, not just
-      // ones already connected: an authenticated-but-not-yet-connected
-      // teammate is still a real, reachable teammate (it lazily connects on
-      // first use, same as any direct turn) — a live-connection snapshot is
-      // not the right gate for "does this teammate exist." An agent whose
-      // account was permanently removed (disconnect) is not reachable at
-      // all, though, so that one case is excluded.
-      return all
-        .filter(
-          (a) =>
-            a.id !== excludingAgentId &&
-            a.delegationAuthorization !== 'deny' &&
-            accountList.some((account) => account.id === a.accountId),
-        )
-        .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
-    },
+    listAvailableTeammates,
     (fromAgent, toAgent, taskDescription, sessionId, signal) =>
       chatViewProvider.requestDelegationApproval(
         fromAgent,
@@ -114,6 +118,8 @@ export function activate(context: vscode.ExtensionContext): void {
           1000;
         chatViewProvider.assertExecutionAllowed();
         await chatViewProvider.refresh();
+        // Refresh an open Management panel when a chat turn changes connection state.
+        await managementProvider.refresh();
         return { cwd };
       },
       finish: (sessionId, agent) => chatViewProvider.rejectApprovalsForTask(sessionId, agent.id),
@@ -129,10 +135,7 @@ export function activate(context: vscode.ExtensionContext): void {
       delegationEnabled: () =>
         vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true),
     },
-    // T042 Provider layer: an actual lazy-connect attempt (reusing the exact
-    // mechanism a direct turn's `prepare` hook already uses above), never a
-    // snapshot of "already connected" — see orchestration.ts's
-    // ProviderAvailabilityCheck doc comment for why that distinction matters.
+    // Attempt a lazy connection; an uncached adapter does not mean the provider is unavailable.
     async (agent) => {
       try {
         await codexAdapters.ensureConnected(agent.accountId);
@@ -141,7 +144,7 @@ export function activate(context: vscode.ExtensionContext): void {
         return { available: false, reason: error instanceof Error ? error.message : String(error) };
       }
     },
-    // Non-authoritative display hint only (e.g. the Delegation tab's preview), never a gate.
+    // Display hint only; never gates delegation.
     (agent) => codexAdapters.isConnected(agent.accountId),
   );
 
@@ -157,7 +160,6 @@ export function activate(context: vscode.ExtensionContext): void {
     () => managementProvider.refresh(),
   );
 
-  /** Shared by the sign-in/reauthenticate commands and the management panel, never reimplemented twice. */
   const buildSignInDeps = () => ({
     openExternal: async (url: string): Promise<void> => {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
@@ -165,7 +167,6 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
 
-  /** Shared by the disconnect command and the management panel's disconnect button. */
   const disconnectAccountFlow = async (accountId: string): Promise<void> => {
     codexAdapters.disconnect(accountId);
     await credentials.delete(accountId);
@@ -173,7 +174,7 @@ export function activate(context: vscode.ExtensionContext): void {
     chatViewProvider.rejectApprovalsForAccount(accountId);
   };
 
-  const managementProvider = new ManagementPanelProvider({
+  managementProvider = new ManagementPanelProvider({
     extensionUri: context.extensionUri,
     accounts,
     agents,
@@ -189,6 +190,23 @@ export function activate(context: vscode.ExtensionContext): void {
       chatViewProvider.previewDelegation(fromAlias, toAlias),
     requestDelegation: (fromAlias, toAlias, task) =>
       chatViewProvider.requestDelegation(fromAlias, toAlias, task),
+    readOrpheusSettings: () => {
+      const config = vscode.workspace.getConfiguration('orpheus');
+      return {
+        delegationEnabled: config.get<boolean>('delegationEnabled', true),
+        mcpDelegationEnabled: config.get<boolean>('mcpDelegationEnabled', false),
+      };
+    },
+    updateOrpheusSetting: async (key, value) => {
+      try {
+        await vscode.workspace
+          .getConfiguration('orpheus')
+          .update(key, value, vscode.ConfigurationTarget.Global);
+        return {};
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    },
   });
 
   let signInPending = false;
@@ -204,7 +222,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('orpheus.openChat', () =>
       vscode.commands.executeCommand('orpheus.chatView.focus'),
     ),
-    vscode.commands.registerCommand('orpheus.manageAgents', () => managementProvider.show()),
+    vscode.commands.registerCommand('orpheus.manageAgents', (section?: ManagementSection) =>
+      managementProvider.show(section),
+    ),
     vscode.commands.registerCommand('orpheus.newChat', () => chatViewProvider.newChat()),
     vscode.commands.registerCommand('orpheus.history', () => chatViewProvider.showHistory()),
     vscode.commands.registerCommand('orpheus.settings', () => chatViewProvider.showSettings()),

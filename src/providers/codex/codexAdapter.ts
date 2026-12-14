@@ -44,14 +44,7 @@ export interface DynamicToolCallOutcome {
   error?: string;
 }
 
-/**
- * Verified against the real app-server protocol (`codex app-server
- * generate-ts`, pinned 0.177.4): `ServerRequest`'s `item/tool/call` method
- * carries `DynamicToolCallParams`, and a thread registers callable tools via
- * `ThreadStartParams.dynamicTools`. This is a genuine model-callable tool
- * loop (not CLI/TOML-only MCP config): the mechanism "delegate_to_agent"
- * rides on for agent-initiated delegation, never regex-parsed free text.
- */
+// Dynamic tool wire shapes follow the pinned runtime's generated app-server protocol.
 const DELEGATE_TOOL_SPEC = {
   type: 'function',
   name: 'delegate_to_agent',
@@ -81,16 +74,8 @@ interface TurnStream {
   lastActivityAt: number;
 }
 
-/**
- * Codex's SandboxMode string enum (thread-level `sandbox` field) and the
- * matching SandboxPolicy object (turn-level `sandboxPolicy` field), verified
- * directly against `codex app-server generate-ts --experimental` output for
- * the pinned 0.177.4 binary, never pattern-guessed, since this is
- * security-sensitive configuration. `workspaceWrite`'s `writableRoots`
- * defaults to `[cwd]` when a cwd is known, or `[]` (no writable roots,
- * effectively still restrictive) otherwise: erring toward the safe default
- * when the caller hasn't supplied one.
- */
+// Threads use SandboxMode strings; turns use SandboxPolicy objects.
+// Without cwd, workspaceWrite has no writable roots.
 function sandboxMode(permissionMode: PromptOptions['permissionMode']): string {
   if (permissionMode === 'dangerFullAccess') return 'danger-full-access';
   return permissionMode === 'workspaceWrite' ? 'workspace-write' : 'read-only';
@@ -163,23 +148,25 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly interruptions = new Map<string, Promise<void>>();
   private readonly loadedThreads = new Set<string>();
   private readonly approvals = new Map<string, ServerRequest>();
-  /** Last team-roster text actually sent per thread, to avoid resending additionalContext every turn when it hasn't changed. */
   private readonly lastSentTeammatesContext = new Map<string, string>();
 
-  /** Diagnostic-only output sink; never used for control flow. */
   private readonly log: (message: string) => void;
+  // Use actual MCP readiness; dynamicTools must not advertise duplicate delegation tools.
+  private readonly mcpDelegationActive: () => boolean;
 
   constructor(
     resolveProcessSpec?: () => CodexProcessSpec,
     approve: (request: CodexApproval) => Promise<boolean | string> = async () => false,
     onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>,
     log: (message: string) => void = () => {},
+    mcpDelegationActive: () => boolean = () => false,
   ) {
     this.requiresIsolatedHome = resolveProcessSpec === undefined;
     this.resolveProcessSpec = resolveProcessSpec ?? defaultProcessSpec;
     this.approve = approve;
     this.onToolCall = onToolCall;
     this.log = log;
+    this.mcpDelegationActive = mcpDelegationActive;
   }
 
   async connect(accountHandle: unknown): Promise<void> {
@@ -271,8 +258,38 @@ export class CodexAdapter implements ProviderAdapter {
         this.push(id, { type: 'error', message: 'Codex app-server disconnected mid-stream' });
       }
     });
+    // Guardian emits review notifications, not approval requests.
+    // Keep diagnostics free of tool arguments and secrets.
+    client.on(
+      'item/autoApprovalReview/started',
+      (p: { action?: { type?: string; toolName?: string; server?: string } }) => {
+        const action = p?.action;
+        if (action?.type === 'mcpToolCall') {
+          this.log(
+            `[guardian] auto-review started for MCP tool call: server=${action.server} tool=${action.toolName}`,
+          );
+        }
+      },
+    );
+    client.on(
+      'item/autoApprovalReview/completed',
+      (p: {
+        action?: { type?: string; toolName?: string; server?: string };
+        review?: { status?: string; riskLevel?: string; rationale?: string | null };
+        decisionSource?: string;
+      }) => {
+        if (p?.action?.type === 'mcpToolCall') {
+          this.log(
+            `[guardian] auto-review completed for MCP tool call: server=${p.action.server} tool=${p.action.toolName} status=${p.review?.status} riskLevel=${p.review?.riskLevel ?? 'unknown'} decisionSource=${p.decisionSource ?? 'unknown'}${p.review?.rationale ? ` rationale=${p.review.rationale}` : ''}`,
+          );
+        }
+      },
+    );
     client.on('serverRequest', (request: ServerRequest) => {
-      void this.handleApproval(request).catch(() => {
+      void this.handleApproval(request).catch((error: unknown) => {
+        this.log(
+          `[approval] handleApproval threw for method ${request.method}, rejecting: ${error instanceof Error ? error.message : String(error)}`,
+        );
         try {
           client.rejectRequest(request.id);
         } catch {
@@ -378,8 +395,11 @@ export class CodexAdapter implements ProviderAdapter {
           network: { enabled: false },
         },
       },
-      // Only advertised when a real handler is wired, never claim a tool we'd reject.
-      dynamicTools: this.onToolCall && this.experimentalApi ? [DELEGATE_TOOL_SPEC] : undefined,
+      // Advertise one delegation mechanism only, with an available handler.
+      dynamicTools:
+        this.onToolCall && this.experimentalApi && !this.mcpDelegationActive()
+          ? [DELEGATE_TOOL_SPEC]
+          : undefined,
     };
     let threadId = threadRef;
     if (!threadId) {
@@ -409,9 +429,7 @@ export class CodexAdapter implements ProviderAdapter {
     const stream: TurnStream = { queue: [], done: false, lastActivityAt: Date.now() };
     this.streams.set(threadId, stream);
     try {
-      // Re-asserted every turn (never silently reuses a stale cwd on an
-      // existing thread: verified field: TurnStartParams.cwd "overrides for
-      // this turn and subsequent turns").
+      // Reassert cwd each turn because Codex otherwise retains the previous directory.
       const turnParams: Record<string, unknown> = {
         threadId,
         input: [{ type: 'text', text: prompt, text_elements: [] }],
@@ -425,12 +443,7 @@ export class CodexAdapter implements ProviderAdapter {
         permissions: options?.workspaceFree ? 'orpheus-conversation' : undefined,
         cwd,
       };
-      // Dynamic agent-awareness refresh for an EXISTING thread: only resent
-      // when the roster actually changed since the last turn on this
-      // thread: verified fields: TurnStartParams.additionalContext ("omit
-      // to keep the current set, pass a map to replace it") and
-      // AdditionalContextEntry { value, kind, name? }, kind 'application'
-      // for client-provided informational context (not 'untrusted' input).
+      // Omitting additionalContext retains its current map; send changes as application context.
       const teammatesContext = options?.teammatesContext;
       if (
         this.experimentalApi &&
@@ -569,10 +582,22 @@ export class CodexAdapter implements ProviderAdapter {
         'item/commandExecution/requestApproval',
         'item/fileChange/requestApproval',
         'item/permissions/requestApproval',
+        'mcpServer/elicitation/request',
       ].includes(request.method)
     ) {
+      // Exclude params from logs; they may contain commands or file content.
+      this.log(`[approval] rejecting unrecognized server request method: ${request.method}`);
       client.rejectRequest(request.id);
       return;
+    }
+    const options = nativeApprovalOptions(request.method, request.params);
+    if (request.method === 'mcpServer/elicitation/request') {
+      if (options.length === 0) {
+        this.log('[approval] declining unsupported MCP elicitation');
+        client.respond(request.id, nativeApprovalResponse(request.method, request.params, false));
+        return;
+      }
+      this.log('[approval] MCP tool approval requested');
     }
     const key = `${typeof request.id}:${request.id}`;
     this.approvals.set(key, request);
@@ -580,9 +605,7 @@ export class CodexAdapter implements ProviderAdapter {
       const selection = await this.approve({
         method: request.method,
         params: request.params,
-        options: nativeApprovalOptions(request.method, request.params).map(
-          ({ response: _response, ...option }) => option,
-        ),
+        options: options.map(({ response: _response, ...option }) => option),
       });
       if (this.approvals.has(key)) {
         this.approvals.delete(key);
@@ -595,13 +618,7 @@ export class CodexAdapter implements ProviderAdapter {
       this.approvals.delete(key);
     }
   }
-  /**
-   * `item/tool/call`'s params shape (`DynamicToolCallParams`, verified):
-   * `{threadId, turnId, callId, namespace, tool, arguments}`. Fails closed
-   * (an error result, never a silent success) when no handler is wired or
-   * the handler itself rejects: agent-initiated delegation never succeeds
-   * by default.
-   */
+  // Missing or failed handlers return an error; delegation never succeeds by default.
   private async handleDynamicToolCall(request: ServerRequest): Promise<void> {
     const client = this.requireClient();
     const params = request.params as {

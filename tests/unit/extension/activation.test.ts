@@ -5,10 +5,26 @@ import { join } from 'node:path';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
 
 test('bundled composition root registers sidebar and commands without connecting a provider', async () => {
-  const commands = new Map<string, () => unknown>();
+  const commands = new Map<string, (section?: string) => unknown>();
   const views: string[] = [];
   const subscriptions: { dispose: () => void }[] = [];
   const disposable = { dispose() {} };
+  let panelsCreated = 0;
+  let revealed = 0;
+  const panelMessages: unknown[] = [];
+  const panel = {
+    reveal: () => {
+      revealed++;
+    },
+    onDidDispose: () => disposable,
+    webview: {
+      html: '',
+      cspSource: 'local:',
+      asWebviewUri: (uri: { fsPath: string }) => ({ toString: () => uri.fsPath }),
+      onDidReceiveMessage: () => disposable,
+      postMessage: (message: unknown) => panelMessages.push(message),
+    },
+  };
   const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
     fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
     {
@@ -18,18 +34,23 @@ test('bundled composition root registers sidebar and commands without connecting
         }),
       },
       commands: {
-        registerCommand: (id: string, handler: () => unknown) => {
+        registerCommand: (id: string, handler: (section?: string) => unknown) => {
           commands.set(id, handler);
           return disposable;
         },
       },
       window: {
+        createWebviewPanel: () => {
+          panelsCreated++;
+          return panel;
+        },
         registerWebviewViewProvider: (id: string) => {
           views.push(id);
           return disposable;
         },
         createOutputChannel: () => ({ appendLine: () => {}, dispose: () => {} }),
       },
+      ViewColumn: { Active: 1 },
     },
   );
   activate({
@@ -50,6 +71,15 @@ test('bundled composition root registers sidebar and commands without connecting
     'orpheus.settings',
   ])
     assert.equal(commands.has(id), true);
+  commands.get('orpheus.manageAgents')!('settings');
+  assert.ok(panel.webview.html.includes('data-initial-section="settings"'));
+  commands.get('orpheus.manageAgents')!();
+  commands.get('orpheus.manageAgents')!('settings');
+  assert.equal(panelsCreated, 1);
+  assert.equal(revealed, 2);
+  assert.equal(panelMessages.length, 1);
+  assert.equal((panelMessages[0] as { type: string }).type, 'showSection');
+  assert.equal((panelMessages[0] as { section: string }).section, 'settings');
   for (const item of subscriptions) item.dispose();
   deactivate();
 });

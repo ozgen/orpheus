@@ -6,6 +6,73 @@ import {
 } from '../../../src/providers/codex/codexApprovals.ts';
 
 const command = 'item/commandExecution/requestApproval';
+const mcp = 'mcpServer/elicitation/request';
+const mcpParams = {
+  threadId: 'thread-1',
+  turnId: 'turn-1',
+  serverName: 'orpheus',
+  environmentId: null,
+  mode: 'form',
+  message: 'Allow the orpheus MCP server to run tool "delegate_task"?',
+  requestedSchema: { type: 'object', properties: {} },
+  _meta: {
+    codex_approval_kind: 'mcp_tool_call',
+    tool_name: 'delegate_task',
+    tool_params: { alias: 'reviewer', task: 'Review the diff' },
+    persist: ['session', 'always'],
+  },
+};
+
+test('Codex MCP tool approval exposes arguments and grants only one invocation', () => {
+  const options = nativeApprovalOptions(mcp, mcpParams);
+  assert.deepEqual(
+    options.map((option) => option.id),
+    ['accept', 'decline', 'cancel'],
+  );
+  assert.deepEqual(JSON.parse(options[0].detail!), {
+    server: 'orpheus',
+    tool: 'delegate_task',
+    arguments: { alias: 'reviewer', task: 'Review the diff' },
+  });
+  assert.deepEqual(nativeApprovalResponse(mcp, mcpParams, 'accept'), {
+    action: 'accept',
+    content: {},
+    _meta: null,
+  });
+  assert.deepEqual(nativeApprovalResponse(mcp, mcpParams, 'cancel'), {
+    action: 'cancel',
+    content: null,
+    _meta: null,
+  });
+  for (const selection of [false, 'decline', 'acceptForSession', 'invented'])
+    assert.deepEqual(nativeApprovalResponse(mcp, mcpParams, selection), {
+      action: 'decline',
+      content: null,
+      _meta: null,
+    });
+});
+
+test('unsupported MCP elicitations cannot be accepted as tool approvals', () => {
+  for (const params of [
+    {},
+    { ...mcpParams, mode: 'url', url: 'https://example.com' },
+    { ...mcpParams, _meta: null },
+    { ...mcpParams, _meta: { codex_approval_kind: 'browser_auth' } },
+    {
+      ...mcpParams,
+      requestedSchema: { type: 'object', properties: { secret: { type: 'string' } } },
+    },
+    { ...mcpParams, requestedSchema: { type: 'object', properties: {}, required: ['secret'] } },
+  ]) {
+    assert.deepEqual(nativeApprovalOptions(mcp, params), []);
+    assert.deepEqual(nativeApprovalResponse(mcp, params, true), {
+      action: 'decline',
+      content: null,
+      _meta: null,
+    });
+  }
+});
+
 test('only provider-offered command decisions are presented and their payloads remain unchanged', () => {
   const amendment = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] } };
   const network = {

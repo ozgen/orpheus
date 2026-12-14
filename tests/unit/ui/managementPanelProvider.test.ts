@@ -40,13 +40,19 @@ test('management host creates, edits, duplicates, deletes and renames with share
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {
         refreshed++;
       },
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'not used in this test' }),
       requestDelegation: async () => {},
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -108,7 +114,11 @@ test('management host routes previewDelegation/submitDelegation through the inje
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       getDelegationContext: async () => ({
         sessionId: 'default',
@@ -133,6 +143,8 @@ test('management host routes previewDelegation/submitDelegation through the inje
         submitCalls.push([fromAlias, toAlias, task]);
         return {};
       },
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -164,7 +176,6 @@ test('management host routes previewDelegation/submitDelegation through the inje
         'ask',
       );
       assert.equal(previewState.state.delegationContext?.workspaceLabel, 'my-repo');
-      // The echoed token lets the client discard an out-of-order response.
       assert.equal(previewState.state.delegationPreviewToken, 7);
     }
 
@@ -202,7 +213,11 @@ test('previewDelegation/submitDelegation reject a stale sessionId instead of sil
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'current-session', busy: false }),
       previewDelegation: async () => {
@@ -213,6 +228,8 @@ test('previewDelegation/submitDelegation reject a stale sessionId instead of sil
         submitCalled = true;
         return {};
       },
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -273,11 +290,17 @@ test('submitDelegation surfaces a failed delegation as delegationSubmitResult.er
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'unused' }),
       requestDelegation: async () => ({ error: 'Delegation to @reviewer was denied' }),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -343,8 +366,6 @@ test('buildState tags agents with accountRemoved/accountDisconnected/active and 
       accountId: 'removed',
       provider: 'codex',
     });
-    // Mirrors the real disconnect flow: the account is deleted AFTER the
-    // agent already exists, leaving the agent orphaned.
     await accounts.remove('removed');
     const { ManagementPanelProvider } = await loadHostModule<
       typeof import('../../../src/ui/management/managementPanelProvider.ts')
@@ -353,12 +374,18 @@ test('buildState tags agents with accountRemoved/accountDisconnected/active and 
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: (id: string) => id === 'live' },
+      codexAdapters: {
+        isConnected: (id: string) => id === 'live',
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       clearAgentThreadRefs: async () => {},
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'unused' }),
       requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -404,6 +431,8 @@ test('buildState marks a connected account quotaUnavailable (not silently blank)
       codexAdapters: {
         isConnected: () => true,
         resolve: () => ({ readQuota: async () => Promise.reject(new Error('boom')) }),
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
       },
       onChange: async () => {},
       clearAgentThreadRefs: async () => {},
@@ -411,6 +440,8 @@ test('buildState marks a connected account quotaUnavailable (not silently blank)
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'unused' }),
       requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -461,7 +492,11 @@ test('updateAgent on an orphaned agent succeeds, and reassigning its account cle
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       clearAgentThreadRefs: async (agentId: string) => {
         cleared.push(agentId);
@@ -469,6 +504,8 @@ test('updateAgent on an orphaned agent succeeds, and reassigning its account cle
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'unused' }),
       requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: unknown;
@@ -512,11 +549,17 @@ test('show("delegation") on an already-open panel posts showSection instead of o
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
-      codexAdapters: { isConnected: () => false },
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
       previewDelegation: async () => ({ error: 'unused' }),
       requestDelegation: async () => {},
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
       panel: { reveal: () => void } | undefined;
@@ -534,6 +577,181 @@ test('show("delegation") on an already-open panel posts showSection instead of o
     assert.equal(messages.length, 1);
     assert.equal(messages[0].type, 'showSection');
     assert.equal((messages[0] as { type: 'showSection'; section: string }).section, 'delegation');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildState reports configured vs active collaboration mechanism per account, and flags a reconnect when they disagree', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    await accounts.create({
+      id: 'mcp-ok',
+      label: 'MCP OK',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'mcp-failed',
+      label: 'MCP Failed',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'not-connected',
+      label: 'Not Connected',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: (id: string) => id !== 'not-connected',
+        mcpReadyFor: (id: string) => id === 'mcp-ok',
+        mcpFailureReasonFor: (id: string) =>
+          id === 'mcp-failed' ? 'socket bind failed: permission denied' : undefined,
+      },
+      onChange: async () => {},
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: true }),
+      updateOrpheusSetting: async () => ({}),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'ready' });
+    const state = messages.at(-1);
+    assert.equal(state?.type, 'state');
+    if (state?.type !== 'state') return;
+    assert.deepEqual(state.state.settingsValues, {
+      delegationEnabled: true,
+      mcpDelegationEnabled: true,
+    });
+    const byId = Object.fromEntries(
+      (state.state.accountMechanisms ?? []).map((a) => [a.accountId, a]),
+    );
+    assert.equal(byId['mcp-ok'].activeMechanism, 'mcp');
+    assert.equal(byId['mcp-ok'].configuredMechanism, 'mcp');
+    assert.equal(byId['mcp-ok'].reconnectRequired, false);
+
+    assert.equal(byId['mcp-failed'].activeMechanism, 'dynamicTools');
+    assert.equal(byId['mcp-failed'].configuredMechanism, 'mcp');
+    assert.equal(byId['mcp-failed'].reconnectRequired, true);
+    assert.match(byId['mcp-failed'].mcpFailureReason ?? '', /permission denied/);
+
+    assert.equal(byId['not-connected'].activeMechanism, 'notConnected');
+    assert.equal(byId['not-connected'].connected, false);
+    assert.equal(byId['not-connected'].reconnectRequired, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the updateSetting message writes through the injected dep and refreshes shared view state', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    let refreshed = 0;
+    const updateCalls: { key: string; value: boolean }[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
+      onChange: async () => {
+        refreshed++;
+      },
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async (key: string, value: boolean) => {
+        updateCalls.push({ key, value });
+        return {};
+      },
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'updateSetting', key: 'mcpDelegationEnabled', value: true });
+    assert.deepEqual(updateCalls, [{ key: 'mcpDelegationEnabled', value: true }]);
+    assert.equal(refreshed, 1);
+    assert.equal(messages.at(-1)?.type, 'state');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed updateSetting write surfaces the error instead of silently refreshing as if it succeeded', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    let refreshed = 0;
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
+      onChange: async () => {
+        refreshed++;
+      },
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({ error: 'Unable to write user settings' }),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'updateSetting', key: 'delegationEnabled', value: false });
+    assert.equal(refreshed, 0);
+    const state = messages.at(-1);
+    assert.equal(state?.type, 'state');
+    if (state?.type === 'state') assert.equal(state.state.error, 'Unable to write user settings');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

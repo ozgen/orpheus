@@ -112,7 +112,6 @@ test('T059: an explicit retry resubmits a failed task and preserves the prior at
     session = await sessions.get('session-1');
     const retried = session?.tasks?.find((t) => t.id === originalTaskId);
     assert.equal(retried?.status, 'completed');
-    // Same logical task id: retry, not a new unrelated task.
     assert.equal(session?.tasks?.length, 1);
     assert.equal(retried?.previousAttempts?.length, 1);
     assert.equal(retried?.previousAttempts?.[0].status, 'failed');
@@ -218,8 +217,7 @@ test('T059: retry of a delegated task clamps to the more restrictive of the orig
     const task = session?.tasks?.find((t) => t.agentId === 'agent-2');
     assert.equal(task?.permissionCeiling?.approvalPolicy, 'untrusted');
 
-    // Loosen the receiving agent's own config after the fact: the retry must
-    // still honor the ORIGINAL ceiling (cox's untrusted), not the new config.
+    // A looser current configuration must not override the original permission ceiling.
     await agents.update({
       id: 'agent-2',
       alias: 'reviewer',

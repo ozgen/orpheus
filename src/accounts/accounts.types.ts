@@ -4,6 +4,6 @@ export interface Account {
   id: string;
   provider: ProviderId;
   label: string;
-  /** Opaque, provider-specific credential reference (e.g. a config-dir path or token handle). */
+  // Opaque provider-specific credential reference.
   credentialHandle: unknown;
 }

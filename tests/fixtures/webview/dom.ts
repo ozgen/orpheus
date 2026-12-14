@@ -1,4 +1,4 @@
-/** Minimal DOM contract used by the renderer; deliberately rejects HTML string insertion. */
+// Reject HTML string insertion to expose unsafe rendering in tests.
 export class TestNode {
   tagName: string;
   childNodes: TestNode[] = [];

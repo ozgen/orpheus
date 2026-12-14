@@ -6,15 +6,7 @@ export interface TeammateInfo {
   role?: string;
 }
 
-/**
- * Founded for exactly two concrete needs hit in this pass: team-awareness
- * introduction text (below) and delegation's task-relevant summary
- * (buildTaskRelevantSummary), not a speculative general-purpose module.
- *
- * Injected once per Codex thread via `developerInstructions` (see
- * codexAdapter.ts/orchestration.ts), never resent per turn: avoids
- * repeatedly injecting a large description into every prompt.
- */
+// Injected once per thread to avoid repeating the introduction on every turn.
 export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): string {
   const lines: string[] = [];
   lines.push(`You are "${self.alias}" in Orpheus, a local-first multi-agent orchestration tool.`);
@@ -35,13 +27,6 @@ export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): 
   return lines.join('\n');
 }
 
-/**
- * The roster-only portion of the introduction, without the self-identity
- * preamble: reused every turn (not just thread creation) to refresh
- * dynamic agent-awareness on an EXISTING thread via
- * `PromptOptions.teammatesContext` (see codexAdapter.ts/orchestration.ts).
- * Returns '' when there are no teammates (caller omits the field entirely).
- */
 export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
   if (teammates.length === 0) return '';
   const lines: string[] = ['Other agents configured and available in Orpheus right now:'];
@@ -56,11 +41,7 @@ export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
   return lines.join('\n');
 }
 
-/**
- * Deliberately minimal: the task description plus a one-line attribution:
- * never the delegating agent's full transcript (security.md: "task-relevant,
- * not the full transcript").
- */
+// Share only the task description and attribution, never the delegating agent's transcript.
 export function buildTaskRelevantSummary(fromAgent: Agent, taskDescription: string): string {
   return `Delegated by @${fromAgent.alias}:\n${taskDescription}`;
 }

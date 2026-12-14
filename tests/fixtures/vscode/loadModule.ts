@@ -5,7 +5,6 @@ import { runInNewContext } from 'node:vm';
 const nativeRequire = createRequire(import.meta.url);
 const bundles = new Map<string, string>();
 
-/** Exercises host code with VS Code API calls supplied by the test. No editor is launched. */
 export async function loadHostModule<T>(entry: string, vscode: unknown): Promise<T> {
   let code = bundles.get(entry);
   if (!code) {

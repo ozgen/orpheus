@@ -4,13 +4,6 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 const openaiKeys = createRemoteJWKSet(new URL('https://auth.openai.com/.well-known/jwks.json'));
 
-/**
- * Sign-in-with-ChatGPT (SIWC) OAuth/PKCE flow, per
- * developers.openai.com/siwc/token-sharing-open-source/sign-in. Endpoint
- * URLs and parameter names below are docs-derived, not yet exercised against
- * a real round trip: this is explicitly unverified until the real-provider
- * test tier runs with the user present to complete the browser step.
- */
 const AUTHORIZE_URL = 'https://auth.openai.com/api/accounts/authorize';
 const TOKEN_URL = 'https://auth.openai.com/api/accounts/oauth/token';
 const SCOPE = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
@@ -49,12 +42,7 @@ function randomToken(): string {
   return base64url(randomBytes(32));
 }
 
-/**
- * Runs the full interactive sign-in: starts a loopback redirect listener,
- * opens the system browser, waits for the callback, exchanges the code.
- * Cannot be completed without the user's own interactive browser session:
- * callers must only invoke this when the user has asked to sign in now.
- */
+// Invoke only for an explicit sign-in request; this opens the user's browser.
 export async function signIn(deps: SignInDeps, options: SignInOptions): Promise<CodexTokens> {
   const state = randomToken();
   const nonce = randomToken();

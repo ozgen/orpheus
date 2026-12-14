@@ -1,9 +1,3 @@
-/**
- * Tracks in-flight inline-approval requests. Pure bookkeeping: no `vscode`
- * import, no DOM: so the full lifecycle (simultaneous requests, duplicate
- * responses, bulk rejection on cancel/disconnect/disposal) is unit-testable
- * without a real VS Code instance.
- */
 export interface PendingApproval {
   options?: { id: string; label: string; detail?: string; detailLabel?: string }[];
   taskId?: string;
@@ -16,7 +10,6 @@ export interface PendingApproval {
   requestedAt?: number;
   requestId: string;
   accountId: string;
-  /** Resolved defensively from the request's params; absent if genuinely unresolvable, never guessed. */
   agentId?: string;
   agentAlias?: string;
   sessionId?: string;
@@ -41,7 +34,7 @@ export class ApprovalRegistry {
     });
   }
 
-  /** Returns false (no-op) for an unknown or already-resolved requestId, never throws. */
+  // Unknown or already resolved requests are harmless no-ops.
   resolve(requestId: string, decision: string): boolean {
     const entry = this.entries.get(requestId);
     if (!entry) return false;
@@ -53,7 +46,6 @@ export class ApprovalRegistry {
     return true;
   }
 
-  /** Resolves (as denied) every entry matching `predicate`, or every entry when omitted. */
   rejectAll(predicate?: (approval: PendingApproval) => boolean): void {
     for (const [requestId, entry] of this.entries) {
       if (!predicate || predicate(entry.approval)) {

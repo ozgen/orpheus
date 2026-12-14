@@ -2,12 +2,6 @@ import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
 import type { StreamEvent } from '../providers/provider.contract.ts';
 import type { ChatRenderState } from './chatProtocol.ts';
 
-/**
- * Pure reducer applying one StreamEvent from Orchestration.handlePrompt to
- * the render state the webview will re-render from. No vscode import, no
- * DOM: the webview itself only ever renders a full ChatRenderState it's
- * handed, it never accumulates deltas on its own.
- */
 export function applyStreamEvent(
   state: ChatRenderState,
   agentAlias: string,
@@ -33,14 +27,7 @@ export function applyStreamEvent(
   return { ...state, streaming: undefined, error: event.message };
 }
 
-/**
- * Appends a not-yet-persisted echo of the just-submitted user message to a
- * freshly-built state, so the webview can show it immediately: before the
- * (slow) provider round trip, without a second source of truth. The next
- * authoritative `buildBaseState()` always fully replaces this (chat.js
- * replaces its whole rendered list every state post), so it can never
- * coexist as a duplicate.
- */
+// The next full state snapshot replaces this optimistic echo to prevent duplicates.
 export function appendOptimisticUserMessage(
   state: ChatRenderState,
   agentId: string,

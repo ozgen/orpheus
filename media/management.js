@@ -9,7 +9,6 @@
     return agents.some((a) => a.id !== excludingId && a.alias === alias);
   }
 
-  // --- Tabs ---------------------------------------------------------
   function showSection(name) {
     for (const tab of document.querySelectorAll('.tab')) {
       tab.classList.toggle('active', tab.dataset.section === name);
@@ -17,16 +16,14 @@
     byId('section-agents').hidden = name !== 'agents';
     byId('section-accounts').hidden = name !== 'accounts';
     byId('section-delegation').hidden = name !== 'delegation';
-    // The delegation tab shows the ACTIVE chat session's context, which can
-    // change while this panel stays open: re-pull full state on every visit,
-    // the same path the initial 'ready' message already uses.
-    if (name === 'delegation') vscode.postMessage({ type: 'ready' });
+    byId('section-settings').hidden = name !== 'settings';
+    // Refresh on each visit because chat context and connection state can change while open.
+    if (name === 'delegation' || name === 'settings') vscode.postMessage({ type: 'ready' });
   }
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', () => showSection(tab.dataset.section));
   }
 
-  // --- Agents ---------------------------------------------------------
   function accountLabel(accountId) {
     return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Account removed';
   }
@@ -73,8 +70,7 @@
       const delBtn = document.createElement('button');
       delBtn.className = 'danger';
       delBtn.textContent = 'Delete';
-      // Confirmation happens host-side (native showWarningMessage): VS Code
-      // webviews disable window.confirm()'s dialog, so it can't be trusted here.
+      // Confirm host-side because VS Code webviews disable window.confirm().
       delBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'deleteAgent', id: agent.id });
       });
@@ -95,9 +91,7 @@
       option.textContent = account.label;
       select.appendChild(option);
     }
-    // An orphaned agent's old accountId won't be in currentState.accounts:
-    // show it as its own clearly-labeled option instead of silently
-    // substituting a different (wrong) account.
+    // Keep a removed account visible so editing cannot silently substitute another account.
     if (agent?.accountId && !currentState.accounts.some((a) => a.id === agent.accountId)) {
       const removed = document.createElement('option');
       removed.value = agent.accountId;
@@ -205,7 +199,6 @@
     vscode.postMessage(editingId ? { type: 'updateAgent', agent } : { type: 'createAgent', agent });
   });
 
-  // --- Accounts ---------------------------------------------------------
   function renderAccountsList() {
     const list = byId('accounts-list');
     list.replaceChildren();
@@ -234,9 +227,7 @@
       const renameBtn = document.createElement('button');
       renameBtn.className = 'secondary';
       renameBtn.textContent = 'Rename';
-      // Prompted host-side (native showInputBox): VS Code webviews disable
-      // window.prompt() (it returns null immediately), which was the real
-      // cause of "Rename does not work."
+      // Prompt host-side because VS Code webviews disable window.prompt().
       renameBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'renameAccount', id: account.id });
       });
@@ -262,10 +253,9 @@
     vscode.postMessage({ type: 'createAccount' }),
   );
 
-  // --- Delegation ---------------------------------------------------------
-  let delegationDefaultsAppliedFor = null; // tracks which sessionId defaults were last applied for
-  let previewRequestToken = 0; // discards an out-of-order stale previewDelegation response
-  let delegationSubmitting = false; // blocks a second submit before the first one acks
+  let delegationDefaultsAppliedFor = null;
+  let previewRequestToken = 0;
+  let delegationSubmitting = false;
 
   function agentLabel(agent) {
     return agent.displayName ? `${agent.displayName} (@${agent.alias})` : `@${agent.alias}`;
@@ -274,8 +264,6 @@
   function populateDelegationAgentOptions() {
     const fromSelect = byId('delegation-fromAlias');
     const toSelect = byId('delegation-toAlias');
-    // Agents whose account was permanently removed can never execute a
-    // delegated task; don't offer them as delegation targets/sources.
     const selectable = currentState.agents.filter((a) => a.status !== 'accountRemoved');
     const previousFrom = fromSelect.value;
     fromSelect.replaceChildren();
@@ -343,8 +331,7 @@
         `${preview.crossAccount ? ' · cross-account consent required' : ''}` +
         `${!preview.alreadyParticipating ? ' · not yet in this conversation (treated as ask)' : ''}` +
         ` · effective permission: ${perm.permissionMode} / ${perm.approvalPolicy} / ${perm.networkAccess ? 'network allowed' : 'no network'}` +
-        // Not connected right now is informational only, never a block: the
-        // provider connects lazily (and transparently) when the turn runs.
+        // Disconnected providers connect lazily when the turn runs.
         `${preview.providerConnected ? '' : ' · provider not yet connected (will connect automatically)'}`;
     }
 
@@ -394,20 +381,84 @@
       return;
     }
     errorEl.hidden = true;
-    // Disabled immediately (not just once delegationContext.busy catches up)
-    // so a second click before the ack cannot submit a duplicate; the task
-    // text is kept until the ack confirms success, so a failure never loses it.
+    // Block duplicate submissions until the acknowledgement; retain text on failure.
     delegationSubmitting = true;
     byId('delegation-submit').disabled = true;
     vscode.postMessage({ type: 'submitDelegation', sessionId, fromAlias, toAlias, task });
   });
 
-  // --- Host messages ---------------------------------------------------------
+  function mechanismLabel(mechanism) {
+    if (mechanism === 'mcp') return 'MCP (local server)';
+    if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';
+    return 'Not yet connected';
+  }
+
+  function renderSettingsTab() {
+    const values = currentState.settingsValues;
+    if (values) {
+      byId('setting-delegationEnabled').checked = Boolean(values.delegationEnabled);
+      byId('setting-mcpDelegationEnabled').checked = Boolean(values.mcpDelegationEnabled);
+    }
+
+    const mechanisms = currentState.accountMechanisms || [];
+    const list = byId('settings-accounts');
+    list.replaceChildren();
+    byId('settings-accounts-empty').hidden = mechanisms.length > 0;
+    for (const account of mechanisms) {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = account.label;
+      const subtitle = document.createElement('span');
+      subtitle.className = 'subtitle';
+      subtitle.textContent = `Configured: ${mechanismLabel(account.configuredMechanism)} · Active: ${mechanismLabel(account.activeMechanism)}`;
+      meta.append(title, subtitle);
+
+      if (account.reconnectRequired) {
+        const note = document.createElement('span');
+        note.className = 'info-line';
+        // Disconnect deletes the account and credentials; restarting preserves them.
+        note.textContent =
+          'Setting changed — restart the Extension Development Host to apply it to this account.';
+        meta.append(note);
+      }
+      if (account.mcpFailureReason) {
+        const note = document.createElement('span');
+        note.className = 'info-line';
+        note.textContent = `MCP failed to start: ${account.mcpFailureReason} — using dynamic tools instead.`;
+        meta.append(note);
+      }
+
+      card.append(meta);
+      list.appendChild(card);
+    }
+  }
+
+  byId('setting-delegationEnabled').addEventListener('change', (event) => {
+    vscode.postMessage({
+      type: 'updateSetting',
+      key: 'delegationEnabled',
+      value: event.target.checked,
+    });
+  });
+  byId('setting-mcpDelegationEnabled').addEventListener('change', (event) => {
+    vscode.postMessage({
+      type: 'updateSetting',
+      key: 'mcpDelegationEnabled',
+      value: event.target.checked,
+    });
+  });
+
   function render() {
     byId('error').textContent = currentState.error || '';
     byId('error').hidden = !currentState.error;
     renderAgentsList();
     renderAccountsList();
+    renderSettingsTab();
     if (!byId('agent-form').hidden) {
       populateModelOptions(
         byId('agent-accountId').value,
@@ -440,8 +491,7 @@
     if (event.data?.type === 'showSection') showSection(event.data.section);
     if (event.data?.type === 'state') {
       const incoming = event.data.state;
-      // A previewDelegation response whose echoed token no longer matches
-      // the most recently sent one is stale: discard it, keep what's shown.
+      // Ignore responses to superseded preview requests.
       if (
         incoming.delegationPreviewToken !== undefined &&
         incoming.delegationPreviewToken !== previewRequestToken

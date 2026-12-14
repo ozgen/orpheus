@@ -32,10 +32,7 @@ export class AgentStore {
     this.validateTimeout(agent);
     const existing = await this.get(agent.id);
     if (!existing) throw new Error(`Unknown agent: ${agent.id}`);
-    // Only validate the account when it's actually changing: an agent whose
-    // account was already removed (disconnect hard-deletes the Account
-    // record) must stay editable — e.g. to fix instructions, or to reassign
-    // it to a real account below — rather than being permanently locked out.
+    // Keep agents editable after account removal; validate only a changed binding.
     if (agent.accountId !== existing.accountId) {
       const account = await this.accounts.get(agent.accountId);
       if (!account) {

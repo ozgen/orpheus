@@ -6,10 +6,12 @@ Implementation is approved and underway. Checkboxes below reflect true completio
 
 ## Current handover: 2026-12-14
 
-Only stabilization and outstanding verification are authorized for the current
-pass. No major implementation, MCP migration, new provider integration, commit
-or push. Start with DEVELOPMENT.md's handover; earlier milestone prose there is
-historical and must not override this task status.
+Stabilization/verification plus one approved architectural amendment (T068:
+the MCP-based delegation mechanism, behind `orpheus.mcpDelegationEnabled`,
+default off) landed this pass. No new provider integration (Claude/Copilot
+remain deferred), no commit or push. Start with DEVELOPMENT.md's handover;
+earlier milestone prose there is historical and must not override this task
+status.
 
 - Implemented: Codex app-server integration pinned to 0.177.4; isolated account
   runtimes; independent logical-agent threads; manual/dynamic-tool delegation;
@@ -38,6 +40,16 @@ historical and must not override this task status.
   checklist for the single remaining list of what to verify.
 - Latest icon correction removes the placeholder SVG and uses
   `media/orpheus-icon_v0.png` for the sidebar container and chat view.
+- T068: an Orpheus-managed local MCP server for agent discovery and task
+  delegation, as a provider-independent alternative to the experimental
+  dynamic-tools mechanism. Disabled by default (`orpheus.mcpDelegationEnabled`).
+  Reuses `Orchestration`/`agents`/`sessions` exactly as dynamic tools already
+  do — no second authorization or execution path. Dynamic tools remain fully
+  functional and are the active default. One thing is explicitly left open,
+  not completable from static analysis: confirming a real model-initiated MCP
+  tool call carries the same thread-identity shape observed in the offline
+  empirical spike, and the maintainer's own side-by-side comparison before the
+  default ever changes.
 
 ## Phase 1: Setup
 
@@ -125,6 +137,8 @@ historical and must not override this task status.
 
 - [x] T066 [US1] Compact acknowledged copy icons, reusable language headers, inert proposed diff colors and persisted provider file summaries/counts; workspace-scoped native Git comparisons and regression tests without repository mutation.
 - [ ] T067 [US1] Run the content-presentation F5 checklist: narrow headers, real clipboard, selection/keyboard/streaming, proposed/applied provenance and native Git add/update/delete/rename comparisons with existing staged and unstaged changes.
+
+- [x] T068 Architectural amendment: Orpheus-managed local MCP server for agent discovery and task delegation, behind `orpheus.mcpDelegationEnabled` (default `false`). Added `@modelcontextprotocol/sdk` (1.32.2, MIT, pinned exact per existing `@openai/codex` convention; attribution recorded in `THIRD_PARTY_LICENSES.md`), low-level `Server` only, no `zod`/HTTP-transport code reached. `src/providers/mcp/`: `mcpServerHost.ts` (per-account local socket/named-pipe listener, one fresh MCP `Server`+`Transport` per connection, matching the empirical spike's finding that Codex treats each operation as its own short-lived connection), `mcpBridge.ts` (dependency-free stdio↔socket proxy, its own esbuild entry point at `dist/mcpBridge.js`, launched via `process.execPath`+`ELECTRON_RUN_AS_NODE=1` rather than assuming a system Node), `orpheusMcpTools.ts` (`list_teammates`/`delegate_task`, thin adapters onto the existing `listAvailableTeammates`/`Orchestration.delegate` — no new authorization or execution logic), `threadIdentity.ts` (the reverse `threadId -> {agentId, sessionId}` lookup extracted from `chatViewProvider`'s private `resolveApprovalContext` so both the dynamic-tools and MCP paths share one implementation), `socketTransport.ts` (newline-delimited-JSON `Transport` adapter over one socket). Acceptance criteria satisfied: (1) a per-account secret token, rotated every connection generation and sent as a preamble line before any MCP protocol byte, rejects missing/wrong/stale-generation connections before promoting them past the transport layer — filesystem permissions (`0700` directory, `0600` socket) are defense-in-depth, never the sole control; (2) `threadIdentity.ts` fails closed (rejects, never guesses) on a missing, unknown, or ambiguous thread identity, scoped to the already-authenticated `accountId` (which per-account socket a connection arrived on, never read off the wire); (3) `CodexAdapterRegistry.mcpReadyFor` reflects actual runtime readiness (socket listening + config.toml written successfully for the current connection generation), never the raw setting directly, and `CodexAdapter`'s `dynamicTools` gate consults that readiness — the model is never offered both mechanisms at once; (4) the MCP registration is written once per connect, before that account's app-server process spawns, `config/mcpServer/reload` is never called, so a setting change only ever takes effect on the next connect, never mid-thread/mid-turn; (5) cross-platform: Unix domain socket on macOS/Linux, Windows named pipe, resolved by one `resolveIpcPath` helper; (6) the bridge terminates on stdin EOF, socket/pipe close, or a signal — verified by a regression test replicating the empirical spike's SIGKILL-orphan finding against the real bridge script, confirming it no longer orphans. Regression tests: `tests/unit/providers-mcp/{threadIdentity,orpheusMcpTools,mcpServerHost,mcpBridge}.test.ts` (identity resolution incl. missing/unknown/ambiguous/cross-account cases, token handshake incl. missing/wrong/stale-token rejection, malformed-input handling, concurrent connections, a real round-trip via the SDK's own `Client`, cancellation reusing `Orchestration.cancel` unmodified, and the bridge's stdin-EOF/socket-close/SIGTERM/orphan-regression lifecycle). Packaging verified: `dist/mcpBridge.js` is present in the built `.vsix` alongside `dist/extension.js`, no `.vscodeignore` change needed. **Left explicitly open, not marked done**: the one thing requiring live model inference under the maintainer's own account — confirming an actual model-initiated MCP tool call (not a manually-driven RPC) carries the same `_meta.threadId` shape observed in the offline spike, and the manual side-by-side comparison against dynamic tools before the default is ever changed. Dynamic tools (`DELEGATE_TOOL_SPEC`/`item/tool/call`) remain fully intact and are the active default; nothing in `codexAdapter.ts`'s existing mechanism was removed.
 
 ## Dependencies & Execution Order
 

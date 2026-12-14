@@ -18,25 +18,14 @@ const PERMISSION_MODE_RANK: Record<EffectivePermissions['permissionMode'], numbe
   dangerFullAccess: 2,
 };
 
-/** Higher = asks for more, i.e. more restrictive. */
+// Higher ranks require more approval.
 const APPROVAL_POLICY_RANK: Record<EffectivePermissions['approvalPolicy'], number> = {
   never: 0,
   'on-request': 1,
   untrusted: 2,
 };
 
-/**
- * Clamps two effective-permission tuples to the more restrictive setting on
- * EACH axis independently (sandbox mode, approval policy, network access),
- * never as one combined scalar ordering: `workspaceWrite`+`never` is far more
- * dangerous than `readOnly`+`never`, so the axes cannot be ranked as a single
- * score. Clamping every axis to its own more-restrictive value still cannot
- * produce a joint result riskier than either input: each resulting axis value
- * already appeared on that axis in at least one of the two inputs. Used to
- * enforce T042's Task layer: a delegated task's effective permission can
- * never exceed either the delegating task's ceiling or the receiving agent's
- * own configuration.
- */
+// Clamp each axis independently so delegation cannot exceed either permission tuple.
 export function narrowPermissions(
   a: EffectivePermissions,
   b: EffectivePermissions,

@@ -15,6 +15,7 @@ import type {
   ManagementRenderState,
   ManagementSection,
   ManagementWebviewMessage,
+  OrpheusSettingsValues,
 } from './managementProtocol.ts';
 import type { DelegationPreview } from '../../orchestration/orchestration.ts';
 
@@ -29,30 +30,27 @@ export interface ManagementPanelDeps {
   onChange: () => Promise<void>;
   /** Clears any stale provider thread reference left over from the agent's previous account. */
   clearAgentThreadRefs: (agentId: string) => Promise<void>;
-  /** Diagnostic-only output channel sink; never used for control flow. */
   log?: (message: string) => void;
-  /** The active chat session's read-only context, for the Delegation tab. */
   getDelegationContext: () => Promise<DelegationContext>;
-  /** Read-only preview reusing Orchestration's own T042 checks; never a substitute for them. */
+  // Informational preview; execution repeats authorization checks.
   previewDelegation: (
     fromAlias: string,
     toAlias: string,
   ) => Promise<DelegationPreview | { error: string }>;
-  /** Identical to the former QuickPick flow's final step: results stream into the active chat session. */
+  // Results stream into the active chat session.
   requestDelegation: (
     fromAlias: string,
     toAlias: string,
     task: string,
   ) => Promise<{ error?: string }>;
+  readOrpheusSettings: () => OrpheusSettingsValues;
+  // Application-scoped settings must be written to ConfigurationTarget.Global.
+  updateOrpheusSetting: (
+    key: keyof OrpheusSettingsValues,
+    value: boolean,
+  ) => Promise<{ error?: string }>;
 }
 
-/**
- * The dedicated agent/account management page: an editor-tab panel, not a
- * sidebar view (per the explicit requirement for "sufficient space for
- * configuring multiple agents"). All CRUD delegates directly to
- * AgentStore/AccountStore/performSignIn/performReauthentication/the shared
- * disconnect helper: no reimplemented business logic.
- */
 export class ManagementPanelProvider {
   private readonly deps: ManagementPanelDeps;
   private panel: vscode.WebviewPanel | undefined;
@@ -100,7 +98,7 @@ export class ManagementPanelProvider {
     });
   }
 
-  /** Called by extension.ts after a mutation originating outside this panel (e.g. the palette sign-in command). */
+  // Refresh after changes made outside this panel.
   async refresh(): Promise<void> {
     await this.postState();
   }
@@ -156,9 +154,7 @@ export class ManagementPanelProvider {
       case 'renameAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
-        // Native showInputBox, not the webview's window.prompt(): VS Code
-        // webviews disable window.prompt() (it returns null immediately),
-        // which was the real cause of "Rename does not work."
+        // Use native dialogs because VS Code webviews disable window.prompt().
         const label = await vscode.window.showInputBox({
           prompt: 'New display name',
           value: account.label,
@@ -196,6 +192,15 @@ export class ManagementPanelProvider {
       case 'loadModels':
         await this.loadModels(message.accountId);
         return;
+      case 'updateSetting': {
+        const result = await this.deps.updateOrpheusSetting(message.key, message.value);
+        if (result.error) {
+          await this.postError(result.error);
+          return;
+        }
+        await this.afterChange();
+        return;
+      }
       case 'previewDelegation': {
         const base = await this.buildState();
         if (base.delegationContext?.sessionId !== message.sessionId) {
@@ -343,11 +348,35 @@ export class ManagementPanelProvider {
         status,
       };
     });
+    const settingsValues = this.deps.readOrpheusSettings();
+    const accountMechanisms = accounts.map((account) => {
+      const connected = this.deps.codexAdapters.isConnected(account.id);
+      const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
+      const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
+        ? 'notConnected'
+        : mcpReady
+          ? 'mcp'
+          : 'dynamicTools';
+      const configuredMechanism: 'mcp' | 'dynamicTools' = settingsValues.mcpDelegationEnabled
+        ? 'mcp'
+        : 'dynamicTools';
+      return {
+        accountId: account.id,
+        label: account.label,
+        connected,
+        configuredMechanism,
+        activeMechanism,
+        mcpFailureReason: this.deps.codexAdapters.mcpFailureReasonFor(account.id),
+        reconnectRequired: connected && activeMechanism !== configuredMechanism,
+      };
+    });
     return {
       accounts: accountDetails,
       agents: agentDetails,
       modelsByAccount: Object.fromEntries(this.modelsByAccount),
       delegationContext: await this.deps.getDelegationContext(),
+      settingsValues,
+      accountMechanisms,
     };
   }
 

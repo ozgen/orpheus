@@ -24,12 +24,25 @@ async function main() {
     minify: true,
   });
 
+  const mcpBridge = await esbuild.context({
+    entryPoints: ['src/providers/mcp/mcpBridge.ts'],
+    bundle: true,
+    outfile: 'dist/mcpBridge.js',
+    platform: 'node',
+    format: 'cjs',
+    sourcemap: true,
+    minify: false,
+  });
+
   if (watch) {
     await markdown.watch();
+    await mcpBridge.watch();
     await ctx.watch();
   } else {
     await markdown.rebuild();
     await markdown.dispose();
+    await mcpBridge.rebuild();
+    await mcpBridge.dispose();
     await ctx.rebuild();
     await ctx.dispose();
   }

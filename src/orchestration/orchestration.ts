@@ -19,23 +19,11 @@ import { evaluateDelegatedAction, type PermissionDecision } from '../permissions
 
 export type AdapterResolver = (accountId: string) => ProviderAdapter;
 export type TeammateLister = (excludingAgentId: string) => Promise<TeammateInfo[]>;
-/**
- * T042 Provider layer: an actual, lazy connection attempt (reusing
- * `CodexAdapterRegistry.ensureConnected`), never a snapshot of "already
- * connected right now" — an authenticated account that simply hasn't been
- * used yet must not be reported unavailable. Distinct from: account
- * authentication (`AgentStore.validateBinding`, checked independently),
- * provider capability (trivially satisfied today — Codex is the only
- * provider and `submitPrompt`/`streamResponse` are always required core
- * operations), quota availability (no quota-based gate exists anywhere in
- * this codebase, intentionally — Phase 2/aspirational, not built here), and
- * delegationAuthorization (layer 7, a receiving-agent policy, unrelated to
- * connectivity).
- */
+// Attempt a lazy connection; an unused authenticated account may still be available.
 export type ProviderAvailabilityCheck = (
   agent: Agent,
 ) => Promise<{ available: true } | { available: false; reason: string }>;
-/** Non-authoritative, non-connecting display hint only (e.g. for a read-only preview) — never a gate. */
+// Display hint only; never use this snapshot to authorize execution.
 export type ProviderConnectionHint = (agent: Agent) => boolean;
 export type DelegationApprover = (
   fromAgent: Agent,
@@ -45,17 +33,12 @@ export type DelegationApprover = (
   signal?: AbortSignal,
 ) => Promise<boolean>;
 
-/**
- * Read-only preview of `evaluateDelegationDecision` plus the Task-layer
- * ceiling, for UI display before a user actually submits a delegation.
- * Never a substitute for the real checks `delegate` runs again in full.
- */
 export interface DelegationPreview {
   decision: PermissionDecision;
   crossAccount: boolean;
   alreadyParticipating: boolean;
   permissionCeiling: EffectivePermissions;
-  /** Informational only (from `ProviderConnectionHint`) — never gates `decision`; the real connection is lazy and happens at submit time. */
+  // Informational only; the connection is attempted at submission.
   providerConnected: boolean;
 }
 
@@ -68,7 +51,7 @@ export interface ExecutionHooks {
   finish?: (sessionId: string, agent: Agent) => void;
   timeoutSeconds?: (agent: Agent) => number;
   conversationDirectory?: (sessionId: string) => Promise<string>;
-  /** T042 Global layer: when it returns false, all delegation (manual and agent-initiated) is rejected; direct turns are unaffected. Undefined/omitted means enabled. */
+  // Disables delegation only; omission leaves delegation enabled.
   delegationEnabled?: () => boolean;
 }
 
@@ -130,19 +113,8 @@ export class Orchestration {
     yield* this.runTurn(sessionId, agent, text, cwd);
   }
 
-  /**
-   * T042 layers evaluated together, Session/Account (4/3), given the
-   * receiving agent's own layer-7 policy as a starting point. Global (1),
-   * Workspace (2) and Task (6) are checked/applied by `delegate`/`retry`
-   * themselves around this call; Provider (5) is checked separately via
-   * `isProviderAvailable`, as an actual lazy-connect attempt made only at
-   * execution time (not here), never as a precondition for computing this
-   * decision — see permissions.ts's design comment for the full
-   * layer-to-enforcement-point map. Every step here only narrows:
-   * `evaluateDelegatedAction`'s `deny` short-circuits first, then a
-   * non-participating receiving agent floors to `ask`, then a cross-account
-   * hop floors an `allow` to `ask`.
-   */
+  // Session and account checks can only narrow the receiving agent's authorization.
+  // Global, workspace, provider and task checks run separately during execution.
   private evaluateDelegationDecision(
     fromAgent: Agent,
     toAgent: Agent,
@@ -155,13 +127,7 @@ export class Orchestration {
     return decision;
   }
 
-  /**
-   * T042 Task layer: the receiving task's effective permission can never
-   * exceed either the delegating task's own ceiling (propagated through a
-   * chain via `parentCeiling`, not just the immediate parent) or the
-   * receiving agent's own configuration. Shared by `delegate` and the
-   * read-only `previewDelegation`, never duplicated between them.
-   */
+  // Propagate the parent ceiling so nested delegation cannot regain permissions.
   private computeDelegationCeiling(
     fromAgent: Agent,
     toAgent: Agent,
@@ -180,15 +146,7 @@ export class Orchestration {
     return narrowPermissions(fromCeiling, toEffective);
   }
 
-  /**
-   * Read-only preview for UI display (the management page's Delegation tab):
-   * resolves/validates both agents and computes the same decision/ceiling
-   * `delegate` would, but registers no active task, requests no approval,
-   * and calls no adapter beyond the side-effect-free provider-availability
-   * check. Never throws; errors come back as `{ error }` since this is
-   * purely informational. `delegate` re-runs every check in full when the
-   * user actually submits — this preview can never substitute for that.
-   */
+  // Informational only; submission repeats all authorization checks.
   async previewDelegation(
     sessionId: string,
     fromAlias: string,
@@ -268,9 +226,7 @@ export class Orchestration {
     }
     parent?.controller.signal.throwIfAborted();
 
-    // T042 Provider layer: an actual lazy-connect attempt, checked only now
-    // (after authorization is resolved, so a doomed-anyway request never
-    // pays for a connection) — never a snapshot of "already connected."
+    // Connect only after authorization, so denied requests do not start a provider.
     const availability = await this.isProviderAvailable(toAgent);
     if (!availability.available)
       throw new Error(`@${toAlias}'s provider could not be connected: ${availability.reason}`);
@@ -293,18 +249,8 @@ export class Orchestration {
     );
   }
 
-  /**
-   * T059: explicit, user-triggered retry only. Automatic retry is not
-   * implemented: Codex's protocol has no signal that positively distinguishes
-   * "never dispatched" from "dispatched, outcome unknown," so no automatic
-   * retry can be proven side-effect-free. This is retry (a fresh turn,
-   * reusing the session's existing provider thread for continuity), never
-   * resumption of the interrupted turn itself, which the protocol does not
-   * expose. Re-validates every applicable T042 layer against CURRENT state
-   * (not just what was true originally) and, for a delegated task, clamps
-   * the retried permission to no more than the more restrictive of the
-   * original ceiling and the current configuration.
-   */
+  // Retries start a fresh turn and recheck permissions against the original ceiling.
+  // User action is required because the protocol cannot rule out prior side effects.
   async *retry(sessionId: string, taskId: string): AsyncGenerator<StreamEvent> {
     const session = await this.sessions.get(sessionId);
     if (!session) throw new Error('Retry session no longer exists');
@@ -378,7 +324,6 @@ export class Orchestration {
     if (this.active.has(key))
       throw new Error('This agent already has an active task in this session');
     const controller = new AbortController();
-    // T059: a retried task's prior attempt is preserved, never overwritten.
     const previousAttempts = existingTask
       ? [
           ...(existingTask.previousAttempts ?? []),
@@ -484,8 +429,7 @@ export class Orchestration {
         await adapter.cancel?.(threadRef);
       };
       controller.signal.throwIfAborted();
-      // Meaningful lifecycle transition (connection established): persist
-      // the checkpoint fields now, not only once streaming produces events.
+      // Persist the checkpoint even if streaming produces no events.
       await this.sessions.saveTask(sessionId, task);
       const iterator = adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
       try {

@@ -67,6 +67,42 @@ function decisionDetails(decision: unknown): Pick<ApprovalOption, 'detail' | 'de
 
 export function nativeApprovalOptions(method: string, params: unknown): NativeApprovalOption[] {
   const p = (params ?? {}) as Record<string, unknown>;
+  if (method === 'mcpServer/elicitation/request') {
+    const meta = p._meta as Record<string, unknown> | undefined;
+    const schema = p.requestedSchema as
+      { type?: unknown; properties?: unknown; required?: unknown } | undefined;
+    // Codex tool approvals use an empty form; data-collection and URL elicitations need separate UI.
+    if (
+      p.mode !== 'form' ||
+      meta?.codex_approval_kind !== 'mcp_tool_call' ||
+      typeof meta.tool_name !== 'string' ||
+      typeof p.serverName !== 'string' ||
+      typeof p.message !== 'string' ||
+      schema?.type !== 'object' ||
+      !schema.properties ||
+      typeof schema.properties !== 'object' ||
+      Array.isArray(schema.properties) ||
+      Object.keys(schema.properties).length !== 0 ||
+      (schema.required !== undefined &&
+        (!Array.isArray(schema.required) || schema.required.length !== 0))
+    )
+      return [];
+    return [
+      {
+        id: 'accept',
+        label: 'Allow once',
+        detailLabel: 'MCP tool call',
+        detail: JSON.stringify(
+          { server: p.serverName, tool: meta.tool_name, arguments: meta.tool_params },
+          null,
+          2,
+        ),
+        response: { action: 'accept', content: {}, _meta: null },
+      },
+      { id: 'decline', label: 'Deny', response: { action: 'decline', content: null, _meta: null } },
+      { id: 'cancel', label: 'Cancel', response: { action: 'cancel', content: null, _meta: null } },
+    ];
+  }
   if (method === 'item/permissions/requestApproval') {
     const requested = (p.permissions ?? {}) as Record<string, unknown>;
     const permissions = Object.fromEntries(
@@ -143,6 +179,8 @@ export function nativeApprovalResponse(
   const selected = choices.find((choice) => choice.id === id);
   if (selected) return selected.response;
   // Invalid, stale or unavailable choices can never grant permissions.
+  if (method === 'mcpServer/elicitation/request')
+    return { action: 'decline', content: null, _meta: null };
   return method === 'item/permissions/requestApproval'
     ? { permissions: {}, scope: 'turn' }
     : { decision: 'decline' };

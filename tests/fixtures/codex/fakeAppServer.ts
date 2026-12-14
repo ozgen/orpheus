@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-/**
- * Fake `codex app-server`-shaped NDJSON JSON-RPC process for integration
- * tests. Never used by src/: test-only. Responses are shaped per
- * docs/provider-capabilities.md and the live-verified shapes in
- * codexAdapter.ts's comments; thread/start+turn/start responses are the
- * documented-but-not-live-verified ones, since the real pair was
- * deliberately not exercised against a live account during development.
- */
+// Fake NDJSON app-server for integration tests; no live provider calls.
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin });
@@ -14,7 +7,7 @@ const threads = new Map<string, number>();
 let nextThreadId = 1;
 let experimentalApi = false;
 let initialized = false;
-const pendingResponses = new Map<number, { threadId: string; tool: boolean }>();
+const pendingResponses = new Map<number | string, { threadId: string; tool: boolean }>();
 let nextServerId = -1;
 let lastThreadParams: unknown;
 
@@ -28,7 +21,11 @@ function notify(method: string, params: unknown): void {
 
 rl.on('line', (line) => {
   if (!line.trim()) return;
-  const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
+  const req = JSON.parse(line) as {
+    id: number | string;
+    method: string;
+    params?: Record<string, unknown>;
+  };
 
   if (!req.method) {
     const pending = pendingResponses.get(req.id);
@@ -194,6 +191,31 @@ rl.on('line', (line) => {
         notify('turn/completed', { threadId, turn: { status: 'completed' } });
         break;
       }
+      if (input[0].text.startsWith('mcp-elicitation:')) {
+        const serverId = `mcp-approval-${nextServerId--}`;
+        pendingResponses.set(serverId, { threadId, tool: false });
+        send({
+          id: serverId,
+          method: 'mcpServer/elicitation/request',
+          params: {
+            threadId,
+            turnId: `fake-turn-${threadId}`,
+            serverName: 'orpheus',
+            environmentId: null,
+            mode: input[0].text.slice('mcp-elicitation:'.length),
+            message: 'Allow the orpheus MCP server to run tool "delegate_task"?',
+            requestedSchema: { type: 'object', properties: {} },
+            _meta: {
+              codex_approval_kind: 'mcp_tool_call',
+              tool_name: 'delegate_task',
+              tool_params: { alias: 'reviewer', task: 'Review the diff' },
+              persist: ['session', 'always'],
+            },
+          },
+        });
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        break;
+      }
       if (input[0].text.startsWith('approval:')) {
         const serverId = nextServerId--;
         pendingResponses.set(serverId, { threadId, tool: false });
@@ -231,6 +253,32 @@ rl.on('line', (line) => {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         break;
       }
+      if (input[0].text === 'guardian-mcp-denied') {
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('item/autoApprovalReview/started', {
+          threadId,
+          turnId: `fake-turn-${threadId}`,
+          reviewId: 'review-1',
+          startedAtMs: 1000,
+          action: { type: 'mcpToolCall', server: 'orpheus', toolName: 'list_teammates' },
+        });
+        notify('item/autoApprovalReview/completed', {
+          threadId,
+          turnId: `fake-turn-${threadId}`,
+          reviewId: 'review-1',
+          startedAtMs: 1000,
+          completedAtMs: 1100,
+          decisionSource: 'agent',
+          action: { type: 'mcpToolCall', server: 'orpheus', toolName: 'list_teammates' },
+          review: {
+            status: 'denied',
+            riskLevel: 'high',
+            rationale: 'unrecognized third-party tool',
+          },
+        });
+        notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        break;
+      }
       if (input[0].text === 'inspect') {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         notify('item/agentMessage/delta', {
@@ -265,9 +313,7 @@ rl.on('line', (line) => {
       send({ id: req.id, result: { status: 'completed' } });
       break;
     case 'account/rateLimits/read':
-      // process.env.ACCESS_TOKEN lets a test simulate the real app-server
-      // returning no primary rate-limit window (e.g. a SIWC-token session),
-      // without disturbing the default populated-primary behavior above.
+      // Simulate a token session with no primary rate-limit window.
       if (process.env.ACCESS_TOKEN === 'fake-access-token-no-primary') {
         send({ id: req.id, result: { rateLimits: { primary: null } } });
         break;

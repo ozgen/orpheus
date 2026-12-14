@@ -41,7 +41,7 @@ export class SessionStore {
     });
   }
 
-  /** Called when an agent is reassigned to a different account, so a stale thread reference from the old account's provider is never reused. */
+  // Account reassignment must not reuse threads from the previous account.
   async clearThreadRefsForAgent(agentId: string): Promise<void> {
     for (const session of await this.list()) {
       if (agentId in session.providerThreadRefs) {

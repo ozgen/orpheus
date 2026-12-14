@@ -2,10 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { SecretStore } from './secretStore.types.ts';
 import type { CodexTokens } from '../providers/codex/codexAuth.ts';
 
-/**
- * Codex OAuth tokens live only in secret storage, never in the plain-JSON
- * `storage` module that `accounts.ts` uses for non-secret account metadata.
- */
+// Keep OAuth tokens in secret storage, separate from plain-JSON account metadata.
 export class CodexCredentialStore {
   private readonly secrets: SecretStore;
 

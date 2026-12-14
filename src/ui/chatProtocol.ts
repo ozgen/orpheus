@@ -36,23 +36,19 @@ export interface ChatRenderState {
   activeAlias?: string;
   error?: string;
   warning?: string;
-  /** Always an array, empty when none: simultaneous requests never overwrite each other. */
   pendingApprovals: PendingApproval[];
-  /** 'history' shows the in-webview conversation list in place of the active chat. */
   view: 'chat' | 'history';
-  /** Populated only while view === 'history': fetched on demand, not on every render. */
+  // Fetched on demand while viewing history.
   sessions?: SessionSummary[];
-  /** Human-readable label for the session's resolved workspace/repository context, or undefined when none. */
   workspaceLabel?: string;
   workspaceFree?: boolean;
 }
 
-/** Extension host -> webview. The webview always re-renders from a full state snapshot, never accumulates itself. */
+// Host messages replace the full webview state; the webview does not accumulate deltas.
 export type HostMessage =
   | { type: 'state'; state: ChatRenderState }
   | { type: 'clipboardResult'; requestId: string; ok: boolean };
 
-/** Webview -> extension host. */
 export type WebviewMessage =
   | { type: 'ready' }
   | {

@@ -66,8 +66,7 @@ test('delegationAuthorization "allow" on an already-participating receiving agen
         return true;
       },
     );
-    // T042 Session layer: "participating" means a human already approved this
-    // agent into this session; simulate that prior participation here.
+    // Participation represents prior human approval of this agent in the session.
     await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
 
     const events = [];
@@ -101,8 +100,7 @@ test('T042 Session layer: a non-participating receiving agent is floored to "ask
       agents,
       sessions,
       () => adapter,
-      // The discoverability roster lists "reviewer" as reachable; that must
-      // not be treated as session authorization (correction 1).
+      // Discoverability must not count as session authorization.
       async () => [{ alias: 'reviewer' }],
       async () => {
         approvalCalls += 1;
@@ -254,14 +252,10 @@ test('T042 Provider layer: delegation to an authenticated but not-yet-connected 
       async () => [],
       async () => true,
       {},
-      // Simulates CodexAdapterRegistry.ensureConnected: succeeds by actually
-      // connecting, regardless of whether anything was connected before.
       async () => {
         ensureConnectedCalls += 1;
         return { available: true };
       },
-      // Simulates isConnected immediately after an extension restart: no
-      // live adapter cached yet for this account.
       () => false,
     );
 
@@ -299,7 +293,6 @@ test('T042 Provider layer: a genuinely denied receiving agent is rejected for it
         // should throw before yielding
       }
     }, /delegation authorization/);
-    // Denial is a policy decision, resolved before any connection is attempted.
     assert.equal(availabilityCalls, 0);
     assert.equal(adapter.calls.length, 0);
   } finally {
@@ -377,14 +370,11 @@ test("T042 Task layer: a two-hop delegation chain clamps the grandchild to the c
       delegationAuthorization: 'allow',
     });
     await sessions.create('session-1');
-    // A workspace-free session forces readOnly/never/no-network regardless
-    // of configuration (a separate, unrelated safety override) — give this
-    // session a workspace so the permission tuples under test actually apply.
+    // A workspace-free session would override the permission tuples under test.
     await sessions.setWorkspacePath('session-1', dir);
     await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
     await sessions.setThreadRef('session-1', 'agent-3', 'prior-thread');
-    // dangerFullAccess/never/network is only reachable via a session-level
-    // override today (Agent.permissionMode doesn't offer it directly).
+    // Full access is available only through a session override.
     await sessions.setAgentPermissions('session-1', 'agent-2', {
       permissionMode: 'dangerFullAccess',
       approvalPolicy: 'never',
@@ -429,8 +419,7 @@ test("T042 Task layer: a two-hop delegation chain clamps the grandchild to the c
       /* drain */
     }
     assert.equal(seenPermissions.length, 2);
-    // The leaf's own config is dangerFullAccess/never/true, but the chain's
-    // original ceiling (lead's readOnly/untrusted/false) must still win.
+    // The original ceiling must hold through the entire delegation chain.
     assert.equal(seenPermissions[1].permissionMode, 'readOnly');
     assert.equal(seenPermissions[1].approvalPolicy, 'untrusted');
     assert.equal(seenPermissions[1].networkAccess, false);
@@ -678,8 +667,6 @@ test('previewDelegation returns the same decision/ceiling delegate would use, wi
       },
     );
 
-    // Non-participating receiving agent: preview must show the same
-    // session-floor-to-"ask" behavior delegate() itself applies.
     const preview = await orchestration.previewDelegation('session-1', 'coder', 'reviewer');
     assert.ok(!('error' in preview));
     if (!('error' in preview)) {
@@ -688,7 +675,6 @@ test('previewDelegation returns the same decision/ceiling delegate would use, wi
       assert.equal(preview.crossAccount, false);
       assert.equal(preview.permissionCeiling.permissionMode, 'readOnly');
     }
-    // A preview never asks for approval or touches the adapter.
     assert.equal(approvalCalls, 0);
     assert.equal(adapter.calls.length, 0);
     assert.equal((await sessions.get('session-1'))?.tasks, undefined);

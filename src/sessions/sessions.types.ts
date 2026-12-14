@@ -11,16 +11,15 @@ export interface SessionHistoryEntry {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
-  /** Set when this turn was delegated by another agent: the delegating agent's id. */
+  // Delegating agent id, when this turn is a handoff.
   delegatedBy?: string;
 }
 
 export interface Session {
   agentPermissions?: Record<string, AgentPermissionOverride>;
   id: string;
-  /** User-set title, if renamed. Falls back to a derived title (first user message) when absent. */
+  // Falls back to the first user message when absent.
   title?: string;
-  /** Resolved/selected working directory for this conversation's provider turns. Undefined = general conversation, no repository operations. */
   workspacePath?: string | null;
   participatingAgentIds: string[];
   /** agentId -> provider-native thread reference */
@@ -29,7 +28,7 @@ export interface Session {
   tasks?: SessionTask[];
 }
 
-/** A prior attempt's terminal state, preserved verbatim when a task is retried so recovery data is never overwritten (T059). */
+// Preserved on retry so recovery data is not overwritten.
 export interface TaskAttempt {
   status: SessionTask['status'];
   partialResult: string;
@@ -45,7 +44,7 @@ export interface SessionTask {
   id: string;
   agentId: string;
   parentTaskId?: string;
-  /** Set when this task was delegated by another agent: the delegating agent's id (T059 retry provenance). */
+  // Delegating agent id, retained for retry authorization.
   delegatedBy?: string;
   description: string;
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timedOut' | 'interrupted';
@@ -53,12 +52,12 @@ export interface SessionTask {
   finishedAt?: string;
   partialResult: string;
   error?: string;
-  /** Provider thread reference in use for this task, snapshotted for checkpoint purposes (T059). */
+  // Snapshot for task recovery.
   threadRef?: string;
-  /** Workspace this task actually ran against, snapshotted for checkpoint purposes (T059). */
+  // Snapshot for task recovery.
   workspacePath?: string;
-  /** Set only for a delegated task: the most restrictive effective permission this task may ever use, propagated through nested delegation (T042 Task layer). */
+  // Inherited permission ceiling; nested delegation may only narrow it.
   permissionCeiling?: EffectivePermissions;
-  /** Prior attempts' terminal state, pushed here before a retry resets the live fields (T059). */
+  // Terminal states preserved before a retry resets the live fields.
   previousAttempts?: TaskAttempt[];
 }

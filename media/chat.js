@@ -12,9 +12,7 @@
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
 
-  // Mirrors src/ui/relativeTime.ts: the webview can't import src/, so this
-  // is a small intentional duplicate across the vscode/webview boundary,
-  // same pattern already accepted for isAliasTaken in media/management.js.
+  // Mirrors src/ui/relativeTime.ts because the webview cannot import host modules.
   function formatRelativeTime(iso) {
     const then = new Date(iso).getTime();
     if (Number.isNaN(then)) return '';
@@ -34,8 +32,6 @@
     vscode.setState({ draft: promptEl.value, agent: agentSelect.value });
   }
 
-  // Reported to the host so the management page's Delegation tab can default
-  // to the agent actually selected here, rather than guessing from history.
   let lastSentComposerAlias;
   function notifyComposerSelection() {
     if (agentSelect.value && agentSelect.value !== lastSentComposerAlias) {
@@ -388,8 +384,21 @@
     row.label.textContent = author;
     return row;
   }
-  function renderResponse(row, parts, task, approvals, used) {
-    const children = [];
+  function renderResponseActions(row, markdown) {
+    if (!row.actions) {
+      const actions = document.createElement('div');
+      actions.className = 'response-actions';
+      const copy = OrpheusMarkdown.iconButton('Copy response as Markdown');
+      copy.classList.add('copy-response');
+      copy.addEventListener('click', () => copyText('copyResponse', row.markdown, copy));
+      actions.appendChild(copy);
+      row.node.appendChild(actions);
+      row.actions = actions;
+    }
+    row.markdown = markdown;
+  }
+  function renderResponse(row, parts, task, approvals, used, delegations = []) {
+    const children = [...delegations];
     const taskId = task?.id || row.taskId;
     for (let index = 0; index < parts.length; index++) {
       const part = parts[index];
@@ -464,6 +473,64 @@
     }
     reconcile(row.body, children);
   }
+  function renderDelegation(task, tasks, pending, used) {
+    const key = `delegation:${task.id}`;
+    let node = activityGroups.get(key);
+    if (!node) {
+      node = details(key, '');
+      node.className = 'execution-activity delegation-activity';
+      node.dataset.taskId = task.id;
+      activityGroups.set(key, node);
+    }
+    const agent = currentState.agents.find((entry) => entry.id === task.agentId);
+    const waiting = pending.some(
+      (approval) =>
+        approval.taskId === task.id || (!approval.taskId && approval.agentId === task.agentId),
+    );
+    const status =
+      task.status === 'running' && waiting
+        ? 'Waiting for approval'
+        : {
+            running: 'Running',
+            completed: 'Completed',
+            failed: 'Failed',
+            cancelled: 'Cancelled',
+            interrupted: 'Interrupted',
+            timedOut: 'Timed out',
+          }[task.status] || task.status;
+    const summary = node.firstElementChild;
+    summary.textContent = `@${agent?.alias || task.agentAlias || 'Agent'} · ${status} · ${task.description}`;
+    summary.title = summary.textContent;
+    const entry = currentState.history.find(
+      (item) => item.taskId === task.id && item.role === 'assistant',
+    );
+    const markdown = task.partialResult ?? entry?.content ?? '';
+    const row = messageRow(
+      `${key}:response`,
+      'assistant',
+      `@${agent?.alias || task.agentAlias || 'Agent'}`,
+    );
+    row.node.dataset.key = `${key}:response`;
+    renderResponse(
+      row,
+      task.responseParts ??
+        (task.status === 'running' ? undefined : entry?.responseParts) ?? [
+          { type: 'text', id: 'legacy', text: markdown },
+        ],
+      task,
+      [],
+      used,
+      tasks
+        .filter((child) => child.delegatedBy && child.parentTaskId === task.id)
+        .map((child) => renderDelegation(child, tasks, pending, used)),
+    );
+    renderResponseActions(row, markdown);
+    const children = [summary, contextLine('Task', task.description), row.node];
+    if (task.error) children.push(contextLine('Error', task.error));
+    // Approvals stay in the conversation, outside every collapsed delegation.
+    reconcile(node, children);
+    return node;
+  }
   function renderConversation() {
     const changing = renderedSession !== currentState.sessionId;
     const nearBottom =
@@ -483,7 +550,25 @@
     );
     const used = new Set();
     const tasks = currentState.tasks || [];
+    const standaloneDelegations = new Set();
+    const childDelegations = (taskId) =>
+      taskId
+        ? tasks
+            .filter((task) => task.delegatedBy && task.parentTaskId === taskId)
+            .map((task) => renderDelegation(task, tasks, pending, used))
+        : [];
     for (const [index, entry] of currentState.history.entries()) {
+      const task = tasks.find((candidate) => candidate.id === entry.taskId);
+      if (task?.delegatedBy) {
+        if (
+          !tasks.some((parent) => parent.id === task.parentTaskId) &&
+          !standaloneDelegations.has(task.id)
+        ) {
+          rows.push(renderDelegation(task, tasks, pending, used));
+          standaloneDelegations.add(task.id);
+        }
+        continue;
+      }
       const agent = currentState.agents.find((candidate) => candidate.id === entry.agentId);
       const key =
         entry.role === 'assistant' && entry.taskId
@@ -505,27 +590,19 @@
         renderResponse(
           row,
           entry.responseParts || [{ type: 'text', id: 'legacy', text: entry.content }],
-          tasks.find((task) => task.id === entry.taskId),
+          task,
           pending.filter((approval) => approval.taskId && approval.taskId === entry.taskId),
           used,
+          childDelegations(entry.taskId),
         );
-        if (!row.actions) {
-          const actions = document.createElement('div');
-          actions.className = 'response-actions';
-          const copy = OrpheusMarkdown.iconButton('Copy response as Markdown');
-          copy.classList.add('copy-response');
-          copy.addEventListener('click', () => copyText('copyResponse', row.markdown, copy));
-          actions.appendChild(copy);
-          row.node.appendChild(actions);
-          row.actions = actions;
-        }
-        row.markdown = entry.content;
+        renderResponseActions(row, entry.content);
       }
       rows.push(row.node);
     }
     for (const task of tasks.filter(
       (entry) =>
-        entry.status === 'running' &&
+        !entry.delegatedBy &&
+        (entry.status === 'running' || tasks.some((child) => child.parentTaskId === entry.id)) &&
         !currentState.history.some(
           (history) => history.role === 'assistant' && history.taskId === entry.id,
         ),
@@ -546,9 +623,17 @@
             approval.taskId === task.id || (!approval.taskId && approval.agentId === task.agentId),
         ),
         used,
+        childDelegations(task.id),
       );
       rows.push(row.node);
     }
+    for (const task of tasks)
+      if (
+        task.delegatedBy &&
+        !tasks.some((parent) => parent.id === task.parentTaskId) &&
+        !standaloneDelegations.has(task.id)
+      )
+        rows.push(renderDelegation(task, tasks, pending, used));
     if (currentState.busy && !tasks.some((task) => task.status === 'running')) {
       const row = messageRow('working', 'assistant', `@${currentState.activeAlias || 'Agent'}`);
       renderResponse(
@@ -598,6 +683,8 @@
       const title = document.createElement('span');
       title.className = 'history-item-title';
       title.textContent = session.title;
+      title.title = session.title;
+      open.title = session.title;
       const meta = document.createElement('span');
       meta.className = 'history-item-meta';
       const agentBadges = session.participantAliases.map((a) => `@${a}`).join(' ');
@@ -609,18 +696,12 @@
 
       const actions = document.createElement('div');
       actions.className = 'history-item-actions';
-      const renameBtn = document.createElement('button');
-      renameBtn.className = 'quiet';
-      renameBtn.textContent = 'Rename';
-      // Rename/delete are prompted/confirmed host-side (native VS Code
-      // dialogs): window.prompt()/confirm() are disabled in VS Code
-      // webviews, which was the real cause of "Rename and Delete do not work."
+      const renameBtn = OrpheusMarkdown.iconButton('Rename conversation', 'rename');
+      // Use host dialogs because VS Code webviews disable prompt() and confirm().
       renameBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'renameSession', sessionId: session.id });
       });
-      const deleteBtn = document.createElement('button');
-      deleteBtn.className = 'quiet';
-      deleteBtn.textContent = 'Delete';
+      const deleteBtn = OrpheusMarkdown.iconButton('Delete conversation', 'delete');
       deleteBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'deleteSession', sessionId: session.id });
       });
@@ -698,9 +779,6 @@
     renderSelection();
   });
 
-  // --- @mention autocomplete -------------------------------------------
-  // Pure client-side convenience over the existing server-side `@alias `
-  // prefix convention in chatViewProvider.submitPrompt: no protocol change.
   let mentionStart = -1;
   let mentionIndex = 0;
   let mentionMatches = [];
@@ -807,9 +885,6 @@
     vscode.postMessage({ type: 'cancel', agentAlias: currentState.activeAlias }),
   );
 
-  // Manual delegation moved to Orpheus: Delegate Task (Command Palette) /
-  // the settings QuickPick: no dedicated composer button per the user's
-  // explicit request; internal delegation capability is unchanged.
   byId('change-workspace').addEventListener('click', () =>
     vscode.postMessage({ type: 'selectWorkspace' }),
   );

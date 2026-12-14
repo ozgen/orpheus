@@ -1,5 +1,7 @@
-/** Static text glyphs keep these controls inert, keyboard-native and dependency-free. */
-export function iconButton(action: string, icon: 'copy' | 'done' = 'copy'): HTMLButtonElement {
+export function iconButton(
+  action: string,
+  icon: 'copy' | 'done' | 'rename' | 'delete' = 'copy',
+): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'quiet icon-button';
@@ -10,7 +12,10 @@ export function iconButton(action: string, icon: 'copy' | 'done' = 'copy'): HTML
   return button;
 }
 
-export function setButtonIcon(button: HTMLButtonElement, icon: 'copy' | 'done'): void {
+export function setButtonIcon(
+  button: HTMLButtonElement,
+  icon: 'copy' | 'done' | 'rename' | 'delete',
+): void {
   const glyph = document.createElement('span');
   glyph.className = `content-icon icon-${icon}`;
   glyph.setAttribute('aria-hidden', 'true');

@@ -1,8 +1,3 @@
-/**
- * Capability-discovery contract (docs/architecture.md). Core operations are
- * required of every adapter; everything else is declared via `capabilities`
- * and must be truthfully reported absent, never faked, when unsupported.
- */
 export interface ProviderCapabilities {
   cancel: boolean;
   resumeSession: boolean;
@@ -20,18 +15,12 @@ export interface PromptOptions {
   conversationDirectory?: string;
   signal?: AbortSignal;
   onThreadReady?: (threadRef: string) => Promise<void>;
-  /** Verified against the pinned Codex runtime's generated SandboxMode/SandboxPolicy types. */
   permissionMode?: 'readOnly' | 'workspaceWrite' | 'dangerFullAccess';
-  /** Codex's documented AskForApproval enum, minus the `granular` object variant (not exposed yet). */
+  // Codex AskForApproval subset; the granular object variant is not exposed.
   approvalPolicy?: 'untrusted' | 'on-request' | 'never';
-  /** Independent of permissionMode: workspaceWrite never implies network access on its own. */
+  // workspaceWrite does not imply network access.
   networkAccess?: boolean;
-  /**
-   * Rendered team-roster text for dynamic agent-awareness refresh on an
-   * EXISTING thread. Undefined when there are no teammates. Adapters that
-   * support this should only actually resend it when it changed since the
-   * last turn on that thread, never on every turn.
-   */
+  // Refresh existing threads only when the roster changes; omit when no teammates exist.
   teammatesContext?: string;
 }
 
@@ -74,13 +63,7 @@ export type StreamEvent =
   | { type: 'done' }
   | { type: 'error'; message: string; cancelled?: boolean };
 
-/**
- * Normalized to what was actually verified live against Codex's
- * account/rateLimits/read (docs/provider-capabilities.md §2a): Codex reports
- * percent-used rolling windows, not a used/limit pair. `raw` carries the
- * provider-native payload for anything the normalized fields don't cover,
- * rather than inventing fields no provider actually returns.
- */
+// Codex reports percent-used rolling windows; raw preserves the provider payload.
 export interface QuotaInfo {
   usedPercent: number;
   resetsAt: number;

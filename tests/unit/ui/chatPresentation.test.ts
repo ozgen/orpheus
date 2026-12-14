@@ -145,3 +145,328 @@ test('the chat shell retains CSP and uses local Markdown scripts without a top a
   assert.ok(html.indexOf('id="permissions"') < html.indexOf('id="model"'));
   assert.ok(html.indexOf('src="local/markdown.js"') < html.indexOf('src="local/chat.js"'));
 });
+
+function mountPresentation() {
+  const doc = testDocument();
+  const messages: Record<string, unknown>[] = [];
+  let receive!: (event: unknown) => void;
+  runInNewContext(source, {
+    document: doc,
+    window: {
+      addEventListener: (_name: string, handler: (event: unknown) => void) => {
+        receive = handler;
+      },
+    },
+    setInterval: () => 0,
+    OrpheusMarkdown: markdown,
+    acquireVsCodeApi: () => ({
+      getState: () => ({}),
+      setState() {},
+      postMessage: (message: Record<string, unknown>) => messages.push(message),
+    }),
+  });
+  return { doc, messages, state: (state: unknown) => receive({ data: { type: 'state', state } }) };
+}
+
+function delegatedState(): import('../../../src/ui/chatProtocol.ts').ChatRenderState {
+  return {
+    sessionId: 'delegation-session',
+    accounts: [],
+    pendingApprovals: [],
+    view: 'chat',
+    agents: [
+      { id: 'coder', alias: 'coder', accountId: 'account', provider: 'codex' },
+      { id: 'reviewer', alias: 'reviewer', accountId: 'account', provider: 'codex' },
+    ],
+    tasks: [
+      {
+        id: 'parent',
+        agentId: 'coder',
+        description: 'Check the patch',
+        status: 'completed',
+        startedAt: '2026-12-14T12:00:00Z',
+        partialResult: 'Originating final response',
+      },
+      {
+        id: 'child',
+        agentId: 'reviewer',
+        delegatedBy: 'coder',
+        parentTaskId: 'parent',
+        description: 'Review the patch',
+        status: 'completed',
+        startedAt: '2026-12-14T12:00:01Z',
+        partialResult: 'Complete delegated response',
+        responseParts: [
+          { type: 'text', id: 'review', text: 'Complete delegated response' },
+          {
+            type: 'activity',
+            id: 'check',
+            kind: 'commandExecution',
+            title: 'Run checks',
+            status: 'completed',
+            command: 'npm test',
+            output: 'Checks passed',
+          },
+        ],
+      },
+    ],
+    history: [
+      {
+        taskId: 'parent',
+        agentId: 'coder',
+        role: 'user',
+        content: 'Check the patch',
+        timestamp: 'time',
+      },
+      {
+        taskId: 'child',
+        delegatedBy: 'coder',
+        agentId: 'reviewer',
+        role: 'user',
+        content: 'Delegated by coder: Review the patch',
+        timestamp: 'time',
+      },
+      {
+        taskId: 'child',
+        agentId: 'reviewer',
+        role: 'assistant',
+        content: 'Complete delegated response',
+        timestamp: 'time',
+      },
+      {
+        taskId: 'parent',
+        agentId: 'coder',
+        role: 'assistant',
+        content: 'Originating final response',
+        timestamp: 'time',
+      },
+    ],
+  };
+}
+
+test('delegated responses collapse under their originating response while direct replies remain normal', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    const persisted = JSON.stringify(state);
+    ui.state(state);
+    const history = ui.doc.getElementById('history');
+    assert.equal(history.children.length, 2);
+    const parent = history.children[1];
+    assert.equal(parent.firstElementChild.textContent, '@coder');
+    const delegation = descendants(parent, (node) => node.dataset.taskId === 'child')[0];
+    assert.equal(delegation.tagName, 'details');
+    assert.equal(delegation.open, false);
+    assert.match(
+      delegation.firstElementChild.textContent,
+      /@reviewer.*Completed.*Review the patch/,
+    );
+    assert.match(delegation.textContent, /Complete delegated response/);
+    assert.match(delegation.textContent, /Checks passed/);
+    assert.match(parent.textContent, /Originating final response/);
+    assert.equal(descendants(history, (node) => node.className === 'message user').length, 1);
+    const copy = descendants(delegation, (node) => node.className.includes('copy-response'))[0];
+    copy.dispatch('click');
+    assert.equal(ui.messages.at(-1)?.text, 'Complete delegated response');
+    assert.equal(JSON.stringify(state), persisted);
+
+    state.tasks!.push({
+      id: 'direct',
+      agentId: 'reviewer',
+      description: 'Direct request',
+      status: 'completed',
+      startedAt: 'time',
+      partialResult: 'Complete delegated response',
+    });
+    state.history.push({
+      taskId: 'direct',
+      agentId: 'reviewer',
+      role: 'assistant',
+      content: 'Complete delegated response',
+      timestamp: 'time',
+    });
+    ui.state(state);
+    assert.equal(history.lastElementChild.firstElementChild.textContent, '@reviewer');
+    assert.equal(
+      descendants(history.lastElementChild, (node) => node.dataset.taskId === 'child').length,
+      0,
+    );
+
+    delegation.open = true;
+    delegation.dispatch('toggle');
+    ui.state({ ...state, sessionId: 'other', tasks: [], history: [] });
+    ui.state(JSON.parse(persisted));
+    assert.equal(descendants(history, (node) => node.dataset.taskId === 'child')[0].open, false);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('delegated streaming preserves expansion and leaves pending approvals outside collapsed activities', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    state.busy = true;
+    state.activeAlias = 'coder';
+    state.tasks![0].status = 'running';
+    state.tasks![1].status = 'running';
+    state.tasks![1].responseParts = [{ type: 'text', id: 'review', text: 'Partial review' }];
+    state.history = state.history.filter((entry) => entry.role === 'user');
+    state.pendingApprovals = [
+      {
+        requestId: 'approval',
+        accountId: 'account',
+        sessionId: state.sessionId,
+        taskId: 'child',
+        agentId: 'reviewer',
+        agentAlias: 'reviewer',
+        method: 'item/commandExecution/requestApproval',
+        summary: 'Run tests',
+      },
+    ];
+    ui.state(state);
+    const history = ui.doc.getElementById('history');
+    const delegation = descendants(history, (node) => node.dataset.taskId === 'child')[0];
+    assert.equal(delegation.open, false);
+    assert.match(delegation.firstElementChild.textContent, /Waiting for approval/);
+    const approval = descendants(history, (node) => node.className === 'approval')[0];
+    assert.equal(approval.parentElement, history);
+    descendants(approval, (node) => node.tagName === 'button')[0].dispatch('click');
+    assert.equal(ui.messages.at(-1)?.requestId, 'approval');
+
+    delegation.open = true;
+    delegation.dispatch('toggle');
+    state.pendingApprovals = [];
+    state.tasks![1].responseParts[0] = {
+      type: 'text',
+      id: 'review',
+      text: 'Partial review continued',
+    };
+    ui.state(state);
+    assert.equal(descendants(history, (node) => node.dataset.taskId === 'child')[0], delegation);
+    assert.equal(delegation.open, true);
+    assert.match(delegation.textContent, /Partial review continued/);
+    assert.match(delegation.firstElementChild.textContent, /Running/);
+    state.tasks![1].status = 'completed';
+    ui.state(state);
+    assert.equal(delegation.open, true);
+    assert.match(delegation.firstElementChild.textContent, /Completed/);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('nested and failed delegations keep full details and retry identities, including tasks without response history', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    state.tasks!.push({
+      id: 'nested',
+      agentId: 'helper',
+      agentAlias: 'helper',
+      parentTaskId: 'child',
+      delegatedBy: 'reviewer',
+      description: 'Nested check',
+      status: 'failed',
+      startedAt: 'time',
+      partialResult: '',
+      error: 'Check failed',
+    });
+    ui.state(state);
+    const history = ui.doc.getElementById('history');
+    const child = descendants(history, (node) => node.dataset.taskId === 'child')[0];
+    const nested = descendants(child, (node) => node.dataset.taskId === 'nested')[0];
+    assert.equal(nested.open, false);
+    assert.match(nested.firstElementChild.textContent, /@helper.*Failed.*Nested check/);
+    assert.match(nested.textContent, /Check failed/);
+    state.pendingApprovals = [
+      {
+        requestId: 'nested-approval',
+        accountId: 'account',
+        sessionId: state.sessionId,
+        taskId: 'nested',
+        agentId: 'helper',
+        method: 'item/commandExecution/requestApproval',
+        summary: 'Nested approval',
+      },
+    ];
+    ui.state(state);
+    assert.equal(
+      descendants(history, (node) => node.className === 'approval')[0].parentElement,
+      history,
+    );
+    descendants(nested, (node) => node.className === 'retry-task')[0].dispatch('click');
+    assert.equal(ui.messages.at(-1)?.taskId, 'nested');
+    for (const status of ['cancelled', 'interrupted', 'timedOut'] as const) {
+      state.tasks![2].status = status;
+      ui.state(state);
+      assert.match(nested.firstElementChild.textContent, /Cancelled|Interrupted|Timed out/);
+    }
+    state.tasks![2].status = 'running';
+    state.tasks![2].partialResult = 'New retry output';
+    state.history.push({
+      taskId: 'nested',
+      agentId: 'helper',
+      role: 'assistant',
+      content: 'Old attempt output',
+      timestamp: 'time',
+      responseParts: [{ type: 'text', id: 'old', text: 'Old attempt output' }],
+    });
+    ui.state(state);
+    assert.ok(nested.textContent.includes('New retry output'));
+    assert.ok(!nested.textContent.includes('Old attempt output'));
+    state.tasks![1].parentTaskId = 'missing-parent';
+    ui.state(state);
+    assert.equal(child.parentElement, history);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('history titles retain full tooltips and compact native buttons preserve action routing', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    const title = 'A very long conversation title '.repeat(30);
+    state.view = 'history';
+    state.sessions = [
+      {
+        id: 'long',
+        title,
+        lastActivity: '2026-12-14T12:00:00Z',
+        participantAliases: ['coder'],
+      },
+    ];
+    ui.state(state);
+    const history = ui.doc.getElementById('history-items');
+    const renderedTitle = descendants(
+      history,
+      (node) => node.className === 'history-item-title',
+    )[0];
+    assert.equal(renderedTitle.title, title);
+    const actions = descendants(history, (node) => node.className === 'history-item-actions')[0];
+    assert.equal(actions.children.length, 2);
+    for (const [index, label] of ['Rename conversation', 'Delete conversation'].entries()) {
+      const button = actions.children[index];
+      assert.equal(button.tagName, 'button');
+      assert.equal(button.type, 'button');
+      assert.equal(button.title, label);
+      assert.equal(button.attributes.get('aria-label'), label);
+      assert.equal(button.textContent, '');
+      assert.equal(button.firstElementChild.attributes.get('aria-hidden'), 'true');
+      button.dispatch('click');
+      assert.equal(ui.messages.at(-1)?.type, index === 0 ? 'renameSession' : 'deleteSession');
+      assert.equal(ui.messages.at(-1)?.sessionId, 'long');
+    }
+  } finally {
+    globalThis.document = previous;
+  }
+});

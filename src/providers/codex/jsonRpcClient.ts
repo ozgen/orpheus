@@ -41,12 +41,7 @@ interface PendingRequest {
   reject: (reason: Error) => void;
 }
 
-/**
- * Spawns a process and speaks JSON-RPC 2.0 over NDJSON-framed stdio, per
- * learn.chatgpt.com/docs/app-server ("stdio: newline-delimited JSON (JSONL)").
- * Notifications are re-emitted by method name; the caller never needs to know
- * about request/response correlation to observe a stream.
- */
+// App-server stdio uses NDJSON; notifications are emitted by method name.
 export class JsonRpcClient extends EventEmitter {
   requestTimeoutMs = 0;
   private child: ChildProcessWithoutNullStreams | undefined;

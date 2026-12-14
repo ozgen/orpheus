@@ -87,3 +87,40 @@ _No entries: no Constitution Check violations in this plan._
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 | --------- | ---------- | ------------------------------------ |
 | (         | )          | :                                    |
+
+## Architectural Amendment: MCP-based delegation (2026-12-14)
+
+Agent-initiated delegation's `delegate_to_agent` dynamic tool rides on Codex's
+app-server `item/tool/call`/`ThreadStartParams.dynamicTools` mechanism, which
+Codex's own documentation states "has experimental status and may change
+without deprecation notice." An approved feasibility report followed by an
+empirical spike (isolated `CODEX_HOME`, pinned `0.177.4` binary, no model
+inference) confirmed Codex's stable, documented MCP surface is a viable
+provider-independent replacement scoped to exactly two capabilities — agent
+discovery and task delegation — and resolved the spike's one open question:
+Codex's outbound `tools/call` request carries `params._meta.threadId`,
+server-asserted, the same trust basis `DynamicToolCallParams.threadId`
+already provides today.
+
+**Decision**: implement this as `src/providers/mcp/` (a new module, not a
+provider adapter — it is provider-independent groundwork, reusing
+`orchestration`/`agents`/`sessions` exactly as the dynamic-tools path does),
+behind `orpheus.mcpDelegationEnabled` (default `false`). `@modelcontextprotocol/sdk`
+added as an exact-pinned dependency (`1.32.2`, MIT — see `THIRD_PARTY_LICENSES.md`),
+low-level `Server` class only, no `zod`/HTTP-transport code reached from the
+bundle. Full design, the two new empirical findings that shaped it (Codex
+spawns a fresh OS process per MCP operation, not one per account/session; a
+hard-killed app-server orphans a naively-implemented MCP child unless the
+child itself exits on stdin EOF), and the full acceptance criteria are in
+`docs/architecture.md`'s "Architectural amendment" section and `tasks.md`'s
+T068. This amends the existing foundation spec/plan; it is not a new feature
+requiring its own `specs/00N-*` directory, since its scope (replace one
+delegation transport, preserve every T042/T059 guarantee) is squarely within
+Story 3's existing delegation scope.
+
+Dynamic tools remain the fully-functional default. The constitution's Principle
+VI ("new abstractions, dependencies, or architectural layers require a
+demonstrated need, not a hypothetical one") is satisfied by the dependency
+being added only after exactly this: a documented instability in the existing
+mechanism, a feasibility report, and an empirical spike resolving the one
+concrete open risk — not speculatively ahead of any of that.

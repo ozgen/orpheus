@@ -7,6 +7,7 @@ import {
 import { resolveWorkspaceFile } from './workspaceFile.ts';
 import { externalLink } from './fileReferences.ts';
 import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
+import { resolveThreadIdentity } from '../providers/mcp/threadIdentity.ts';
 import * as vscode from 'vscode';
 import { existsSync, statSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -30,9 +31,10 @@ import { ApprovalRegistry, type PendingApproval } from './approvalRegistry.ts';
 import { summarizeSession, sortByRecentActivity } from './historyState.ts';
 import type { ChatRenderState, HostMessage, WebviewMessage } from './chatProtocol.ts';
 
-/** Best-effort, non-throwing summary, never assumes a field is present. */
 function summarizeApproval(request: CodexApproval): string {
-  const params = request.params as { command?: string; reason?: string | null } | undefined;
+  const params = request.params as
+    { command?: string; reason?: string | null; message?: string } | undefined;
+  if (request.method === 'mcpServer/elicitation/request' && params?.message) return params.message;
   if (request.method === 'item/commandExecution/requestApproval' && params?.command) {
     return `Run: ${params.command}`;
   }
@@ -66,9 +68,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly workspaceState: vscode.Memento;
   private view: vscode.WebviewView | undefined;
   private readonly approvalRegistry = new ApprovalRegistry();
-  /** 'history' shows the in-webview conversation list in place of the active chat. */
   private renderView: 'chat' | 'history' = 'chat';
-  /** The composer's actual currently-selected agent per session, reported by the webview; never guessed. */
   private readonly composerSelections = new Map<string, string>();
 
   constructor(
@@ -128,7 +128,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /** Called by extension.ts after a sign-in/disconnect/configure command completes outside the webview. */
+  // Refresh after changes made outside the webview.
   async refresh(): Promise<void> {
     await this.postState();
   }
@@ -357,13 +357,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!existing) await this.sessions.create(this.sessionId);
   }
 
-  /**
-   * Resolves the effective workspace/repository context for this session's
-   * next provider turn. Never silently falls back to "/" or an unrelated
-   * process cwd: zero folders open means `cwd: undefined` (general
-   * conversation, no repository operations), explicitly, not a guess.
-   * Validates a persisted path still exists before reuse.
-   */
+  // No workspace means general conversation; never substitute an unrelated process cwd.
   private async resolveWorkspace(): Promise<ResolvedWorkspace | { error: string }> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const folderInfos = folders.map((f) => ({ fsPath: f.uri.fsPath, name: f.name }));
@@ -418,7 +412,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  /** Explicit user-triggered workspace change: persists for this conversation. */
   private async selectWorkspace(): Promise<void> {
     if (this.busy) return;
     const mode = await vscode.window.showQuickPick(
@@ -511,7 +504,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** T059: explicit user-triggered retry of one failed/interrupted/timed-out task, never automatic. */
   private async retryTask(sessionId: string, taskId: string): Promise<void> {
     if (this.busy || sessionId !== this.sessionId) return;
     if (!vscode.workspace.isTrusted) {
@@ -549,13 +541,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /**
-   * Resolves which agent/session a server-initiated approval or tool call
-   * belongs to by scanning ALL sessions' thread refs (never inferring
-   * solely from the currently displayed conversation); falls back to
-   * leaving the agent unresolved (and the approval scoped to the account)
-   * when the request carries no threadId or none matches.
-   */
+  // Resolve against all sessions, since approvals can arrive for a background conversation.
+  // Unmatched requests remain account-scoped.
   private async resolveApprovalContext(
     accountId: string,
     params: unknown,
@@ -567,28 +554,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const threadId = typeof maybeThreadId === 'string' ? maybeThreadId : undefined;
     if (!threadId) return {};
 
-    const [agents, sessions] = await Promise.all([this.agents.list(), this.sessions.list()]);
-    const accountAgentIds = new Set(
-      agents.filter((a) => a.accountId === accountId).map((a) => a.id),
-    );
-    for (const session of sessions) {
-      for (const [agentId, ref] of Object.entries(session.providerThreadRefs)) {
-        if (ref === threadId && accountAgentIds.has(agentId)) {
-          const agent = agents.find((a) => a.id === agentId);
-          return { agentId, agentAlias: agent?.alias, sessionId: session.id, threadId };
-        }
-      }
-    }
-    return { threadId };
+    const [match] = await resolveThreadIdentity(this.agents, this.sessions, accountId, threadId);
+    return match ?? { threadId };
   }
 
-  /**
-   * The sole implementation of CodexAdapter's injected `approve` callback.
-   * Prefers the inline chat UI; falls back to a native choice picker
-   * when the webview cannot be shown;
-   * fails closed (denies) if neither can be shown, never hangs, never
-   * defaults to approve.
-   */
+  // Deny if neither inline approval nor the native picker is available.
   async requestApproval(accountId: string, request: CodexApproval): Promise<boolean | string> {
     if (!vscode.workspace.isTrusted) return false;
     const requestId = randomUUID();
@@ -658,19 +628,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
       return vscode.workspace.isTrusted ? (choice?.id ?? false) : false;
     } catch {
-      return false; // Fail closed when neither interface is available.
+      return false;
     }
   }
 
-  /**
-   * The injected `onToolCall` handler for CodexAdapter's `delegate_to_agent`
-   * dynamic tool: agent-initiated delegation, not a human button, not
-   * regex-parsed free text. Resolves the calling agent/session via the SAME
-   * reverse-threadId lookup as `requestApproval` (never inferring from the
-   * currently-displayed conversation), runs real orchestration (permission
-   * re-evaluation + a second independent thread), and returns the
-   * delegated agent's response as the tool's result.
-   */
+  // Resolve the caller from its provider thread, then return the delegated turn's result.
   async handleAgentToolCall(
     accountId: string,
     call: DynamicToolCall,
@@ -699,9 +661,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       call.signal?.throwIfAborted();
       if (!context.agentId || !this.orchestration.isActive(context.sessionId, context.agentId))
         throw new Error('The calling task is no longer active');
-      // Provider availability and delegation-authorization are enforced
-      // centrally by Orchestration.delegate for every caller (T042); no
-      // duplicate ad hoc check here.
+      // Orchestration.delegate enforces provider availability and delegation authorization.
       let parts: import('../providers/provider.contract.ts').ResponsePart[] = [];
       for await (const event of this.orchestration.delegate(
         context.sessionId,
@@ -710,6 +670,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         task,
       )) {
         parts = applyResponseEvent(parts, event);
+        await this.postState();
         if (event.type === 'error') throw new Error(event.message);
       }
       await this.postState();
@@ -720,7 +681,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Called when an account is disconnected: denies its outstanding approvals rather than leaving them stuck. */
+  // Disconnect must deny outstanding approvals so requests cannot remain stuck.
   rejectApprovalsForAccount(accountId: string): void {
     this.approvalRegistry.rejectAll((approval) => approval.accountId === accountId);
     void this.postState();
@@ -748,7 +709,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  /** Called on extension disposal: denies every outstanding approval. */
   rejectAllApprovals(): void {
     this.approvalRegistry.rejectAll();
   }
@@ -904,7 +864,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
-  /** Shows the in-webview conversation list (replaces the old QuickPick picker). */
   async showHistory(): Promise<void> {
     if (this.busy) return;
     this.renderView = 'history';
@@ -923,9 +882,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const session = await this.sessions.get(sessionId);
     if (!session) return;
     const currentTitle = summarizeSession(session, await this.agents.list()).title;
-    // Native showInputBox, not the webview's window.prompt(): VS Code
-    // webviews disable window.prompt() (it returns null immediately), which
-    // was the real cause of "Rename does not work."
+    // Use native dialogs because VS Code webviews disable window.prompt().
     const title = await vscode.window.showInputBox({
       prompt: 'Rename conversation',
       value: currentTitle,
@@ -954,13 +911,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
-  /**
-   * For the management page's Delegation tab: read-only context, never
-   * mutates. `defaultFromAlias` prefers the composer's actual reported
-   * selection for this session (`composerAgentSelected`); only when the
-   * webview never reported one (e.g. this session was never opened in the
-   * chat view) does it fall back to the session's most recent history entry.
-   */
   async getDelegationContext(): Promise<{
     sessionId: string;
     workspaceLabel?: string;
@@ -988,12 +938,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  /** For the management page's Delegation tab: a read-only preview, never a substitute for `Orchestration.delegate`'s own checks. */
   async previewDelegation(fromAlias: string, toAlias: string) {
     return this.orchestration.previewDelegation(this.sessionId, fromAlias, toAlias);
   }
 
-  /** Entry point for the management page's Delegation tab: identical to the former QuickPick flow's final step. */
   async requestDelegation(
     fromAlias: string,
     toAlias: string,
@@ -1052,12 +1000,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /**
-   * The injected DelegationApprover for Orchestration.delegate's 'ask'
-   * path: reuses the same inline pendingApprovals UI as Codex-native
-   * approvals (PendingApproval's fields are already generic), rather than
-   * inventing a second approval UI.
-   */
   async requestDelegationApproval(
     fromAgent: Agent,
     toAgent: Agent,
@@ -1066,9 +1008,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     signal?: AbortSignal,
   ): Promise<boolean> {
     const requestId = randomUUID();
-    // T042 Account layer: a cross-account hop must name both accounts and
-    // the content being shared, so the approval is informed consent, not a
-    // generic "ask" that happens to also cover this case.
+    // Cross-account consent must identify both accounts and the content being shared.
     let summary = `@${fromAgent.alias} wants to delegate to @${toAgent.alias}: ${taskDescription}`;
     if (fromAgent.accountId !== toAgent.accountId) {
       const [fromAccount, toAccount] = await Promise.all([
@@ -1091,8 +1031,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       await vscode.commands.executeCommand('orpheus.openChat');
     } catch {
-      /* best-effort reveal only: the webview is already open in practice,
-         since delegation is always triggered from inside it. */
+      // Approval can still be shown if revealing the chat fails.
     }
     if (!vscode.workspace.isTrusted || this.cancellationRequested || signal?.aborted) return false;
     const promise = this.approvalRegistry.register(approval);
@@ -1112,6 +1051,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   async showSettings(): Promise<void> {
     const picked = await vscode.window.showQuickPick(
       [
+        { label: 'Settings', command: 'orpheus.manageAgents', args: ['settings'] },
         { label: 'Configure Agent', command: 'orpheus.configureAgent' },
         { label: 'Delegate Task', command: 'orpheus.delegateTask' },
         { label: 'Sign in with ChatGPT', command: 'orpheus.signIn' },
@@ -1119,6 +1059,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ],
       { placeHolder: 'Orpheus settings' },
     );
-    if (picked) await vscode.commands.executeCommand(picked.command);
+    if (picked) await vscode.commands.executeCommand(picked.command, ...(picked.args ?? []));
   }
 }

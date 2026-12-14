@@ -7,7 +7,6 @@ export interface ManagementHtmlOptions {
   initialSection?: ManagementSection;
 }
 
-/** Pure HTML-string builder: no vscode import, same shape as chatWebviewHtml.ts. */
 export function renderManagementHtml({
   cssUri,
   jsUri,
@@ -28,6 +27,7 @@ export function renderManagementHtml({
     <button class="tab" data-section="agents">Agents</button>
     <button class="tab" data-section="accounts">Accounts</button>
     <button class="tab" data-section="delegation">Delegation</button>
+    <button class="tab" data-section="settings">Settings</button>
   </nav>
   <div id="error" role="alert" hidden></div>
 
@@ -116,6 +116,18 @@ export function renderManagementHtml({
         <button type="button" id="delegation-cancel">Cancel</button>
       </div>
     </form>
+  </section>
+
+  <section id="section-settings" data-section="settings" hidden>
+    <label><input type="checkbox" id="setting-delegationEnabled" /> Allow agents to delegate tasks to other agents</label>
+    <div class="info-line">User-level only: a workspace or folder (including an untrusted repository) cannot override this setting.</div>
+    <label><input type="checkbox" id="setting-mcpDelegationEnabled" /> Use an experimental local MCP server for delegation instead of dynamic tools</label>
+    <div class="info-line">Off by default. A connected account picks up a change here the next time it reconnects, not immediately.</div>
+    <h3>Collaboration mechanism by account</h3>
+    <div id="settings-accounts-empty" class="empty-state" hidden>
+      <p>No accounts connected yet.</p>
+    </div>
+    <div id="settings-accounts"></div>
   </section>
 
   <script src="${jsUri}"></script>

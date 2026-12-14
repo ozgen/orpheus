@@ -27,7 +27,7 @@ test('session persists thread refs and history across a simulated restart', asyn
       timestamp: new Date().toISOString(),
     });
 
-    // Simulate a VS Code restart: fresh SessionStore instance over the same storage dir.
+    // Reopen storage to simulate an editor restart.
     const reopened = new SessionStore(storage);
     const session = await reopened.get('session-1');
     assert.ok(session);
