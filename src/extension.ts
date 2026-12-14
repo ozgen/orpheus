@@ -23,6 +23,7 @@ import { ManagementPanelProvider } from './ui/management/managementPanelProvider
  * longer covered by a direct unit test.
  */
 export function activate(context: vscode.ExtensionContext): void {
+  const output = vscode.window.createOutputChannel('Orpheus');
   const storage = new FileStorage(context.globalStorageUri.fsPath);
   // context.secrets is a vscode.SecretStorage, which returns Thenable (not
   // Promise) and carries extra members SecretStore doesn't need: this thin
@@ -56,6 +57,7 @@ export function activate(context: vscode.ExtensionContext): void {
         undefined,
         (request) => chatViewProvider.requestApproval(accountId, request),
         (call) => chatViewProvider.handleAgentToolCall(accountId, call),
+        (message) => output.appendLine(message),
       );
       const config = vscode.workspace.getConfiguration('orpheus');
       adapter.connectionTimeoutMs = config.get<number>('connectionTimeoutSeconds', 0) * 1000;
@@ -70,14 +72,21 @@ export function activate(context: vscode.ExtensionContext): void {
     sessions,
     (accountId) => codexAdapters.resolve(accountId),
     async (excludingAgentId) => {
-      const all = await agents.list();
+      const [all, accountList] = await Promise.all([agents.list(), accounts.list()]);
       // Discoverability lists every non-denied configured agent, not just
       // ones already connected: an authenticated-but-not-yet-connected
       // teammate is still a real, reachable teammate (it lazily connects on
       // first use, same as any direct turn) — a live-connection snapshot is
-      // not the right gate for "does this teammate exist."
+      // not the right gate for "does this teammate exist." An agent whose
+      // account was permanently removed (disconnect) is not reachable at
+      // all, though, so that one case is excluded.
       return all
-        .filter((a) => a.id !== excludingAgentId && a.delegationAuthorization !== 'deny')
+        .filter(
+          (a) =>
+            a.id !== excludingAgentId &&
+            a.delegationAuthorization !== 'deny' &&
+            accountList.some((account) => account.id === a.accountId),
+        )
         .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
     },
     (fromAgent, toAgent, taskDescription, sessionId, signal) =>
@@ -173,6 +182,8 @@ export function activate(context: vscode.ExtensionContext): void {
     buildSignInDeps,
     disconnectAccount: disconnectAccountFlow,
     onChange: () => chatViewProvider.refresh(),
+    clearAgentThreadRefs: (agentId) => sessions.clearThreadRefsForAgent(agentId),
+    log: (message) => output.appendLine(message),
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),
@@ -187,6 +198,7 @@ export function activate(context: vscode.ExtensionContext): void {
         orchestration.cancelAll();
         codexAdapters.disposeAll();
         chatViewProvider.rejectAllApprovals();
+        output.dispose();
       },
     },
     vscode.commands.registerCommand('orpheus.openChat', () =>

@@ -69,6 +69,30 @@ test('readQuota normalizes the primary rate-limit window', async () => {
   }
 });
 
+test('readQuota returns undefined (not a thrown error) when the server reports no primary window, and logs a diagnostic', async () => {
+  const logs: string[] = [];
+  const adapter = new CodexAdapter(
+    () => ({
+      command: process.execPath,
+      args: ['--experimental-strip-types', fixturePath],
+    }),
+    undefined,
+    undefined,
+    (message) => logs.push(message),
+  );
+  await adapter.connect({ accessToken: 'fake-access-token-no-primary' });
+  try {
+    const quota = await adapter.readQuota();
+    assert.equal(quota, undefined);
+    assert.ok(
+      logs.some((line) => line.includes('[quota]') && line.includes('primary=absent')),
+      `expected a quota diagnostic log, got: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
 test('resolvePermissionRequest rejects unknown approval IDs', async () => {
   const adapter = await createConnectedAdapter();
   try {

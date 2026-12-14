@@ -265,6 +265,13 @@ rl.on('line', (line) => {
       send({ id: req.id, result: { status: 'completed' } });
       break;
     case 'account/rateLimits/read':
+      // process.env.ACCESS_TOKEN lets a test simulate the real app-server
+      // returning no primary rate-limit window (e.g. a SIWC-token session),
+      // without disturbing the default populated-primary behavior above.
+      if (process.env.ACCESS_TOKEN === 'fake-access-token-no-primary') {
+        send({ id: req.id, result: { rateLimits: { primary: null } } });
+        break;
+      }
       send({
         id: req.id,
         result: {

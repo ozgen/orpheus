@@ -2,6 +2,36 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Fixed: orphaned agents after account disconnect were invisible/unusable, and quota fetch failures were silently swallowed: 2026-12-14
+
+### The regression (found during F5 testing)
+
+Disconnecting a ChatGPT account from the Management panel's Accounts tab left any agents still configured against that account looking untouched in the Agents tab (no status, no warning), yet they had actually become unusable: `disconnectAccountFlow` hard-deletes the `Account` record, and `AgentStore.update()` then refused to let the user even edit or reassign the orphaned agent, throwing "account does not exist." Separately, the Accounts tab's per-account quota ("· 42% used") never appeared even for a genuinely connected account, with no error shown and nothing logged anywhere — the extension had no output channel or logging mechanism at all.
+
+### Root cause
+
+1. **Orphaned agents**: `disconnectAccountFlow` (`src/extension.ts`) removes the `Account` record outright, but no code path ever re-pointed or flagged `Agent.accountId` values that referenced it. `managementPanelProvider.buildState()` listed every agent with no account-existence check, and `AgentStore.update()` unconditionally re-validated `agent.accountId` on every save — including when it hadn't changed — so an already-orphaned agent could never be edited or reassigned, only deleted.
+2. **Silent quota failures**: `managementPanelProvider.buildState()` fetched `readQuota()` inside a bare `try { } catch { quota = undefined; }` with no logging, and the webview simply omitted the "· N% used" suffix when `quota` was `undefined` — indistinguishable from "not attempted." There was no output channel anywhere in the codebase to diagnose whether `readQuota()` was throwing, or the real app-server was genuinely returning no `rateLimits.primary` (an open question already flagged in `docs/provider-capabilities.md` for the SIWC/ACCESS_TOKEN auth path Orpheus uses).
+
+### Fix
+
+- `AgentStore.update()` (`src/agents/agents.ts`) now only validates `accountId` when it is actually changing, so an orphaned agent's other fields remain editable and it can be explicitly reassigned to a real account.
+- `managementPanelProvider.buildState()` now computes a per-agent `status` (`active` / `accountDisconnected` / `accountRemoved`) and a per-account `quotaUnavailable` flag, both added to `AgentDetail`/`AccountDetail` (`managementProtocol.ts`). Orphaned agents are never hidden or auto-deleted — they stay listed, editable, and deletable, exactly as before, but now show "Account removed" (permanent) or "Needs reauthentication" (temporary — the account still exists, it just isn't live-connected right now) in the Agents tab (`media/management.js`).
+- `populateAccountOptions()` shows a synthetic "Account removed — reassign to continue" option for an orphaned agent's old account id, instead of silently substituting a different account.
+- Reassigning an agent's account now calls the new `SessionStore.clearThreadRefsForAgent()` (`src/sessions/sessions.ts`) so a conversation thread id opened against the old account's Codex process is never handed to the new account's adapter.
+- `TeammateLister` (`src/extension.ts`) now excludes agents whose account was permanently removed from delegation/teammate discoverability, matching the account-existence filter the chat picker (`chatViewProvider.ts`) already applied. Agents merely `accountDisconnected` are still discoverable/selectable — per the existing (and unchanged) principle that a live-connection snapshot is not an availability gate, only account existence is.
+- Added the extension's first `vscode.window.createOutputChannel('Orpheus')` (`src/extension.ts`), threaded into `CodexAdapter` (new optional constructor `log` parameter) and into `ManagementPanelProvider`'s deps. `CodexAdapter.readQuota()` now logs the response shape (`rateLimits` keys, whether `primary` is present) and any thrown error, instead of failing silently; `buildState()`'s catch logs the sanitized error message. No credentials or tokens are ever logged.
+- The Accounts tab now shows "· Usage unavailable" when a connected account's quota fetch was attempted but returned no data, instead of silently omitting the suffix as if nothing had been tried.
+- The `docs/provider-capabilities.md` open question (whether `account/rateLimits/read` returns a populated `primary` under the SIWC/ACCESS_TOKEN auth path) remains **unresolved** — this fix adds the logging needed to answer it against a live account, but that live verification was not performed in this change.
+
+### Tests added
+
+`tests/unit/agents/agents.test.ts`: editing a now-orphaned agent succeeds; reassigning it still validates the new account id; reassignment to a valid account succeeds. `tests/unit/sessions/sessions.test.ts`: `clearThreadRefsForAgent` removes only the targeted agent's thread ref, across all sessions. `tests/unit/ui/managementPanelProvider.test.ts`: `buildState()` tags agents `active`/`accountDisconnected`/`accountRemoved` correctly and never omits any of them; a `readQuota()` failure is surfaced as `quotaUnavailable` and logged, not silently dropped; editing and reassigning an orphaned agent via `updateAgent` works end-to-end, including `clearAgentThreadRefs` firing only on actual reassignment. `tests/integration/providers-codex/codexAdapter.test.ts` + `tests/fixtures/codex/fakeAppServer.ts`: a new fixture branch (keyed off a distinct `ACCESS_TOKEN`) simulates the server returning no `primary` window; `readQuota()` still returns `undefined` (not a thrown error) and logs the diagnostic. `tests/unit/extension/activation.test.ts`: updated its fake `vscode.window` to stub `createOutputChannel`.
+
+### Verification
+
+`npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check` all pass. `npm test`: **225 passed, 1 gated live-provider test skipped, 226 total**. No live model inference or real Codex app-server connection was exercised; the quota root cause still needs confirming against a real connected account using the new "Orpheus" output channel (View ▸ Output ▸ Orpheus).
+
 ## Fixed: delegation falsely reported "not available" for an authenticated, merely-disconnected account: 2026-12-14
 
 This section is the current source of truth for this fix and supersedes the "Consolidated F5 acceptance checklist" item about delegation below only insofar as it adds the regression check; the checklist itself still lives in the section right after this one.

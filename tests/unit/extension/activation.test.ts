@@ -28,6 +28,7 @@ test('bundled composition root registers sidebar and commands without connecting
           views.push(id);
           return disposable;
         },
+        createOutputChannel: () => ({ appendLine: () => {}, dispose: () => {} }),
       },
     },
   );

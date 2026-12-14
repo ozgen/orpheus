@@ -37,6 +37,25 @@ test('session persists thread refs and history across a simulated restart', asyn
   });
 });
 
+test('clearThreadRefsForAgent removes the ref from every session but leaves other agents untouched', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.create('session-2');
+    await sessions.setThreadRef('session-1', 'agent-1', 'thread-abc');
+    await sessions.setThreadRef('session-1', 'agent-2', 'thread-xyz');
+    await sessions.setThreadRef('session-2', 'agent-1', 'thread-def');
+
+    await sessions.clearThreadRefsForAgent('agent-1');
+
+    const session1 = await sessions.get('session-1');
+    const session2 = await sessions.get('session-2');
+    assert.equal(session1?.providerThreadRefs['agent-1'], undefined);
+    assert.equal(session1?.providerThreadRefs['agent-2'], 'thread-xyz');
+    assert.equal(session2?.providerThreadRefs['agent-1'], undefined);
+  });
+});
+
 test('getThreadRef throws for an unknown session', async () => {
   await withTempStorage(async (storage) => {
     const sessions = new SessionStore(storage);

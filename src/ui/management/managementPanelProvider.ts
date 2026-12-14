@@ -27,6 +27,10 @@ export interface ManagementPanelDeps {
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
   onChange: () => Promise<void>;
+  /** Clears any stale provider thread reference left over from the agent's previous account. */
+  clearAgentThreadRefs: (agentId: string) => Promise<void>;
+  /** Diagnostic-only output channel sink; never used for control flow. */
+  log?: (message: string) => void;
   /** The active chat session's read-only context, for the Delegation tab. */
   getDelegationContext: () => Promise<DelegationContext>;
   /** Read-only preview reusing Orchestration's own T042 checks; never a substitute for them. */
@@ -111,11 +115,15 @@ export class ManagementPanelProvider {
         this.post({ type: 'agentSaved' });
         await this.afterChange();
         return;
-      case 'updateAgent':
+      case 'updateAgent': {
+        const previous = await this.deps.agents.get(message.agent.id);
         await this.deps.agents.update(message.agent as Agent);
+        if (previous && previous.accountId !== message.agent.accountId)
+          await this.deps.clearAgentThreadRefs(message.agent.id);
         this.post({ type: 'agentSaved' });
         await this.afterChange();
         return;
+      }
       case 'duplicateAgent':
         await this.duplicateAgent(message.id);
         await this.afterChange();
@@ -286,12 +294,17 @@ export class ManagementPanelProvider {
       accounts.map(async (account) => {
         const connected = this.deps.codexAdapters.isConnected(account.id);
         let quota: { usedPercent: number; resetsAt: number } | undefined;
+        let quotaUnavailable = false;
         if (connected) {
           try {
             const info = await this.deps.codexAdapters.resolve(account.id).readQuota?.();
             if (info) quota = { usedPercent: info.usedPercent, resetsAt: info.resetsAt };
-          } catch {
-            quota = undefined;
+            else quotaUnavailable = true;
+          } catch (error) {
+            quotaUnavailable = true;
+            this.deps.log?.(
+              `[quota] readQuota failed for account ${account.id}: ${error instanceof Error ? error.message : String(error)}`,
+            );
           }
         }
         return {
@@ -301,25 +314,35 @@ export class ManagementPanelProvider {
           connected,
           agentCount: agents.filter((a) => a.accountId === account.id).length,
           quota,
+          quotaUnavailable,
         };
       }),
     );
-    const agentDetails: AgentDetail[] = agents.map((agent) => ({
-      id: agent.id,
-      alias: agent.alias,
-      displayName: agent.displayName,
-      role: agent.role,
-      accountId: agent.accountId,
-      provider: 'codex',
-      instructions: agent.instructions,
-      model: agent.model,
-      reasoningEffort: agent.reasoningEffort,
-      permissionMode: agent.permissionMode,
-      approvalPolicy: agent.approvalPolicy,
-      networkAccess: agent.networkAccess,
-      executionTimeoutSeconds: agent.executionTimeoutSeconds,
-      delegationAuthorization: agent.delegationAuthorization,
-    }));
+    const agentDetails: AgentDetail[] = agents.map((agent) => {
+      const account = accounts.find((a) => a.id === agent.accountId);
+      const status: AgentDetail['status'] = !account
+        ? 'accountRemoved'
+        : this.deps.codexAdapters.isConnected(agent.accountId)
+          ? 'active'
+          : 'accountDisconnected';
+      return {
+        id: agent.id,
+        alias: agent.alias,
+        displayName: agent.displayName,
+        role: agent.role,
+        accountId: agent.accountId,
+        provider: 'codex',
+        instructions: agent.instructions,
+        model: agent.model,
+        reasoningEffort: agent.reasoningEffort,
+        permissionMode: agent.permissionMode,
+        approvalPolicy: agent.approvalPolicy,
+        networkAccess: agent.networkAccess,
+        executionTimeoutSeconds: agent.executionTimeoutSeconds,
+        delegationAuthorization: agent.delegationAuthorization,
+        status,
+      };
+    });
     return {
       accounts: accountDetails,
       agents: agentDetails,

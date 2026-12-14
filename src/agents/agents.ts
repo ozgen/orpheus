@@ -32,11 +32,17 @@ export class AgentStore {
     this.validateTimeout(agent);
     const existing = await this.get(agent.id);
     if (!existing) throw new Error(`Unknown agent: ${agent.id}`);
-    const account = await this.accounts.get(agent.accountId);
-    if (!account) {
-      throw new Error(
-        `Cannot update agent "${agent.alias}": account ${agent.accountId} does not exist`,
-      );
+    // Only validate the account when it's actually changing: an agent whose
+    // account was already removed (disconnect hard-deletes the Account
+    // record) must stay editable — e.g. to fix instructions, or to reassign
+    // it to a real account below — rather than being permanently locked out.
+    if (agent.accountId !== existing.accountId) {
+      const account = await this.accounts.get(agent.accountId);
+      if (!account) {
+        throw new Error(
+          `Cannot update agent "${agent.alias}": account ${agent.accountId} does not exist`,
+        );
+      }
     }
     const all = await this.list();
     if (all.some((a) => a.id !== agent.id && a.alias === agent.alias)) {

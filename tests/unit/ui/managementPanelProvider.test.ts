@@ -311,6 +311,193 @@ test('submitDelegation surfaces a failed delegation as delegationSubmitResult.er
   }
 });
 
+test('buildState tags agents with accountRemoved/accountDisconnected/active and never hides them', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    await accounts.create({ id: 'live', label: 'Live', provider: 'codex', credentialHandle: {} });
+    await accounts.create({
+      id: 'stale',
+      label: 'Stale',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'removed',
+      label: 'Removed',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await agents.create({ id: 'a-active', alias: 'active', accountId: 'live', provider: 'codex' });
+    await agents.create({
+      id: 'a-disc',
+      alias: 'disconnected',
+      accountId: 'stale',
+      provider: 'codex',
+    });
+    await agents.create({
+      id: 'a-orphan',
+      alias: 'orphan',
+      accountId: 'removed',
+      provider: 'codex',
+    });
+    // Mirrors the real disconnect flow: the account is deleted AFTER the
+    // agent already exists, leaving the agent orphaned.
+    await accounts.remove('removed');
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: { isConnected: (id: string) => id === 'live' },
+      onChange: async () => {},
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'ready' });
+    const state = messages.at(-1);
+    assert.equal(state?.type, 'state');
+    if (state?.type === 'state') {
+      const byAlias = Object.fromEntries(state.state.agents.map((a) => [a.alias, a.status]));
+      assert.equal(byAlias.active, 'active');
+      assert.equal(byAlias.disconnected, 'accountDisconnected');
+      assert.equal(byAlias.orphan, 'accountRemoved');
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildState marks a connected account quotaUnavailable (not silently blank) when readQuota throws, and logs it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    await accounts.create({
+      id: 'acc-1',
+      label: 'Primary',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    const logs: string[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => true,
+        resolve: () => ({ readQuota: async () => Promise.reject(new Error('boom')) }),
+      },
+      onChange: async () => {},
+      clearAgentThreadRefs: async () => {},
+      log: (message: string) => logs.push(message),
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'ready' });
+    const state = messages.at(-1);
+    assert.equal(state?.type, 'state');
+    if (state?.type === 'state') {
+      const account = state.state.accounts.find((a) => a.id === 'acc-1');
+      assert.equal(account?.quota, undefined);
+      assert.equal(account?.quotaUnavailable, true);
+    }
+    assert.ok(logs.some((line) => line.includes('boom')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('updateAgent on an orphaned agent succeeds, and reassigning its account clears stale thread refs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    await accounts.create({ id: 'new-acc', label: 'New', provider: 'codex', credentialHandle: {} });
+    await accounts.create({
+      id: 'removed',
+      label: 'Removed',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'a-orphan',
+      alias: 'orphan',
+      accountId: 'removed',
+      provider: 'codex',
+    });
+    await accounts.remove('removed');
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    const cleared: string[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: { isConnected: () => false },
+      onChange: async () => {},
+      clearAgentThreadRefs: async (agentId: string) => {
+        cleared.push(agentId);
+      },
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({}),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+
+    const orphan = await agents.get('a-orphan');
+    assert.ok(orphan);
+    await host.handleMessage({
+      type: 'updateAgent',
+      agent: { ...orphan, instructions: 'Edited while orphaned' },
+    });
+    assert.equal((await agents.get('a-orphan'))?.instructions, 'Edited while orphaned');
+    assert.deepEqual(cleared, []);
+
+    await host.handleMessage({
+      type: 'updateAgent',
+      agent: { ...orphan, instructions: 'Edited while orphaned', accountId: 'new-acc' },
+    });
+    assert.equal((await agents.get('a-orphan'))?.accountId, 'new-acc');
+    assert.deepEqual(cleared, ['a-orphan']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('show("delegation") on an already-open panel posts showSection instead of only revealing', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
   try {

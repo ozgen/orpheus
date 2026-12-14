@@ -8,6 +8,14 @@ import type { DelegationPreview } from '../../orchestration/orchestration.ts';
 
 export type ManagementSection = 'agents' | 'accounts' | 'delegation';
 
+/**
+ * 'accountRemoved': the agent's account record no longer exists (disconnect
+ * hard-deletes it) — permanent until reassigned to a different account.
+ * 'accountDisconnected': the account still exists but isn't live-connected
+ * right now — temporary, not a reason to treat the agent as unusable.
+ */
+export type AgentStatus = 'active' | 'accountDisconnected' | 'accountRemoved';
+
 export interface AgentDetail {
   executionTimeoutSeconds?: number;
   id: string;
@@ -23,6 +31,8 @@ export interface AgentDetail {
   approvalPolicy?: ApprovalPolicy;
   networkAccess?: boolean;
   delegationAuthorization?: DelegationAuthorization;
+  /** Server-computed; absent on a createAgent/updateAgent message sent FROM the webview, always present in buildState()'s output TO it. */
+  status?: AgentStatus;
 }
 
 export interface AccountDetail {
@@ -32,6 +42,8 @@ export interface AccountDetail {
   connected: boolean;
   agentCount: number;
   quota?: { usedPercent: number; resetsAt: number };
+  /** True when connected and a quota fetch was attempted but returned no usable data. */
+  quotaUnavailable?: boolean;
 }
 
 export interface DelegationContext {

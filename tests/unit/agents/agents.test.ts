@@ -140,6 +140,84 @@ test('agents.update rejects an unknown agent id', async () => {
   });
 });
 
+test('agents.update allows editing an agent whose account was already removed', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+    await accounts.remove('acc-1');
+
+    await agents.update({
+      id: 'agent-1',
+      alias: 'cox',
+      accountId: 'acc-1',
+      provider: 'codex',
+      instructions: 'Updated after account removal',
+    });
+
+    const updated = await agents.get('agent-1');
+    assert.equal(updated?.instructions, 'Updated after account removal');
+  });
+});
+
+test('agents.update still validates the new account id when reassigning', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+    await accounts.remove('acc-1');
+
+    await assert.rejects(
+      () =>
+        agents.update({
+          id: 'agent-1',
+          alias: 'cox',
+          accountId: 'does-not-exist',
+          provider: 'codex',
+        }),
+      /does not exist/,
+    );
+  });
+});
+
+test('agents.update reassigns an orphaned agent to a valid account', async () => {
+  await withTempStorage(async (storage) => {
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'acc-2',
+      provider: 'codex',
+      label: 'Secondary',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({ id: 'agent-1', alias: 'cox', accountId: 'acc-1', provider: 'codex' });
+    await accounts.remove('acc-1');
+
+    await agents.update({ id: 'agent-1', alias: 'cox', accountId: 'acc-2', provider: 'codex' });
+
+    const updated = await agents.get('agent-1');
+    assert.equal(updated?.accountId, 'acc-2');
+  });
+});
+
 test('agents.remove deletes the agent', async () => {
   await withTempStorage(async (storage) => {
     const accounts = new AccountStore(storage);

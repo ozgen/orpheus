@@ -41,6 +41,17 @@ export class SessionStore {
     });
   }
 
+  /** Called when an agent is reassigned to a different account, so a stale thread reference from the old account's provider is never reused. */
+  async clearThreadRefsForAgent(agentId: string): Promise<void> {
+    for (const session of await this.list()) {
+      if (agentId in session.providerThreadRefs) {
+        await this.mutate(session.id, (s) => {
+          delete s.providerThreadRefs[agentId];
+        });
+      }
+    }
+  }
+
   async appendHistory(sessionId: string, entry: SessionHistoryEntry): Promise<void> {
     await this.mutate(sessionId, (session) => {
       session.history.push(entry);

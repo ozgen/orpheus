@@ -166,15 +166,20 @@ export class CodexAdapter implements ProviderAdapter {
   /** Last team-roster text actually sent per thread, to avoid resending additionalContext every turn when it hasn't changed. */
   private readonly lastSentTeammatesContext = new Map<string, string>();
 
+  /** Diagnostic-only output sink; never used for control flow. */
+  private readonly log: (message: string) => void;
+
   constructor(
     resolveProcessSpec?: () => CodexProcessSpec,
     approve: (request: CodexApproval) => Promise<boolean | string> = async () => false,
     onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>,
+    log: (message: string) => void = () => {},
   ) {
     this.requiresIsolatedHome = resolveProcessSpec === undefined;
     this.resolveProcessSpec = resolveProcessSpec ?? defaultProcessSpec;
     this.approve = approve;
     this.onToolCall = onToolCall;
+    this.log = log;
   }
 
   async connect(accountHandle: unknown): Promise<void> {
@@ -534,10 +539,21 @@ export class CodexAdapter implements ProviderAdapter {
     await this.requireClient().request('thread/compact/start', { threadId: threadRef });
   }
   async readQuota(): Promise<QuotaInfo | undefined> {
-    const result = await this.requireClient().request<{
-      rateLimits: { primary: { usedPercent: number; resetsAt: number } | null };
-    }>('account/rateLimits/read', {});
+    let result: { rateLimits: { primary: { usedPercent: number; resetsAt: number } | null } };
+    try {
+      result = await this.requireClient().request<{
+        rateLimits: { primary: { usedPercent: number; resetsAt: number } | null };
+      }>('account/rateLimits/read', {});
+    } catch (error) {
+      this.log(
+        `[quota] account/rateLimits/read request failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
     const primary = result.rateLimits.primary;
+    this.log(
+      `[quota] account/rateLimits/read responded: rateLimits keys=${Object.keys(result.rateLimits).join(',')}, primary=${primary ? 'present' : 'absent'}`,
+    );
     return primary
       ? { usedPercent: primary.usedPercent, resetsAt: primary.resetsAt, raw: result }
       : undefined;

@@ -28,7 +28,13 @@
 
   // --- Agents ---------------------------------------------------------
   function accountLabel(accountId) {
-    return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Unknown account';
+    return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Account removed';
+  }
+
+  function agentStatusLabel(status) {
+    if (status === 'accountRemoved') return 'Account removed';
+    if (status === 'accountDisconnected') return 'Needs reauthentication';
+    return '';
   }
 
   function renderAgentsList() {
@@ -48,7 +54,8 @@
         : `@${agent.alias}`;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}`;
+      const statusLabel = agentStatusLabel(agent.status);
+      subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}${statusLabel ? ` · ${statusLabel}` : ''}`;
       meta.append(title, subtitle);
 
       const actions = document.createElement('div');
@@ -78,7 +85,7 @@
     }
   }
 
-  function populateAccountOptions() {
+  function populateAccountOptions(agent) {
     const select = byId('agent-accountId');
     const previous = select.value;
     select.replaceChildren();
@@ -88,7 +95,17 @@
       option.textContent = account.label;
       select.appendChild(option);
     }
-    if (currentState.accounts.some((a) => a.id === previous)) select.value = previous;
+    // An orphaned agent's old accountId won't be in currentState.accounts:
+    // show it as its own clearly-labeled option instead of silently
+    // substituting a different (wrong) account.
+    if (agent?.accountId && !currentState.accounts.some((a) => a.id === agent.accountId)) {
+      const removed = document.createElement('option');
+      removed.value = agent.accountId;
+      removed.textContent = 'Account removed — reassign to continue';
+      select.appendChild(removed);
+    }
+    if (currentState.accounts.some((a) => a.id === previous) || previous === agent?.accountId)
+      select.value = previous;
   }
 
   function populateModelOptions(accountId, selectedModel, selectedEffort) {
@@ -125,7 +142,7 @@
     byId('agent-executionTimeoutSeconds').value = agent?.executionTimeoutSeconds ?? '';
     byId('agent-networkAccess').checked = Boolean(agent?.networkAccess);
     byId('agent-delegationAuthorization').value = agent?.delegationAuthorization || '';
-    populateAccountOptions();
+    populateAccountOptions(agent);
     byId('agent-accountId').value = agent?.accountId || currentState.accounts[0]?.id || '';
     populateModelOptions(byId('agent-accountId').value, agent?.model, agent?.reasoningEffort);
     byId('agent-duplicate').hidden = !agent;
@@ -204,7 +221,11 @@
       title.textContent = account.label;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      const quota = account.quota ? ` · ${Math.round(account.quota.usedPercent)}% used` : '';
+      const quota = account.quota
+        ? ` · ${Math.round(account.quota.usedPercent)}% used`
+        : account.quotaUnavailable
+          ? ' · Usage unavailable'
+          : '';
       subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)${quota}`;
       meta.append(title, subtitle);
 
@@ -253,12 +274,15 @@
   function populateDelegationAgentOptions() {
     const fromSelect = byId('delegation-fromAlias');
     const toSelect = byId('delegation-toAlias');
+    // Agents whose account was permanently removed can never execute a
+    // delegated task; don't offer them as delegation targets/sources.
+    const selectable = currentState.agents.filter((a) => a.status !== 'accountRemoved');
     const previousFrom = fromSelect.value;
     fromSelect.replaceChildren();
-    for (const agent of currentState.agents) {
+    for (const agent of selectable) {
       fromSelect.appendChild(new Option(agentLabel(agent), agent.alias));
     }
-    if (currentState.agents.some((a) => a.alias === previousFrom)) fromSelect.value = previousFrom;
+    if (selectable.some((a) => a.alias === previousFrom)) fromSelect.value = previousFrom;
 
     const context = currentState.delegationContext;
     if (context && delegationDefaultsAppliedFor !== context.sessionId) {
@@ -268,11 +292,11 @@
 
     const previousTo = toSelect.value;
     toSelect.replaceChildren();
-    for (const agent of currentState.agents) {
+    for (const agent of selectable) {
       if (agent.alias === fromSelect.value) continue;
       toSelect.appendChild(new Option(agentLabel(agent), agent.alias));
     }
-    if (currentState.agents.some((a) => a.alias === previousTo && a.alias !== fromSelect.value))
+    if (selectable.some((a) => a.alias === previousTo && a.alias !== fromSelect.value))
       toSelect.value = previousTo;
   }
 
