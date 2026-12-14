@@ -71,13 +71,13 @@ export function activate(context: vscode.ExtensionContext): void {
     (accountId) => codexAdapters.resolve(accountId),
     async (excludingAgentId) => {
       const all = await agents.list();
+      // Discoverability lists every non-denied configured agent, not just
+      // ones already connected: an authenticated-but-not-yet-connected
+      // teammate is still a real, reachable teammate (it lazily connects on
+      // first use, same as any direct turn) — a live-connection snapshot is
+      // not the right gate for "does this teammate exist."
       return all
-        .filter(
-          (a) =>
-            a.id !== excludingAgentId &&
-            a.delegationAuthorization !== 'deny' &&
-            codexAdapters.isConnected(a.accountId),
-        )
+        .filter((a) => a.id !== excludingAgentId && a.delegationAuthorization !== 'deny')
         .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
     },
     (fromAgent, toAgent, taskDescription, sessionId, signal) =>
@@ -120,6 +120,19 @@ export function activate(context: vscode.ExtensionContext): void {
       delegationEnabled: () =>
         vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true),
     },
+    // T042 Provider layer: an actual lazy-connect attempt (reusing the exact
+    // mechanism a direct turn's `prepare` hook already uses above), never a
+    // snapshot of "already connected" — see orchestration.ts's
+    // ProviderAvailabilityCheck doc comment for why that distinction matters.
+    async (agent) => {
+      try {
+        await codexAdapters.ensureConnected(agent.accountId);
+        return { available: true };
+      } catch (error) {
+        return { available: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    // Non-authoritative display hint only (e.g. the Delegation tab's preview), never a gate.
     (agent) => codexAdapters.isConnected(agent.accountId),
   );
 

@@ -73,6 +73,7 @@ export type WebviewMessage =
   | { type: 'submitPrompt'; agentAlias: string; text: string }
   | { type: 'cancel'; agentAlias: string }
   | { type: 'retryTask'; sessionId: string; taskId: string }
+  | { type: 'composerAgentSelected'; agentAlias: string }
   | { type: 'requestSignIn' }
   | { type: 'configureAgent' }
   | { type: 'resolveApproval'; requestId: string; decision: string }

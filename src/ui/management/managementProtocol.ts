@@ -48,6 +48,10 @@ export interface ManagementRenderState {
   error?: string;
   delegationContext?: DelegationContext;
   delegationPreview?: DelegationPreview | { error: string };
+  /** Echoes the `previewDelegation` message's `token`: lets the client discard an out-of-order stale response. */
+  delegationPreviewToken?: number;
+  /** Ack for a `submitDelegation` message; never a substitute for the chat view's own result display. */
+  delegationSubmitResult?: { ok: boolean; error?: string };
 }
 
 export type ManagementHostMessage =
@@ -66,5 +70,17 @@ export type ManagementWebviewMessage =
   | { type: 'reauthenticateAccount'; id: string }
   | { type: 'disconnectAccount'; id: string }
   | { type: 'loadModels'; accountId: string }
-  | { type: 'previewDelegation'; fromAlias: string; toAlias: string }
-  | { type: 'submitDelegation'; fromAlias: string; toAlias: string; task: string };
+  | {
+      type: 'previewDelegation';
+      sessionId: string;
+      fromAlias: string;
+      toAlias: string;
+      token: number;
+    }
+  | {
+      type: 'submitDelegation';
+      sessionId: string;
+      fromAlias: string;
+      toAlias: string;
+      task: string;
+    };

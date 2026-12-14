@@ -68,6 +68,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly approvalRegistry = new ApprovalRegistry();
   /** 'history' shows the in-webview conversation list in place of the active chat. */
   private renderView: 'chat' | 'history' = 'chat';
+  /** The composer's actual currently-selected agent per session, reported by the webview; never guessed. */
+  private readonly composerSelections = new Map<string, string>();
 
   constructor(
     extensionUri: vscode.Uri,
@@ -239,6 +241,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'retryTask':
         if (typeof message.sessionId === 'string' && typeof message.taskId === 'string')
           await this.retryTask(message.sessionId, message.taskId);
+        return;
+      case 'composerAgentSelected':
+        if (typeof message.agentAlias === 'string')
+          this.composerSelections.set(this.sessionId, message.agentAlias);
         return;
       case 'requestSignIn':
         await vscode.commands.executeCommand('orpheus.signIn');
@@ -950,9 +956,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /**
    * For the management page's Delegation tab: read-only context, never
-   * mutates. `defaultFromAlias` is derived from the session's most recent
-   * history entry (there is no existing "currently selected composer
-   * agent" state on the host side to read from instead).
+   * mutates. `defaultFromAlias` prefers the composer's actual reported
+   * selection for this session (`composerAgentSelected`); only when the
+   * webview never reported one (e.g. this session was never opened in the
+   * chat view) does it fall back to the session's most recent history entry.
    */
   async getDelegationContext(): Promise<{
     sessionId: string;
@@ -965,8 +972,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const lastAgentId = [...(session?.history ?? [])]
       .reverse()
       .find((h) => h.role === 'user')?.agentId;
+    const historyDerivedAlias = state.agents.find((a) => a.id === lastAgentId)?.alias;
+    const composerAlias = this.composerSelections.get(this.sessionId);
     const defaultFromAlias =
-      state.agents.find((a) => a.id === lastAgentId)?.alias ?? state.agents[0]?.alias;
+      (composerAlias && state.agents.some((a) => a.alias === composerAlias)
+        ? composerAlias
+        : undefined) ??
+      historyDerivedAlias ??
+      state.agents[0]?.alias;
     return {
       sessionId: this.sessionId,
       workspaceLabel: state.workspaceLabel,
@@ -985,19 +998,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     fromAlias: string,
     toAlias: string,
     taskDescription: string,
-  ): Promise<void> {
-    await this.runDelegation(fromAlias, toAlias, taskDescription);
+  ): Promise<{ error?: string }> {
+    return this.runDelegation(fromAlias, toAlias, taskDescription);
   }
 
   private async runDelegation(
     fromAlias: string,
     toAlias: string,
     taskDescription: string,
-  ): Promise<void> {
-    if (this.busy) return;
+  ): Promise<{ error?: string }> {
+    if (this.busy) return { error: 'This conversation is currently busy' };
     if (!vscode.workspace.isTrusted) {
       await this.postError('Trust this workspace before running Codex');
-      return;
+      return { error: 'Trust this workspace before running Codex' };
     }
     this.busy = true;
     this.cancellationRequested = false;
@@ -1025,10 +1038,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.streamState = state;
         this.post({ type: 'state', state });
       }
+      return {};
     } catch (err) {
       this.busy = false;
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
-      return;
+      const message = (err as Error).message;
+      this.streamState = { ...(await this.buildBaseState()), error: message };
+      return { error: message };
     } finally {
       this.busy = false;
       this.activeAlias = undefined;

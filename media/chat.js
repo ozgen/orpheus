@@ -33,6 +33,16 @@
   function save() {
     vscode.setState({ draft: promptEl.value, agent: agentSelect.value });
   }
+
+  // Reported to the host so the management page's Delegation tab can default
+  // to the agent actually selected here, rather than guessing from history.
+  let lastSentComposerAlias;
+  function notifyComposerSelection() {
+    if (agentSelect.value && agentSelect.value !== lastSentComposerAlias) {
+      lastSentComposerAlias = agentSelect.value;
+      vscode.postMessage({ type: 'composerAgentSelected', agentAlias: agentSelect.value });
+    }
+  }
   function permissionLabel(agent) {
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
     const mode =
@@ -639,6 +649,7 @@
       agentSelect.appendChild(option);
     }
     if (currentState.agents.some((a) => a.alias === selected)) agentSelect.value = selected;
+    notifyComposerSelection();
     renderSelection();
     const hasConversation =
       currentState.history.length > 0 ||
@@ -683,6 +694,7 @@
   });
   agentSelect.addEventListener('change', () => {
     save();
+    notifyComposerSelection();
     renderSelection();
   });
 

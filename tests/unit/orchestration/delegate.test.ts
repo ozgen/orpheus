@@ -215,30 +215,125 @@ test('T042 Global layer: delegationEnabled=false rejects delegation without touc
   }
 });
 
-test('T042 Provider layer: delegation is rejected when the receiving agent is not provider-available, identically for the centralized check used by every caller', async () => {
+test('T042 Provider layer: a connection failure surfaces the actual reason, not a generic "not available" message', async () => {
   const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
   try {
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
     const adapter = createFakeCodexAdapter();
-    let approvalCalls = 0;
     const orchestration = new Orchestration(
       agents,
       sessions,
       () => adapter,
       async () => [],
-      async () => {
-        approvalCalls += 1;
-        return true;
-      },
+      async () => true,
       {},
-      () => false,
+      async () => ({ available: false, reason: 'No stored Codex credentials for account acc-1' }),
     );
 
     await assert.rejects(async () => {
       for await (const _e of orchestration.delegate('session-1', 'coder', 'reviewer', 'task')) {
         // should throw before yielding
       }
-    }, /not available/);
-    assert.equal(approvalCalls, 0);
+    }, /No stored Codex credentials for account acc-1/);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Provider layer: delegation to an authenticated but not-yet-connected account succeeds (the restart-regression case) — isConnected is never used as a hard gate', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
+    const adapter = createFakeCodexAdapter();
+    let ensureConnectedCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      {},
+      // Simulates CodexAdapterRegistry.ensureConnected: succeeds by actually
+      // connecting, regardless of whether anything was connected before.
+      async () => {
+        ensureConnectedCalls += 1;
+        return { available: true };
+      },
+      // Simulates isConnected immediately after an extension restart: no
+      // live adapter cached yet for this account.
+      () => false,
+    );
+
+    const events = [];
+    for await (const event of orchestration.delegate('session-1', 'coder', 'reviewer', 'task')) {
+      events.push(event);
+    }
+    assert.ok(events.length > 0);
+    assert.equal(ensureConnectedCalls, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Provider layer: a genuinely denied receiving agent is rejected for its own policy, independent of connection state', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'deny' });
+  try {
+    const adapter = createFakeCodexAdapter();
+    let availabilityCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      {},
+      async () => {
+        availabilityCalls += 1;
+        return { available: true };
+      },
+    );
+
+    await assert.rejects(async () => {
+      for await (const _e of orchestration.delegate('session-1', 'coder', 'reviewer', 'task')) {
+        // should throw before yielding
+      }
+    }, /delegation authorization/);
+    // Denial is a policy decision, resolved before any connection is attempted.
+    assert.equal(availabilityCalls, 0);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Provider layer: previewDelegation stays read-only and unblocked when the account is merely disconnected — it never calls the connecting availability check', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
+    const adapter = createFakeCodexAdapter();
+    let availabilityCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      {},
+      async () => {
+        availabilityCalls += 1;
+        return { available: true };
+      },
+      () => false, // connectionHint: not connected right now
+    );
+
+    const preview = await orchestration.previewDelegation('session-1', 'coder', 'reviewer');
+    assert.ok(!('error' in preview));
+    if (!('error' in preview)) {
+      assert.equal(preview.decision, 'allow');
+      assert.equal(preview.providerConnected, false);
+    }
+    assert.equal(availabilityCalls, 0);
     assert.equal(adapter.calls.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });

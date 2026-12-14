@@ -15,10 +15,11 @@ import type { HostMessage } from '../../../src/ui/chatProtocol.ts';
 import type { WebviewMessage } from '../../../src/ui/chatProtocol.ts';
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 import type { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
+import type { ProviderAvailabilityCheck } from '../../../src/orchestration/orchestration.ts';
 
 const entry = fileURLToPath(new URL('../../../src/ui/chatViewProvider.ts', import.meta.url));
 
-async function setup(failConnection = true) {
+async function setup(failConnection = true, isProviderAvailable?: ProviderAvailabilityCheck) {
   const adapter = createFakeCodexAdapter();
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-host-'));
   const repo = join(dir, 'repo');
@@ -131,6 +132,7 @@ async function setup(failConnection = true) {
         return { cwd };
       },
     },
+    isProviderAvailable,
   );
   provider = new ChatViewProvider(
     {} as never,
@@ -167,6 +169,7 @@ async function setup(failConnection = true) {
     agents,
     provider,
     host,
+    registry,
     states,
     api,
     adapter,
@@ -583,6 +586,81 @@ test('getDelegationContext/previewDelegation/requestDelegation wrap buildBaseSta
     // Results stream into the SAME chat session's state, same as the
     // former QuickPick-driven runDelegation path.
     assert.equal(states.at(-1)?.sessionId, 'default');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('composerAgentSelected overrides the history-derived default and is scoped per session', async () => {
+  const { dir, host, provider, agents } = await setup(false);
+  try {
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      provider: 'codex',
+      accountId: 'account',
+    });
+
+    // History would otherwise suggest "coder" (the only agent to have sent a message).
+    await host.submitPrompt('coder', 'First message');
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'reviewer' });
+
+    const context = await provider.getDelegationContext();
+    assert.equal(context.defaultFromAlias, 'reviewer');
+
+    // A composer selection reported for an unknown alias is never trusted as a default.
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'no-such-alias' });
+    const contextAfterUnknown = await provider.getDelegationContext();
+    assert.equal(contextAfterUnknown.defaultFromAlias, 'coder');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('handleAgentToolCall (agent-initiated delegation) applies the same restart-regression fix as manual delegation: an authenticated but not-yet-connected teammate is not reported unavailable', async () => {
+  const { dir, host, provider, agents, sessions, adapter, registry } = await setup(
+    false,
+    async () => ({ available: true }),
+  );
+  try {
+    // The shared fixture's `ensureConnected` hardcodes a one-shot history
+    // assertion for the simple single-submit case; this test triggers a
+    // second turn (the delegated one), so it needs its own, unconditional stub.
+    (registry as unknown as { ensureConnected: () => Promise<typeof adapter> }).ensureConnected =
+      async () => adapter;
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      provider: 'codex',
+      accountId: 'account',
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('default');
+    await sessions.setThreadRef('default', 'reviewer', 'prior-thread');
+
+    let coderThreadRef: string | undefined;
+    const baseSubmit = adapter.submitPrompt;
+    adapter.submitPrompt = async (ref, prompt, options) => {
+      const result = await baseSubmit(ref, prompt, options);
+      if (!coderThreadRef) coderThreadRef = result.threadRef;
+      return result;
+    };
+    let outcome: unknown;
+    adapter.streamResponse = async function* (threadRef) {
+      if (threadRef === coderThreadRef) {
+        outcome = await provider.handleAgentToolCall('account', {
+          namespace: null,
+          tool: 'delegate_to_agent',
+          arguments: { alias: 'reviewer', task: 'Review the diff' },
+          threadId: threadRef,
+        });
+      }
+      yield { type: 'delta', text: 'ok' };
+      yield { type: 'done' };
+    };
+
+    await host.submitPrompt('coder', 'Start');
+    assert.equal((outcome as { success: boolean }).success, true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

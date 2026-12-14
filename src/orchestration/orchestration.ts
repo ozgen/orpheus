@@ -19,8 +19,24 @@ import { evaluateDelegatedAction, type PermissionDecision } from '../permissions
 
 export type AdapterResolver = (accountId: string) => ProviderAdapter;
 export type TeammateLister = (excludingAgentId: string) => Promise<TeammateInfo[]>;
-/** Provider connectivity/capability check (T042 Provider layer): distinct from delegationAuthorization (layer 7). */
-export type ProviderAvailabilityCheck = (agent: Agent) => boolean;
+/**
+ * T042 Provider layer: an actual, lazy connection attempt (reusing
+ * `CodexAdapterRegistry.ensureConnected`), never a snapshot of "already
+ * connected right now" — an authenticated account that simply hasn't been
+ * used yet must not be reported unavailable. Distinct from: account
+ * authentication (`AgentStore.validateBinding`, checked independently),
+ * provider capability (trivially satisfied today — Codex is the only
+ * provider and `submitPrompt`/`streamResponse` are always required core
+ * operations), quota availability (no quota-based gate exists anywhere in
+ * this codebase, intentionally — Phase 2/aspirational, not built here), and
+ * delegationAuthorization (layer 7, a receiving-agent policy, unrelated to
+ * connectivity).
+ */
+export type ProviderAvailabilityCheck = (
+  agent: Agent,
+) => Promise<{ available: true } | { available: false; reason: string }>;
+/** Non-authoritative, non-connecting display hint only (e.g. for a read-only preview) — never a gate. */
+export type ProviderConnectionHint = (agent: Agent) => boolean;
 export type DelegationApprover = (
   fromAgent: Agent,
   toAgent: Agent,
@@ -39,6 +55,8 @@ export interface DelegationPreview {
   crossAccount: boolean;
   alreadyParticipating: boolean;
   permissionCeiling: EffectivePermissions;
+  /** Informational only (from `ProviderConnectionHint`) — never gates `decision`; the real connection is lazy and happens at submit time. */
+  providerConnected: boolean;
 }
 
 export interface ExecutionHooks {
@@ -77,6 +95,7 @@ export class Orchestration {
   private readonly getAdapter: AdapterResolver;
   private readonly listAvailableTeammates: TeammateLister;
   private readonly isProviderAvailable: ProviderAvailabilityCheck;
+  private readonly connectionHint: ProviderConnectionHint;
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
   private readonly active = new Map<string, ActiveTask>();
@@ -88,7 +107,8 @@ export class Orchestration {
     listAvailableTeammates: TeammateLister,
     requestDelegationApproval: DelegationApprover = async () => false,
     hooks: ExecutionHooks = {},
-    isProviderAvailable: ProviderAvailabilityCheck = () => true,
+    isProviderAvailable: ProviderAvailabilityCheck = async () => ({ available: true }),
+    connectionHint: ProviderConnectionHint = () => true,
   ) {
     this.agents = agents;
     this.sessions = sessions;
@@ -97,6 +117,7 @@ export class Orchestration {
     this.requestDelegationApproval = requestDelegationApproval;
     this.hooks = hooks;
     this.isProviderAvailable = isProviderAvailable;
+    this.connectionHint = connectionHint;
   }
 
   async *handlePrompt(
@@ -110,23 +131,23 @@ export class Orchestration {
   }
 
   /**
-   * T042 layers evaluated together, Provider/Session/Account (5/4/3), given
-   * the receiving agent's own layer-7 policy as a starting point. Global (1),
+   * T042 layers evaluated together, Session/Account (4/3), given the
+   * receiving agent's own layer-7 policy as a starting point. Global (1),
    * Workspace (2) and Task (6) are checked/applied by `delegate`/`retry`
-   * themselves around this call; see permissions.ts's design comment for the
-   * full layer-to-enforcement-point map. Every step here only narrows:
+   * themselves around this call; Provider (5) is checked separately via
+   * `isProviderAvailable`, as an actual lazy-connect attempt made only at
+   * execution time (not here), never as a precondition for computing this
+   * decision — see permissions.ts's design comment for the full
+   * layer-to-enforcement-point map. Every step here only narrows:
    * `evaluateDelegatedAction`'s `deny` short-circuits first, then a
    * non-participating receiving agent floors to `ask`, then a cross-account
-   * hop floors an `allow` to `ask`. Throws (Provider) rather than returning
-   * `deny` for connectivity, since that failure is not a policy decision.
+   * hop floors an `allow` to `ask`.
    */
   private evaluateDelegationDecision(
     fromAgent: Agent,
     toAgent: Agent,
     session: Session,
   ): PermissionDecision {
-    if (!this.isProviderAvailable(toAgent))
-      throw new Error(`@${toAgent.alias} is not available for delegation right now`);
     let decision = evaluateDelegatedAction(toAgent);
     if (decision !== 'deny' && !session.participatingAgentIds.includes(toAgent.id))
       decision = 'ask';
@@ -196,6 +217,7 @@ export class Orchestration {
         crossAccount: fromAgent.accountId !== toAgent.accountId,
         alreadyParticipating: session.participatingAgentIds.includes(toAgent.id),
         permissionCeiling,
+        providerConnected: this.connectionHint(toAgent),
       };
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
@@ -245,6 +267,13 @@ export class Orchestration {
       if (!approved) throw new Error(`Delegation to @${toAlias} was denied`);
     }
     parent?.controller.signal.throwIfAborted();
+
+    // T042 Provider layer: an actual lazy-connect attempt, checked only now
+    // (after authorization is resolved, so a doomed-anyway request never
+    // pays for a connection) — never a snapshot of "already connected."
+    const availability = await this.isProviderAvailable(toAgent);
+    if (!availability.available)
+      throw new Error(`@${toAlias}'s provider could not be connected: ${availability.reason}`);
 
     const permissionCeiling = this.computeDelegationCeiling(
       fromAgent,
@@ -306,6 +335,11 @@ export class Orchestration {
         );
         if (!approved) throw new Error('Retry was denied');
       }
+      const availability = await this.isProviderAvailable(agent);
+      if (!availability.available)
+        throw new Error(
+          `@${agent.alias}'s provider could not be connected: ${availability.reason}`,
+        );
       const workspaceFree = !session.workspacePath;
       const currentEffective = effectiveAgentPermissions(
         agent,

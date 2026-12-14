@@ -2,6 +2,99 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Fixed: delegation falsely reported "not available" for an authenticated, merely-disconnected account: 2026-12-14
+
+This section is the current source of truth for this fix and supersedes the "Consolidated F5 acceptance checklist" item about delegation below only insofar as it adds the regression check; the checklist itself still lives in the section right after this one.
+
+### The regression (found during F5 testing)
+
+Both `@coder` and `@rev` were configured under the same ChatGPT account. After restarting the Extension Development Host (so Orpheus showed "Ready to connect" — no provider process connected yet), delegating to `@rev` failed immediately with `"@rev is not available for delegation right now"`, even though the account was fully authenticated and a **direct** message to `@rev` would have worked fine.
+
+### Root cause
+
+`Orchestration`'s T042 Provider-layer check (`isProviderAvailable`) was wired in `extension.ts` as `(agent) => codexAdapters.isConnected(agent.accountId)` — a synchronous snapshot of "is there already a live, cached adapter process for this account," never an actual connection attempt. `CodexAdapterRegistry.isConnected` only returns `true` once something has already called `ensureConnected`; right after a restart, nothing has, for any account. A **direct** turn (`handlePrompt` → `runTurn`) was never affected, because `runTurn`'s `prepare` hook already calls `codexAdapters.ensureConnected(agent.accountId)` — a real, lazy, awaited connection — before anything could be marked unavailable. But `Orchestration.delegate`/`retry` ran the synchronous `isProviderAvailable(toAgent)` as a hard pre-check, throwing before `runTurn` (and its lazy-connect) ever got a chance to run. An authenticated account that simply hadn't been used yet was misreported as unavailable, purely because of delegation's separate, overly-conservative pre-check. The same pattern affected `listAvailableTeammates`'s filter in `extension.ts`, which would have incorrectly omitted an authenticated-but-not-yet-connected teammate from the team-awareness roster shown to the model.
+
+### Fix (reuses `ensureConnected`; no redesign)
+
+- `Orchestration`'s `evaluateDelegationDecision` no longer performs any provider check — it's purely the Session/Account/Receiver-layer decision now (T042 layers 4/3/7).
+- `ProviderAvailabilityCheck` is now **async** and returns `{ available: true } | { available: false; reason: string }`. `delegate()`/`retry()`'s delegated-task branch await it — reusing `CodexAdapterRegistry.ensureConnected` exactly, wired in `extension.ts` — **after** the authorization decision/approval resolves (so a doomed-anyway request never pays for a connection), and throw the _actual_ `ensureConnected` failure reason (e.g. "No stored Codex credentials for account X," a real auth-refresh or process-spawn error) instead of the old generic sentence. This is both "specific, actionable errors" and "lazy provider connection establishment for delegated execution," using the exact same mechanism a direct turn already relied on.
+- A new, separate `ProviderConnectionHint` (the _old_ `isConnected` check, repurposed) is sync, informational-only, and never gates anything. `previewDelegation` uses it to add `providerConnected: boolean` to its result — shown in the Delegation tab as a plain note ("provider not yet connected — will connect automatically") when `false`, never as an error. The preview itself never calls the connecting check, so it stays fully read-only.
+- The Delegate button now also disables when `delegationPreview.decision === 'deny'` (definitively prohibited) — "not yet connected" is explicitly not definitive and does not disable it.
+- `listAvailableTeammates`'s filter in `extension.ts` dropped the `isConnected` condition entirely: discoverability lists every non-globally-denied configured agent, consistent with the already-established principle that discoverability is not an authorization/availability gate.
+- Five concepts are now explicitly distinguished (in `orchestration.ts`'s `ProviderAvailabilityCheck` doc comment): account authentication (`AgentStore.validateBinding`, unchanged, checked independently), provider connection state (this fix), provider capability (trivially satisfied — Codex is the only provider, `submitPrompt`/`streamResponse` are always-required core operations), quota availability (no quota-based gate exists anywhere, intentionally — Phase 2/aspirational, not built here), and delegation authorization (layer 7, unrelated to connectivity).
+- Manual delegation, agent-initiated delegation (`delegate_to_agent`), and retry all go through the same fixed `Orchestration.delegate`/`retry` — fixed once, centrally, for every caller; `chatViewProvider.ts`'s `handleAgentToolCall` needed no change of its own.
+
+### Tests added
+
+`tests/unit/orchestration/delegate.test.ts`: delegation to an authenticated-but-not-yet-connected account now succeeds (the restart-regression case, `isConnected` asserted never used as a gate); a connection failure surfaces its actual reason, not the old generic message; a genuinely denied receiving agent is still rejected for its own policy, independent of connection state, and without attempting a connection; `previewDelegation` stays read-only and unblocked when disconnected, and is asserted to never call the connecting check. `tests/unit/ui/chatViewProvider.test.ts`: the same restart-regression case through `handleAgentToolCall` (agent-initiated delegation), confirming the fix applies identically there with no separate logic.
+
+### Verification
+
+`npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check` all pass. `npm test`: **217 passed, 1 gated live-provider test skipped, 218 total**. `npm run package`: darwin-arm64 VSIX built successfully (139.63 MB). No live model inference was run.
+
+## Delegation-tab correctness fixes, T050/T051/T052 closed, consolidated F5 checklist: 2026-12-14
+
+This section is the current source of truth and supersedes every scattered "Manual F5 acceptance checklist" further below in this file; use **"Consolidated F5 acceptance checklist"** at the end of this section for what's actually still outstanding, not any older list.
+
+### Delegation tab: five correctness gaps fixed (no redesign)
+
+Found by review of the Delegation tab milestone just below. All fixed without touching `Orchestration`/`permissions.ts`/`agentPermissions.ts` — purely the UI-layer wiring around them:
+
+1. **Composer default was a guess, not the real selection.** `media/chat.js`'s `agentSelect` value is now reported to the host via a new `composerAgentSelected` message (on change, and once per render when it differs from what was last sent); `ChatViewProvider` tracks it per session and `getDelegationContext()` prefers it over the old history-derived guess, falling back to that guess only when no composer selection was ever reported for the session.
+2. **Preview/submit weren't bound to an explicit session id.** Both `previewDelegation` and `submitDelegation` webview messages now carry `sessionId` (sourced from `delegationContext.sessionId`); `ManagementPanelProvider` rejects a mismatch (the active conversation changed while the panel stayed open) with an explicit error instead of silently acting on the wrong session.
+3. **A stale preview response could overwrite a newer one.** The client now sends an incrementing `token` with each `previewDelegation` message; the host echoes it back as `delegationPreviewToken`; the client discards any reply whose token doesn't match the most recently sent one.
+4. **Task text was cleared optimistically on submit**, before knowing whether delegation actually started. `ChatViewProvider.runDelegation`/`requestDelegation` now return `{ error? }` (every existing early-return/catch path already had a message, it was just discarded); `ManagementPanelProvider` posts it back as `delegationSubmitResult: { ok, error? }`; the client only clears the task field on `ok: true`, otherwise keeps the text and shows the error.
+5. **Nothing stopped a duplicate submit.** A client-side `delegationSubmitting` flag disables the Delegate button synchronously on submit and only re-enables on the ack, closing the race where `delegationContext.busy` would lag an in-flight submission.
+
+Verified already-correct, no change needed: "all authorization boundaries are revalidated at execution time" — `submitDelegation` → `requestDelegation` → `runDelegation` → `Orchestration.delegate` always re-runs every T042 check from scratch; the submit message never carries the preview result, so there's no shortcut to bypass.
+
+New/updated tests: `tests/unit/ui/chatViewProvider.test.ts` (`composerAgentSelected` scoping), `tests/unit/ui/managementPanelProvider.test.ts` (stale-sessionId rejection for both messages, token echo, submit ack for both success and failure).
+
+### T050/T051/T052 closed for the Codex-only MVP
+
+- **T050** (provider-unavailable surfacing): reviewed every failure path (process exit, JSON-RPC rejection, connect/handshake rejection, protocol timeout) and every UI entry point that can trigger a turn (`submitPrompt`, `runDelegation`, `retryTask`, agent-initiated `delegate_to_agent`); all share one catch-and-display path, so no failure is ever silent or fabricated (FR-009). No per-cause message exists (not-installed vs. not-authenticated vs. crashed all surface as whatever `Error` the real failure produced) — FR-009 doesn't require that distinction, so this isn't a gap.
+- **T051** (capability/documentation drift): Codex's declared capabilities match the docs structurally. Found and corrected two **behavioral** drifts in `docs/architecture.md`: it claimed `orchestration` calls `requestCompaction` (false — the method exists and is capability-flagged but has zero production callers; Codex's own automatic compaction runs with no Orpheus-side trigger, which still satisfies FR-010) and claimed `orchestration` checks `readQuota` (false — the only caller is the management panel's passive account-card display; there is no quota-based warning, blocking, or routing anywhere in the codebase, and "quota-aware orchestration" is Phase-2/aspirational per `docs/roadmap.md`, never implemented).
+- **T052** (module-table/trace audit): `docs/architecture.md` updated — the `orchestration` row now names `previewDelegation`/`retry`/`computeDelegationCeiling`; the `permissions` row now names `narrowPermissions`; the stale "v1 implements only layer 7" statement is replaced with an accurate seven-layer summary (all seven are now real, narrow rules, per T042); request trace (c) no longer cites the never-built `permissions.recordDecision` and instead describes the actual approval/ceiling flow; the `ui` row now covers the management panel (Agents/Accounts/Delegation, quota display, model picker); the `sessions` row now names the FR-011 checkpoint fields. Also fixed a real drift outside the docs: `package.json`'s `orpheus.manageAgents` command title still said "Orpheus: Manage Agents & Accounts" after the panel itself was renamed; now "Orpheus: Management".
+
+`tasks.md` checkboxes updated to match: T050/T051/T052 now `[x]`; T059 now `[x]` (its own prose already fully described FR-011 completion, with automatic retry kept as an explicit, permanent, documented non-goal rather than an open gap — not a stale checkbox, just one that lagged its own description).
+
+### Context compaction / usage monitoring / quota-aware orchestration — actual status (requested verification)
+
+- **Context compaction (FR-010)**: satisfied passively, not actively. `requestCompaction` is implemented and capability-flagged `true` but never called by `orchestration` or anything else in production; Codex's own automatic compaction runs unassisted. "Reuse the provider's native mechanism" is true by non-interference, not by Orpheus deliberately triggering it. The method is kept (not dead code to delete) for a future increment that needs an explicit trigger — none exists yet.
+- **Usage/quota monitoring**: exists only as a passive, on-demand value (`readQuota`) shown on each account's card in the management panel, fetched only when connected, silently discarded on failure. No proactive warning, no blocking, no orchestration awareness of quota at all.
+- **Quota-aware orchestration**: does not exist. `orchestration.ts` has no quota references; `isProviderAvailable` is a connectivity check, not a quota check. This is explicitly a Phase-2/future item per `docs/roadmap.md` and `docs/architecture.md`'s "Adaptive routing inputs" section, not a current MVP requirement (no FR in `spec.md` requires it) and not something broken — it was never built, and the docs already (mostly) framed it as aspirational; the one correction needed was `architecture.md`'s overstatement of `readQuota`'s actual caller, fixed above.
+
+### Consolidated F5 acceptance checklist
+
+**This is the one list to use.** It supersedes every "Manual F5 acceptance checklist" elsewhere in this file (left in place as history, each now marked superseded at its own heading). Grouped by what a single F5 session would actually exercise, not by task filing order:
+
+**Story acceptance (T026/T035/T045) — needs a real account, two agents, one workspace**
+
+- [ ] Cancellation, follow-up, reload/resume and account lifecycle for a single agent (T026). Basic chat/edit/approval already user-confirmed; this is the remainder.
+- [ ] Two aliases on one account: distinct instructions/thread context, no transcript leakage, follow-up and reload (T035). Basic switching already user-confirmed; this is the remainder.
+- [ ] Manual delegation via the **new Delegation tab**: lands on the tab from `Orpheus: Delegate Task` whether or not the management panel was already open; preview updates live on selection change; submitting reveals the chat view and the result/any approval appears there; a failed/denied submission leaves the typed task text in place; a second click while one is in flight is blocked. Agent-initiated delegation (`delegate_to_agent`): real tool call/result (not generated prose claiming it happened), ask/deny, parent cancellation during a child/approval, no circular calls (T045).
+- [ ] **Delegation immediately after a fresh F5 launch**, before sending any direct message to the receiving agent (i.e. while Orpheus still shows "Ready to connect" for that account): delegate to a same-account teammate and confirm it succeeds (connects lazily) rather than reporting "not available." Regression fixed 2026-12-14 — see that section above for the root cause; this is the one live check that section's fix couldn't verify by itself.
+
+**UI/presentation checklists (T062/T065/T067) — needs a real account, any workspace**
+
+- [ ] Narrow/wide sidebar layouts, real offered native approval choices (not just DOM-fixture shapes), scrolling, code-block copy, file links (detailed items: "Manual F5 acceptance checklist: presentation increment" below).
+- [ ] Independent per-session permission overrides, full-access warning/cancellation, compact approval UI, real OS clipboard writes, keyboard/focus accessibility (detailed items: "Manual F5 acceptance checklist: refinement" below).
+- [ ] Narrow-width content headers, real clipboard on every fence type, native Git add/update/delete/rename comparisons against actual staged/unstaged changes, proposed-vs-applied provenance (detailed items: "Manual F5 acceptance checklist: content presentation" below).
+
+**Packaging**
+
+- [ ] Only darwin-arm64 has ever been packaged/inspected (139.62 MB VSIX, confirmed again this session). Other platforms remain unverified; repackage before any distribution beyond the maintainer's own machine.
+
+### Remaining blockers to calling the Codex-only MVP complete
+
+- **Needs the maintainer's own F5 session** (nothing else can close these): every item in the consolidated checklist above. This is the only category blocking MVP sign-off; there is no remaining code-level work item in `tasks.md` that doesn't resolve to "go run this live."
+- **Needs a product decision, not yet asked**: none currently open. (T042/T059's open policy questions were resolved this session; nothing else in `tasks.md` is waiting on a decision.)
+- **Nothing blocking, just unverified by design**: non-darwin-arm64 packaging (no other platform available to the maintainer to test on yet); Claude/Copilot capability drift (no implementation exists to drift-check, deferred per explicit instruction, not a gap in the Codex-only MVP).
+
+### Verification
+
+`npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` (**213 passed, 1 gated live-provider test skipped, 214 total**), and `npm run package` (darwin-arm64 VSIX, 63 files, 139.62 MB) all pass. No live model inference was run.
+
 ## Manual delegation UI: Delegation tab replaces sequential QuickPicks: 2026-12-14
 
 Pure UI refinement on top of the already-complete T042/T059 work below: no orchestration, authorization, or persistence logic changed. Manual delegation previously ran three sequential native dialogs (`ChatViewProvider.delegateTask`: QuickPick FROM, QuickPick TO, InputBox task). That method is removed; `orpheus.delegateTask` now opens a "Delegation" tab in the management editor panel (renamed from "Orpheus: Manage Agents & Accounts" to **Orpheus Management**, now with three tabs: Agents, Accounts, Delegation).
@@ -233,6 +326,8 @@ framework, dependency, provider upgrade or Git management system.
 
 ### Manual F5 acceptance checklist: content presentation
 
+_Superseded by "Consolidated F5 acceptance checklist" at the top of this file; kept below for its itemized detail._
+
 - [ ] At narrow sidebar widths, inspect plain text, commit-message content, shell,
       programming-language, JSON, YAML, XML, diff and patch fences. Confirm compact
       headers, preserved indentation and horizontal scrolling for long lines.
@@ -307,6 +402,8 @@ refines that UI in place and adds no dependency, framework or provider upgrade.
   and generated Markdown bundle. Runtime dependencies are unchanged.
 
 ### Manual F5 acceptance checklist: refinement
+
+_Superseded by "Consolidated F5 acceptance checklist" at the top of this file; kept below for its itemized detail._
 
 - [ ] Switch between two agents with different defaults. Confirm the shield's mode
       and tooltip follow the selected agent; no redundant permission line remains.
@@ -389,6 +486,8 @@ or VS Code Extension Host.
   on the manual checklist below; no screenshot-level verification is claimed.
 
 ### Manual F5 acceptance checklist: presentation increment
+
+_Superseded by "Consolidated F5 acceptance checklist" at the top of this file; kept below for its itemized detail._
 
 - [x] Baseline reported by the maintainer: authenticated chat, repository context,
       file modification, agent switching and native approval requests work.
@@ -522,6 +621,8 @@ Manual F5 testing on the previous milestone surfaced real bugs, fixed in this pa
 - Nothing in this pass is claimed live-provider-verified: the cwd fix, the dynamic tool, and the additionalContext refresh are all fixture/unit-tested only (130 passing, 1 gated-skip). See the F5 acceptance checklist below for what the user still needs to exercise live.
 
 ### Manual F5 acceptance checklist
+
+_Superseded by "Consolidated F5 acceptance checklist" at the top of this file; kept below for its itemized detail._
 
 Check off during the next F5 walkthrough: do not assume any of these pass from automated tests alone:
 

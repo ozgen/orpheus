@@ -131,6 +131,7 @@ test('management host routes previewDelegation/submitDelegation through the inje
       },
       requestDelegation: async (fromAlias: string, toAlias: string, task: string) => {
         submitCalls.push([fromAlias, toAlias, task]);
+        return {};
       },
     } as unknown as ManagementPanelDeps);
     const host = provider as unknown as {
@@ -147,8 +148,10 @@ test('management host routes previewDelegation/submitDelegation through the inje
 
     await host.handleMessage({
       type: 'previewDelegation',
+      sessionId: 'default',
       fromAlias: 'coder',
       toAlias: 'reviewer',
+      token: 7,
     });
     assert.deepEqual(previewCalls, [['coder', 'reviewer']]);
     const previewState = messages.at(-1);
@@ -161,15 +164,148 @@ test('management host routes previewDelegation/submitDelegation through the inje
         'ask',
       );
       assert.equal(previewState.state.delegationContext?.workspaceLabel, 'my-repo');
+      // The echoed token lets the client discard an out-of-order response.
+      assert.equal(previewState.state.delegationPreviewToken, 7);
     }
 
     await host.handleMessage({
       type: 'submitDelegation',
+      sessionId: 'default',
       fromAlias: 'coder',
       toAlias: 'reviewer',
       task: 'Review the diff',
     });
     assert.deepEqual(submitCalls, [['coder', 'reviewer', 'Review the diff']]);
+    const submitState = messages.at(-1);
+    assert.equal(submitState?.type, 'state');
+    if (submitState?.type === 'state') {
+      assert.equal(submitState.state.delegationSubmitResult?.ok, true);
+      assert.equal(submitState.state.delegationSubmitResult?.error, undefined);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewDelegation/submitDelegation reject a stale sessionId instead of silently acting on the wrong session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    let previewCalled = false;
+    let submitCalled = false;
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: { isConnected: () => false },
+      onChange: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'current-session', busy: false }),
+      previewDelegation: async () => {
+        previewCalled = true;
+        return { error: 'should not be called' };
+      },
+      requestDelegation: async () => {
+        submitCalled = true;
+        return {};
+      },
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: {
+        postMessage: (message: ManagementHostMessage) => {
+          messages.push(message);
+        },
+      },
+    };
+
+    await host.handleMessage({
+      type: 'previewDelegation',
+      sessionId: 'stale-session',
+      fromAlias: 'coder',
+      toAlias: 'reviewer',
+      token: 1,
+    });
+    assert.equal(previewCalled, false);
+    const previewState = messages.at(-1);
+    if (previewState?.type === 'state') {
+      assert.ok(
+        previewState.state.delegationPreview && 'error' in previewState.state.delegationPreview,
+      );
+      assert.equal(previewState.state.delegationPreviewToken, 1);
+    }
+
+    await host.handleMessage({
+      type: 'submitDelegation',
+      sessionId: 'stale-session',
+      fromAlias: 'coder',
+      toAlias: 'reviewer',
+      task: 'Review the diff',
+    });
+    assert.equal(submitCalled, false);
+    const submitState = messages.at(-1);
+    if (submitState?.type === 'state') {
+      assert.equal(submitState.state.delegationSubmitResult?.ok, false);
+      assert.ok(submitState.state.delegationSubmitResult?.error);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('submitDelegation surfaces a failed delegation as delegationSubmitResult.error, never as a thrown exception', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: { isConnected: () => false },
+      onChange: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({ error: 'unused' }),
+      requestDelegation: async () => ({ error: 'Delegation to @reviewer was denied' }),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: {
+        postMessage: (message: ManagementHostMessage) => {
+          messages.push(message);
+        },
+      },
+    };
+
+    await host.handleMessage({
+      type: 'submitDelegation',
+      sessionId: 'default',
+      fromAlias: 'coder',
+      toAlias: 'reviewer',
+      task: 'Review the diff',
+    });
+    const submitState = messages.at(-1);
+    if (submitState?.type === 'state') {
+      assert.equal(submitState.state.delegationSubmitResult?.ok, false);
+      assert.equal(
+        submitState.state.delegationSubmitResult?.error,
+        'Delegation to @reviewer was denied',
+      );
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

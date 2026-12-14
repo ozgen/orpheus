@@ -243,6 +243,8 @@
 
   // --- Delegation ---------------------------------------------------------
   let delegationDefaultsAppliedFor = null; // tracks which sessionId defaults were last applied for
+  let previewRequestToken = 0; // discards an out-of-order stale previewDelegation response
+  let delegationSubmitting = false; // blocks a second submit before the first one acks
 
   function agentLabel(agent) {
     return agent.displayName ? `${agent.displayName} (@${agent.alias})` : `@${agent.alias}`;
@@ -277,8 +279,16 @@
   function requestDelegationPreview() {
     const fromAlias = byId('delegation-fromAlias').value;
     const toAlias = byId('delegation-toAlias').value;
-    if (fromAlias && toAlias && fromAlias !== toAlias)
-      vscode.postMessage({ type: 'previewDelegation', fromAlias, toAlias });
+    const sessionId = currentState.delegationContext?.sessionId;
+    previewRequestToken += 1;
+    if (fromAlias && toAlias && fromAlias !== toAlias && sessionId)
+      vscode.postMessage({
+        type: 'previewDelegation',
+        sessionId,
+        fromAlias,
+        toAlias,
+        token: previewRequestToken,
+      });
   }
 
   function renderDelegationInfo() {
@@ -298,18 +308,24 @@
 
     const preview = currentState.delegationPreview;
     const previewEl = byId('delegation-preview');
+    let definitivelyProhibited = false;
     if (!preview) previewEl.textContent = '';
     else if ('error' in preview) previewEl.textContent = `Preview unavailable: ${preview.error}`;
     else {
       const perm = preview.permissionCeiling;
+      definitivelyProhibited = preview.decision === 'deny';
       previewEl.textContent =
         `Preview (re-checked on submit): ${preview.decision}` +
         `${preview.crossAccount ? ' · cross-account consent required' : ''}` +
         `${!preview.alreadyParticipating ? ' · not yet in this conversation (treated as ask)' : ''}` +
-        ` · effective permission: ${perm.permissionMode} / ${perm.approvalPolicy} / ${perm.networkAccess ? 'network allowed' : 'no network'}`;
+        ` · effective permission: ${perm.permissionMode} / ${perm.approvalPolicy} / ${perm.networkAccess ? 'network allowed' : 'no network'}` +
+        // Not connected right now is informational only, never a block: the
+        // provider connects lazily (and transparently) when the turn runs.
+        `${preview.providerConnected ? '' : ' · provider not yet connected (will connect automatically)'}`;
     }
 
-    byId('delegation-submit').disabled = Boolean(context?.busy);
+    byId('delegation-submit').disabled =
+      Boolean(context?.busy) || delegationSubmitting || definitivelyProhibited;
   }
 
   function resetDelegationForm() {
@@ -336,6 +352,7 @@
     const fromAlias = byId('delegation-fromAlias').value;
     const toAlias = byId('delegation-toAlias').value;
     const task = byId('delegation-task').value.trim();
+    const sessionId = currentState.delegationContext?.sessionId;
     const errorEl = byId('delegation-form-error');
     if (!fromAlias || !toAlias || fromAlias === toAlias) {
       errorEl.textContent = 'Choose two different agents.';
@@ -347,9 +364,18 @@
       errorEl.hidden = false;
       return;
     }
+    if (!sessionId) {
+      errorEl.textContent = 'No active conversation to delegate from. Reopen this tab.';
+      errorEl.hidden = false;
+      return;
+    }
     errorEl.hidden = true;
-    vscode.postMessage({ type: 'submitDelegation', fromAlias, toAlias, task });
-    byId('delegation-task').value = '';
+    // Disabled immediately (not just once delegationContext.busy catches up)
+    // so a second click before the ack cannot submit a duplicate; the task
+    // text is kept until the ack confirms success, so a failure never loses it.
+    delegationSubmitting = true;
+    byId('delegation-submit').disabled = true;
+    vscode.postMessage({ type: 'submitDelegation', sessionId, fromAlias, toAlias, task });
   });
 
   // --- Host messages ---------------------------------------------------------
@@ -369,13 +395,37 @@
     byId('delegation-form').hidden = currentState.agents.length < 2;
     populateDelegationAgentOptions();
     renderDelegationInfo();
+
+    const result = currentState.delegationSubmitResult;
+    if (result) {
+      delegationSubmitting = false;
+      const errorEl = byId('delegation-form-error');
+      if (result.ok) {
+        byId('delegation-task').value = '';
+        errorEl.hidden = true;
+      } else {
+        errorEl.textContent = result.error || 'Delegation failed.';
+        errorEl.hidden = false;
+      }
+      renderDelegationInfo();
+    }
   }
 
   window.addEventListener('message', (event) => {
     if (event.data?.type === 'agentSaved') byId('agent-form').hidden = true;
     if (event.data?.type === 'showSection') showSection(event.data.section);
     if (event.data?.type === 'state') {
-      currentState = event.data.state;
+      const incoming = event.data.state;
+      // A previewDelegation response whose echoed token no longer matches
+      // the most recently sent one is stale: discard it, keep what's shown.
+      if (
+        incoming.delegationPreviewToken !== undefined &&
+        incoming.delegationPreviewToken !== previewRequestToken
+      ) {
+        incoming.delegationPreview = currentState.delegationPreview;
+        incoming.delegationPreviewToken = currentState.delegationPreviewToken;
+      }
+      currentState = incoming;
       render();
     }
   });

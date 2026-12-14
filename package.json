@@ -63,7 +63,7 @@
       },
       {
         "command": "orpheus.manageAgents",
-        "title": "Orpheus: Manage Agents & Accounts"
+        "title": "Orpheus: Management"
       },
       {
         "command": "orpheus.history",

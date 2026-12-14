@@ -35,7 +35,11 @@ export interface ManagementPanelDeps {
     toAlias: string,
   ) => Promise<DelegationPreview | { error: string }>;
   /** Identical to the former QuickPick flow's final step: results stream into the active chat session. */
-  requestDelegation: (fromAlias: string, toAlias: string, task: string) => Promise<void>;
+  requestDelegation: (
+    fromAlias: string,
+    toAlias: string,
+    task: string,
+  ) => Promise<{ error?: string }>;
 }
 
 /**
@@ -185,19 +189,67 @@ export class ManagementPanelProvider {
         await this.loadModels(message.accountId);
         return;
       case 'previewDelegation': {
-        const preview = await this.deps.previewDelegation(message.fromAlias, message.toAlias);
         const base = await this.buildState();
-        this.post({ type: 'state', state: { ...base, delegationPreview: preview } });
+        if (base.delegationContext?.sessionId !== message.sessionId) {
+          this.post({
+            type: 'state',
+            state: {
+              ...base,
+              delegationPreview: { error: 'The active conversation changed; reopen this tab.' },
+              delegationPreviewToken: message.token,
+            },
+          });
+          return;
+        }
+        const preview = await this.deps.previewDelegation(message.fromAlias, message.toAlias);
+        const refreshed = await this.buildState();
+        this.post({
+          type: 'state',
+          state: {
+            ...refreshed,
+            delegationPreview: preview,
+            delegationPreviewToken: message.token,
+          },
+        });
         return;
       }
-      case 'submitDelegation':
-        void this.deps.requestDelegation(message.fromAlias, message.toAlias, message.task);
+      case 'submitDelegation': {
+        const base = await this.buildState();
+        if (base.delegationContext?.sessionId !== message.sessionId) {
+          this.post({
+            type: 'state',
+            state: {
+              ...base,
+              delegationSubmitResult: {
+                ok: false,
+                error: 'The active conversation changed; reopen this tab and try again.',
+              },
+            },
+          });
+          return;
+        }
+        const result = await this.deps.requestDelegation(
+          message.fromAlias,
+          message.toAlias,
+          message.task,
+        );
         try {
           await vscode.commands.executeCommand('orpheus.openChat');
         } catch {
           /* best-effort reveal only; delegation still proceeds in the background. */
         }
+        const refreshed = await this.buildState();
+        this.post({
+          type: 'state',
+          state: {
+            ...refreshed,
+            delegationSubmitResult: result.error
+              ? { ok: false, error: result.error }
+              : { ok: true },
+          },
+        });
         return;
+      }
     }
   }
 
