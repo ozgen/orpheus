@@ -117,7 +117,10 @@ export function activate(context: vscode.ExtensionContext): void {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         return dir;
       },
+      delegationEnabled: () =>
+        vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true),
     },
+    (agent) => codexAdapters.isConnected(agent.accountId),
   );
 
   chatViewProvider = new ChatViewProvider(
@@ -157,6 +160,11 @@ export function activate(context: vscode.ExtensionContext): void {
     buildSignInDeps,
     disconnectAccount: disconnectAccountFlow,
     onChange: () => chatViewProvider.refresh(),
+    getDelegationContext: () => chatViewProvider.getDelegationContext(),
+    previewDelegation: (fromAlias, toAlias) =>
+      chatViewProvider.previewDelegation(fromAlias, toAlias),
+    requestDelegation: (fromAlias, toAlias, task) =>
+      chatViewProvider.requestDelegation(fromAlias, toAlias, task),
   });
 
   let signInPending = false;
@@ -215,7 +223,9 @@ export function activate(context: vscode.ExtensionContext): void {
       managementProvider.show('agents'),
     ),
 
-    vscode.commands.registerCommand('orpheus.delegateTask', () => chatViewProvider.delegateTask()),
+    vscode.commands.registerCommand('orpheus.delegateTask', () =>
+      managementProvider.show('delegation'),
+    ),
   );
 }
 

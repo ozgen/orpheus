@@ -10,10 +10,13 @@ import type { SignInFlowDeps } from '../../providers/codex/signInFlow.ts';
 import { renderManagementHtml } from './managementWebviewHtml.ts';
 import type {
   AgentDetail,
+  DelegationContext,
   ManagementHostMessage,
   ManagementRenderState,
+  ManagementSection,
   ManagementWebviewMessage,
 } from './managementProtocol.ts';
+import type { DelegationPreview } from '../../orchestration/orchestration.ts';
 
 export interface ManagementPanelDeps {
   extensionUri: vscode.Uri;
@@ -24,6 +27,15 @@ export interface ManagementPanelDeps {
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
   onChange: () => Promise<void>;
+  /** The active chat session's read-only context, for the Delegation tab. */
+  getDelegationContext: () => Promise<DelegationContext>;
+  /** Read-only preview reusing Orchestration's own T042 checks; never a substitute for them. */
+  previewDelegation: (
+    fromAlias: string,
+    toAlias: string,
+  ) => Promise<DelegationPreview | { error: string }>;
+  /** Identical to the former QuickPick flow's final step: results stream into the active chat session. */
+  requestDelegation: (fromAlias: string, toAlias: string, task: string) => Promise<void>;
 }
 
 /**
@@ -42,14 +54,15 @@ export class ManagementPanelProvider {
     this.deps = deps;
   }
 
-  show(section?: 'agents' | 'accounts'): void {
+  show(section?: ManagementSection): void {
     if (this.panel) {
       this.panel.reveal();
+      if (section) this.post({ type: 'showSection', section });
       return;
     }
     const panel = vscode.window.createWebviewPanel(
       'orpheus.management',
-      'Orpheus: Manage Agents & Accounts',
+      'Orpheus Management',
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -171,6 +184,20 @@ export class ManagementPanelProvider {
       case 'loadModels':
         await this.loadModels(message.accountId);
         return;
+      case 'previewDelegation': {
+        const preview = await this.deps.previewDelegation(message.fromAlias, message.toAlias);
+        const base = await this.buildState();
+        this.post({ type: 'state', state: { ...base, delegationPreview: preview } });
+        return;
+      }
+      case 'submitDelegation':
+        void this.deps.requestDelegation(message.fromAlias, message.toAlias, message.task);
+        try {
+          await vscode.commands.executeCommand('orpheus.openChat');
+        } catch {
+          /* best-effort reveal only; delegation still proceeds in the background. */
+        }
+        return;
     }
   }
 
@@ -245,6 +272,7 @@ export class ManagementPanelProvider {
       accounts: accountDetails,
       agents: agentDetails,
       modelsByAccount: Object.fromEntries(this.modelsByAccount),
+      delegationContext: await this.deps.getDelegationContext(),
     };
   }
 

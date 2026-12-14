@@ -109,6 +109,12 @@
     "configuration": {
       "title": "Orpheus",
       "properties": {
+        "orpheus.delegationEnabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Allow agents to delegate tasks to other agents. User-level only: a workspace or folder (including an untrusted repository) cannot override this setting."
+        },
         "orpheus.executionTimeoutSeconds": {
           "type": "number",
           "minimum": 0,

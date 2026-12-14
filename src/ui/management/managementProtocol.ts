@@ -4,6 +4,9 @@ import type {
   PermissionMode,
 } from '../../agents/agents.types.ts';
 import type { CodexModel } from '../../providers/codex/codexAdapter.ts';
+import type { DelegationPreview } from '../../orchestration/orchestration.ts';
+
+export type ManagementSection = 'agents' | 'accounts' | 'delegation';
 
 export interface AgentDetail {
   executionTimeoutSeconds?: number;
@@ -31,15 +34,26 @@ export interface AccountDetail {
   quota?: { usedPercent: number; resetsAt: number };
 }
 
+export interface DelegationContext {
+  sessionId: string;
+  workspaceLabel?: string;
+  defaultFromAlias?: string;
+  busy: boolean;
+}
+
 export interface ManagementRenderState {
   accounts: AccountDetail[];
   agents: AgentDetail[];
   modelsByAccount: Record<string, CodexModel[]>;
   error?: string;
+  delegationContext?: DelegationContext;
+  delegationPreview?: DelegationPreview | { error: string };
 }
 
 export type ManagementHostMessage =
-  { type: 'state'; state: ManagementRenderState } | { type: 'agentSaved' };
+  | { type: 'state'; state: ManagementRenderState }
+  | { type: 'agentSaved' }
+  | { type: 'showSection'; section: ManagementSection };
 
 export type ManagementWebviewMessage =
   | { type: 'ready' }
@@ -51,4 +65,6 @@ export type ManagementWebviewMessage =
   | { type: 'renameAccount'; id: string }
   | { type: 'reauthenticateAccount'; id: string }
   | { type: 'disconnectAccount'; id: string }
-  | { type: 'loadModels'; accountId: string };
+  | { type: 'loadModels'; accountId: string }
+  | { type: 'previewDelegation'; fromAlias: string; toAlias: string }
+  | { type: 'submitDelegation'; fromAlias: string; toAlias: string; task: string };

@@ -1,4 +1,7 @@
-import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
+import type {
+  AgentPermissionOverride,
+  EffectivePermissions,
+} from '../permissions/agentPermissions.ts';
 import type { ResponsePart } from '../providers/provider.contract.ts';
 export interface SessionHistoryEntry {
   agentAlias?: string;
@@ -26,16 +29,36 @@ export interface Session {
   tasks?: SessionTask[];
 }
 
+/** A prior attempt's terminal state, preserved verbatim when a task is retried so recovery data is never overwritten (T059). */
+export interface TaskAttempt {
+  status: SessionTask['status'];
+  partialResult: string;
+  responseParts?: ResponsePart[];
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
 export interface SessionTask {
   agentAlias?: string;
   responseParts?: ResponsePart[];
   id: string;
   agentId: string;
   parentTaskId?: string;
+  /** Set when this task was delegated by another agent: the delegating agent's id (T059 retry provenance). */
+  delegatedBy?: string;
   description: string;
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timedOut' | 'interrupted';
   startedAt: string;
   finishedAt?: string;
   partialResult: string;
   error?: string;
+  /** Provider thread reference in use for this task, snapshotted for checkpoint purposes (T059). */
+  threadRef?: string;
+  /** Workspace this task actually ran against, snapshotted for checkpoint purposes (T059). */
+  workspacePath?: string;
+  /** Set only for a delegated task: the most restrictive effective permission this task may ever use, propagated through nested delegation (T042 Task layer). */
+  permissionCeiling?: EffectivePermissions;
+  /** Prior attempts' terminal state, pushed here before a retry resets the live fields (T059). */
+  previousAttempts?: TaskAttempt[];
 }

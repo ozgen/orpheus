@@ -51,9 +51,111 @@ test('self-delegation is rejected without calling the adapter', async () => {
   }
 });
 
-test('delegationAuthorization "allow" on the receiving agent allows delegation without asking', async () => {
+test('delegationAuthorization "allow" on an already-participating receiving agent allows delegation without asking', async () => {
   const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
   try {
+    const adapter = createFakeCodexAdapter();
+    let approvalCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => {
+        approvalCalls += 1;
+        return true;
+      },
+    );
+    // T042 Session layer: "participating" means a human already approved this
+    // agent into this session; simulate that prior participation here.
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
+
+    const events = [];
+    for await (const event of orchestration.delegate(
+      'session-1',
+      'coder',
+      'reviewer',
+      'Review the diff',
+    )) {
+      events.push(event);
+    }
+
+    assert.equal(approvalCalls, 0);
+    assert.ok(events.length > 0);
+    const session = await sessions.get('session-1');
+    const entry = session?.history.find((h) => h.agentId === 'agent-2' && h.role === 'user');
+    assert.equal(entry?.delegatedBy, 'agent-1');
+    assert.match(entry?.content ?? '', /Review the diff/);
+    assert.match(entry?.content ?? '', /@coder/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Session layer: a non-participating receiving agent is floored to "ask" even when configured "allow", and discoverability/teammate-roster membership does not substitute for that approval', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    const adapter = createFakeCodexAdapter();
+    let approvalCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      // The discoverability roster lists "reviewer" as reachable; that must
+      // not be treated as session authorization (correction 1).
+      async () => [{ alias: 'reviewer' }],
+      async () => {
+        approvalCalls += 1;
+        return true;
+      },
+    );
+
+    const events = [];
+    for await (const event of orchestration.delegate(
+      'session-1',
+      'coder',
+      'reviewer',
+      'Review the diff',
+    )) {
+      events.push(event);
+    }
+
+    assert.equal(approvalCalls, 1);
+    assert.ok(events.length > 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Account layer: a cross-account delegation forces an explicit approval even when the receiving agent is configured "allow" and already participating', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'acc-2',
+      provider: 'codex',
+      label: 'Secondary',
+      credentialHandle: {},
+    });
+    await agents.create({ id: 'agent-1', alias: 'coder', accountId: 'acc-1', provider: 'codex' });
+    await agents.create({
+      id: 'agent-2',
+      alias: 'reviewer',
+      accountId: 'acc-2',
+      provider: 'codex',
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('session-1');
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
     const adapter = createFakeCodexAdapter();
     let approvalCalls = 0;
     const orchestration = new Orchestration(
@@ -77,13 +179,166 @@ test('delegationAuthorization "allow" on the receiving agent allows delegation w
       events.push(event);
     }
 
-    assert.equal(approvalCalls, 0);
+    assert.equal(approvalCalls, 1);
     assert.ok(events.length > 0);
-    const session = await sessions.get('session-1');
-    const entry = session?.history.find((h) => h.agentId === 'agent-2' && h.role === 'user');
-    assert.equal(entry?.delegatedBy, 'agent-1');
-    assert.match(entry?.content ?? '', /Review the diff/);
-    assert.match(entry?.content ?? '', /@coder/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Global layer: delegationEnabled=false rejects delegation without touching the adapter, while direct prompts still work', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    const adapter = createFakeCodexAdapter();
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      { delegationEnabled: () => false },
+    );
+
+    await assert.rejects(async () => {
+      for await (const _e of orchestration.delegate('session-1', 'coder', 'reviewer', 'task')) {
+        // should throw before yielding
+      }
+    }, /delegation is disabled/);
+    assert.equal(adapter.calls.length, 0);
+
+    for await (const _e of orchestration.handlePrompt('session-1', 'coder', 'Direct prompt')) {
+      /* direct turns are unaffected */
+    }
+    assert.equal(adapter.calls.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T042 Provider layer: delegation is rejected when the receiving agent is not provider-available, identically for the centralized check used by every caller', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    const adapter = createFakeCodexAdapter();
+    let approvalCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => {
+        approvalCalls += 1;
+        return true;
+      },
+      {},
+      () => false,
+    );
+
+    await assert.rejects(async () => {
+      for await (const _e of orchestration.delegate('session-1', 'coder', 'reviewer', 'task')) {
+        // should throw before yielding
+      }
+    }, /not available/);
+    assert.equal(approvalCalls, 0);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("T042 Task layer: a two-hop delegation chain clamps the grandchild to the chain's original ceiling, not merely the immediate parent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'agent-1',
+      alias: 'lead',
+      accountId: 'acc-1',
+      provider: 'codex',
+      permissionMode: 'readOnly',
+      approvalPolicy: 'untrusted',
+      delegationAuthorization: 'allow',
+    });
+    await agents.create({
+      id: 'agent-2',
+      alias: 'mid',
+      accountId: 'acc-1',
+      provider: 'codex',
+      delegationAuthorization: 'allow',
+    });
+    await agents.create({
+      id: 'agent-3',
+      alias: 'leaf',
+      accountId: 'acc-1',
+      provider: 'codex',
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('session-1');
+    // A workspace-free session forces readOnly/never/no-network regardless
+    // of configuration (a separate, unrelated safety override) — give this
+    // session a workspace so the permission tuples under test actually apply.
+    await sessions.setWorkspacePath('session-1', dir);
+    await sessions.setThreadRef('session-1', 'agent-2', 'prior-thread');
+    await sessions.setThreadRef('session-1', 'agent-3', 'prior-thread');
+    // dangerFullAccess/never/network is only reachable via a session-level
+    // override today (Agent.permissionMode doesn't offer it directly).
+    await sessions.setAgentPermissions('session-1', 'agent-2', {
+      permissionMode: 'dangerFullAccess',
+      approvalPolicy: 'never',
+    });
+    await sessions.setAgentPermissions('session-1', 'agent-3', {
+      permissionMode: 'dangerFullAccess',
+      approvalPolicy: 'never',
+    });
+    const adapter = createFakeCodexAdapter();
+    const seenPermissions: Array<{
+      permissionMode?: string;
+      approvalPolicy?: string;
+      networkAccess?: boolean;
+    }> = [];
+    const baseSubmit = adapter.submitPrompt;
+    adapter.submitPrompt = async (ref, text, options) => {
+      seenPermissions.push({
+        permissionMode: options?.permissionMode,
+        approvalPolicy: options?.approvalPolicy,
+        networkAccess: options?.networkAccess,
+      });
+      return baseSubmit(ref, text, options);
+    };
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+    );
+    let midThread: string | undefined;
+    adapter.streamResponse = async function* (threadRef) {
+      if (!midThread && seenPermissions.length === 1) {
+        midThread = threadRef;
+        for await (const event of orchestration.delegate('session-1', 'mid', 'leaf', 'Leaf work'))
+          yield event;
+        return;
+      }
+      yield { type: 'done' };
+    };
+    for await (const _event of orchestration.delegate('session-1', 'lead', 'mid', 'Mid work')) {
+      /* drain */
+    }
+    assert.equal(seenPermissions.length, 2);
+    // The leaf's own config is dangerFullAccess/never/true, but the chain's
+    // original ceiling (lead's readOnly/untrusted/false) must still win.
+    assert.equal(seenPermissions[1].permissionMode, 'readOnly');
+    assert.equal(seenPermissions[1].approvalPolicy, 'untrusted');
+    assert.equal(seenPermissions[1].networkAccess, false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -231,6 +486,7 @@ test('parent cancellation stops a dependent delegation and preserves the child p
       sessions,
       () => adapter,
       async () => [],
+      async () => true,
     );
     adapter.streamResponse = async function* (threadRef) {
       if (threadRef === rootThread) {
@@ -306,6 +562,73 @@ test('a delegated agent cannot delegate back into its waiting ancestor', async (
       /* drain */
     }
     assert.equal(adapter.calls.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewDelegation returns the same decision/ceiling delegate would use, without registering a task or asking for approval', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
+  try {
+    const adapter = createFakeCodexAdapter();
+    let approvalCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => {
+        approvalCalls += 1;
+        return true;
+      },
+    );
+
+    // Non-participating receiving agent: preview must show the same
+    // session-floor-to-"ask" behavior delegate() itself applies.
+    const preview = await orchestration.previewDelegation('session-1', 'coder', 'reviewer');
+    assert.ok(!('error' in preview));
+    if (!('error' in preview)) {
+      assert.equal(preview.decision, 'ask');
+      assert.equal(preview.alreadyParticipating, false);
+      assert.equal(preview.crossAccount, false);
+      assert.equal(preview.permissionCeiling.permissionMode, 'readOnly');
+    }
+    // A preview never asks for approval or touches the adapter.
+    assert.equal(approvalCalls, 0);
+    assert.equal(adapter.calls.length, 0);
+    assert.equal((await sessions.get('session-1'))?.tasks, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewDelegation never throws: self-delegation, an unknown agent and an unknown session all come back as { error }', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+
+    const selfPreview = await orchestration.previewDelegation('session-1', 'coder', 'coder');
+    assert.ok('error' in selfPreview);
+
+    const unknownSessionPreview = await orchestration.previewDelegation(
+      'no-such-session',
+      'coder',
+      'reviewer',
+    );
+    assert.ok('error' in unknownSessionPreview);
+
+    const unknownAgentPreview = await orchestration.previewDelegation(
+      'session-1',
+      'coder',
+      'no-such-alias',
+    );
+    assert.ok('error' in unknownAgentPreview);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

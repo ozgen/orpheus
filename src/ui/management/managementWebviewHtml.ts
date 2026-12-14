@@ -1,8 +1,10 @@
+import type { ManagementSection } from './managementProtocol.ts';
+
 export interface ManagementHtmlOptions {
   cssUri: string;
   jsUri: string;
   cspSource: string;
-  initialSection?: 'agents' | 'accounts';
+  initialSection?: ManagementSection;
 }
 
 /** Pure HTML-string builder: no vscode import, same shape as chatWebviewHtml.ts. */
@@ -19,12 +21,13 @@ export function renderManagementHtml({
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource}; script-src ${cspSource};" />
   <link rel="stylesheet" href="${cssUri}" />
-  <title>Orpheus — Manage Agents &amp; Accounts</title>
+  <title>Orpheus Management</title>
 </head>
 <body data-initial-section="${initialSection ?? 'agents'}">
   <nav id="tabs">
     <button class="tab" data-section="agents">Agents</button>
     <button class="tab" data-section="accounts">Accounts</button>
+    <button class="tab" data-section="delegation">Delegation</button>
   </nav>
   <div id="error" role="alert" hidden></div>
 
@@ -90,6 +93,29 @@ export function renderManagementHtml({
     </div>
     <div id="accounts-list"></div>
     <button id="account-new">Sign in with ChatGPT</button>
+  </section>
+
+  <section id="section-delegation" data-section="delegation" hidden>
+    <div id="delegation-unavailable" class="empty-state" hidden>
+      <p>Configure at least two agents to delegate between them.</p>
+    </div>
+    <form id="delegation-form">
+      <label>Originating agent
+        <select id="delegation-fromAlias" required></select>
+      </label>
+      <label>Receiving agent
+        <select id="delegation-toAlias" required></select>
+      </label>
+      <div id="delegation-context" class="info-line"></div>
+      <div id="delegation-accounts" class="info-line"></div>
+      <div id="delegation-preview" class="info-line"></div>
+      <label>Task description <textarea id="delegation-task" required></textarea></label>
+      <div id="delegation-form-error" class="form-error" hidden></div>
+      <div class="form-actions">
+        <button type="submit" id="delegation-submit">Delegate</button>
+        <button type="button" id="delegation-cancel">Cancel</button>
+      </div>
+    </form>
   </section>
 
   <script src="${jsUri}"></script>

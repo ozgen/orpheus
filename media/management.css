@@ -62,7 +62,8 @@ body {
 .card .title {
   font-weight: 600;
 }
-.card .subtitle {
+.card .subtitle,
+.info-line {
   font-size: 12px;
   color: var(--vscode-descriptionForeground);
 }

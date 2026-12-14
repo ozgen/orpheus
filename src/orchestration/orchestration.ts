@@ -1,20 +1,26 @@
-import { effectiveAgentPermissions } from '../permissions/agentPermissions.ts';
+import {
+  effectiveAgentPermissions,
+  narrowPermissions,
+  type EffectivePermissions,
+} from '../permissions/agentPermissions.ts';
 import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
 import { randomUUID } from 'node:crypto';
 import type { AgentStore } from '../agents/agents.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { SessionStore } from '../sessions/sessions.ts';
-import type { SessionTask } from '../sessions/sessions.types.ts';
+import type { Session, SessionTask } from '../sessions/sessions.types.ts';
 import type { ProviderAdapter, StreamEvent } from '../providers/provider.contract.ts';
 import {
   buildAgentIntroduction,
   buildTaskRelevantSummary,
   type TeammateInfo,
 } from '../context/context.ts';
-import { evaluateDelegatedAction } from '../permissions/permissions.ts';
+import { evaluateDelegatedAction, type PermissionDecision } from '../permissions/permissions.ts';
 
 export type AdapterResolver = (accountId: string) => ProviderAdapter;
 export type TeammateLister = (excludingAgentId: string) => Promise<TeammateInfo[]>;
+/** Provider connectivity/capability check (T042 Provider layer): distinct from delegationAuthorization (layer 7). */
+export type ProviderAvailabilityCheck = (agent: Agent) => boolean;
 export type DelegationApprover = (
   fromAgent: Agent,
   toAgent: Agent,
@@ -22,6 +28,18 @@ export type DelegationApprover = (
   sessionId?: string,
   signal?: AbortSignal,
 ) => Promise<boolean>;
+
+/**
+ * Read-only preview of `evaluateDelegationDecision` plus the Task-layer
+ * ceiling, for UI display before a user actually submits a delegation.
+ * Never a substitute for the real checks `delegate` runs again in full.
+ */
+export interface DelegationPreview {
+  decision: PermissionDecision;
+  crossAccount: boolean;
+  alreadyParticipating: boolean;
+  permissionCeiling: EffectivePermissions;
+}
 
 export interface ExecutionHooks {
   prepare?: (
@@ -32,6 +50,8 @@ export interface ExecutionHooks {
   finish?: (sessionId: string, agent: Agent) => void;
   timeoutSeconds?: (agent: Agent) => number;
   conversationDirectory?: (sessionId: string) => Promise<string>;
+  /** T042 Global layer: when it returns false, all delegation (manual and agent-initiated) is rejected; direct turns are unaffected. Undefined/omitted means enabled. */
+  delegationEnabled?: () => boolean;
 }
 
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -56,6 +76,7 @@ export class Orchestration {
   private readonly sessions: SessionStore;
   private readonly getAdapter: AdapterResolver;
   private readonly listAvailableTeammates: TeammateLister;
+  private readonly isProviderAvailable: ProviderAvailabilityCheck;
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
   private readonly active = new Map<string, ActiveTask>();
@@ -67,6 +88,7 @@ export class Orchestration {
     listAvailableTeammates: TeammateLister,
     requestDelegationApproval: DelegationApprover = async () => false,
     hooks: ExecutionHooks = {},
+    isProviderAvailable: ProviderAvailabilityCheck = () => true,
   ) {
     this.agents = agents;
     this.sessions = sessions;
@@ -74,6 +96,7 @@ export class Orchestration {
     this.listAvailableTeammates = listAvailableTeammates;
     this.requestDelegationApproval = requestDelegationApproval;
     this.hooks = hooks;
+    this.isProviderAvailable = isProviderAvailable;
   }
 
   async *handlePrompt(
@@ -86,6 +109,99 @@ export class Orchestration {
     yield* this.runTurn(sessionId, agent, text, cwd);
   }
 
+  /**
+   * T042 layers evaluated together, Provider/Session/Account (5/4/3), given
+   * the receiving agent's own layer-7 policy as a starting point. Global (1),
+   * Workspace (2) and Task (6) are checked/applied by `delegate`/`retry`
+   * themselves around this call; see permissions.ts's design comment for the
+   * full layer-to-enforcement-point map. Every step here only narrows:
+   * `evaluateDelegatedAction`'s `deny` short-circuits first, then a
+   * non-participating receiving agent floors to `ask`, then a cross-account
+   * hop floors an `allow` to `ask`. Throws (Provider) rather than returning
+   * `deny` for connectivity, since that failure is not a policy decision.
+   */
+  private evaluateDelegationDecision(
+    fromAgent: Agent,
+    toAgent: Agent,
+    session: Session,
+  ): PermissionDecision {
+    if (!this.isProviderAvailable(toAgent))
+      throw new Error(`@${toAgent.alias} is not available for delegation right now`);
+    let decision = evaluateDelegatedAction(toAgent);
+    if (decision !== 'deny' && !session.participatingAgentIds.includes(toAgent.id))
+      decision = 'ask';
+    if (decision === 'allow' && fromAgent.accountId !== toAgent.accountId) decision = 'ask';
+    return decision;
+  }
+
+  /**
+   * T042 Task layer: the receiving task's effective permission can never
+   * exceed either the delegating task's own ceiling (propagated through a
+   * chain via `parentCeiling`, not just the immediate parent) or the
+   * receiving agent's own configuration. Shared by `delegate` and the
+   * read-only `previewDelegation`, never duplicated between them.
+   */
+  private computeDelegationCeiling(
+    fromAgent: Agent,
+    toAgent: Agent,
+    session: Session,
+    parentCeiling?: EffectivePermissions,
+  ): EffectivePermissions {
+    const workspaceFree = !session.workspacePath;
+    const fromCeiling =
+      parentCeiling ??
+      effectiveAgentPermissions(fromAgent, session.agentPermissions?.[fromAgent.id], workspaceFree);
+    const toEffective = effectiveAgentPermissions(
+      toAgent,
+      session.agentPermissions?.[toAgent.id],
+      workspaceFree,
+    );
+    return narrowPermissions(fromCeiling, toEffective);
+  }
+
+  /**
+   * Read-only preview for UI display (the management page's Delegation tab):
+   * resolves/validates both agents and computes the same decision/ceiling
+   * `delegate` would, but registers no active task, requests no approval,
+   * and calls no adapter beyond the side-effect-free provider-availability
+   * check. Never throws; errors come back as `{ error }` since this is
+   * purely informational. `delegate` re-runs every check in full when the
+   * user actually submits — this preview can never substitute for that.
+   */
+  async previewDelegation(
+    sessionId: string,
+    fromAlias: string,
+    toAlias: string,
+  ): Promise<DelegationPreview | { error: string }> {
+    try {
+      const fromAgent = await this.agents.resolve(fromAlias);
+      const toAgent = await this.agents.resolve(toAlias);
+      if (fromAgent.id === toAgent.id) return { error: 'An agent cannot delegate to itself' };
+      await this.agents.validateBinding(fromAgent);
+      await this.agents.validateBinding(toAgent);
+      if (fromAgent.provider !== toAgent.provider)
+        return { error: 'Cross-provider delegation is not supported' };
+      const session = await this.sessions.get(sessionId);
+      if (!session) return { error: 'Delegation session no longer exists' };
+      const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
+      const decision = this.evaluateDelegationDecision(fromAgent, toAgent, session);
+      const permissionCeiling = this.computeDelegationCeiling(
+        fromAgent,
+        toAgent,
+        session,
+        parent?.task.permissionCeiling,
+      );
+      return {
+        decision,
+        crossAccount: fromAgent.accountId !== toAgent.accountId,
+        alreadyParticipating: session.participatingAgentIds.includes(toAgent.id),
+        permissionCeiling,
+      };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async *delegate(
     sessionId: string,
     fromAlias: string,
@@ -93,6 +209,8 @@ export class Orchestration {
     taskDescription: string,
     cwd?: string,
   ): AsyncGenerator<StreamEvent> {
+    if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+      throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
     const fromAgent = await this.agents.resolve(fromAlias);
     const toAgent = await this.agents.resolve(toAlias);
     if (fromAgent.id === toAgent.id) throw new Error('An agent cannot delegate to itself');
@@ -105,7 +223,12 @@ export class Orchestration {
     // Synchronous handoffs must not call an ancestor that is waiting for their result.
     if (this.active.has(`${sessionId}:${toAgent.id}`))
       throw new Error('Circular or concurrent delegation to an active agent is not permitted');
-    const decision = evaluateDelegatedAction(toAgent);
+    const session = await this.sessions.get(sessionId);
+    if (!session) throw new Error('Delegation session no longer exists');
+    if (cwd && session.workspacePath && cwd !== session.workspacePath)
+      throw new Error('Delegation workspace does not match the session');
+
+    const decision = this.evaluateDelegationDecision(fromAgent, toAgent, session);
     if (decision === 'deny')
       throw new Error(`Delegation to @${toAlias} is not permitted by its delegation authorization`);
     if (decision === 'ask') {
@@ -122,10 +245,14 @@ export class Orchestration {
       if (!approved) throw new Error(`Delegation to @${toAlias} was denied`);
     }
     parent?.controller.signal.throwIfAborted();
-    const session = await this.sessions.get(sessionId);
-    if (!session) throw new Error('Delegation session no longer exists');
-    if (cwd && session.workspacePath && cwd !== session.workspacePath)
-      throw new Error('Delegation workspace does not match the session');
+
+    const permissionCeiling = this.computeDelegationCeiling(
+      fromAgent,
+      toAgent,
+      session,
+      parent?.task.permissionCeiling,
+    );
+
     yield* this.runTurn(
       sessionId,
       toAgent,
@@ -133,6 +260,73 @@ export class Orchestration {
       session.workspacePath ?? cwd,
       fromAgent.id,
       parent,
+      permissionCeiling,
+    );
+  }
+
+  /**
+   * T059: explicit, user-triggered retry only. Automatic retry is not
+   * implemented: Codex's protocol has no signal that positively distinguishes
+   * "never dispatched" from "dispatched, outcome unknown," so no automatic
+   * retry can be proven side-effect-free. This is retry (a fresh turn,
+   * reusing the session's existing provider thread for continuity), never
+   * resumption of the interrupted turn itself, which the protocol does not
+   * expose. Re-validates every applicable T042 layer against CURRENT state
+   * (not just what was true originally) and, for a delegated task, clamps
+   * the retried permission to no more than the more restrictive of the
+   * original ceiling and the current configuration.
+   */
+  async *retry(sessionId: string, taskId: string): AsyncGenerator<StreamEvent> {
+    const session = await this.sessions.get(sessionId);
+    if (!session) throw new Error('Retry session no longer exists');
+    const task = await this.sessions.getTask(sessionId, taskId);
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.status !== 'failed' && task.status !== 'interrupted' && task.status !== 'timedOut')
+      throw new Error(`Task is not retryable in its current status: ${task.status}`);
+    const agent = await this.agents.get(task.agentId);
+    if (!agent) throw new Error('The agent for this task no longer exists');
+    await this.agents.validateBinding(agent);
+
+    let permissionCeiling = task.permissionCeiling;
+    if (task.delegatedBy) {
+      if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+        throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+      const fromAgent = await this.agents.get(task.delegatedBy);
+      if (!fromAgent) throw new Error('The delegating agent for this task no longer exists');
+      await this.agents.validateBinding(fromAgent);
+      const decision = this.evaluateDelegationDecision(fromAgent, agent, session);
+      if (decision === 'deny')
+        throw new Error(`Retry denied: delegation to @${agent.alias} is no longer permitted`);
+      if (decision === 'ask') {
+        const approved = await this.requestDelegationApproval(
+          fromAgent,
+          agent,
+          task.description,
+          sessionId,
+        );
+        if (!approved) throw new Error('Retry was denied');
+      }
+      const workspaceFree = !session.workspacePath;
+      const currentEffective = effectiveAgentPermissions(
+        agent,
+        session.agentPermissions?.[agent.id],
+        workspaceFree,
+      );
+      permissionCeiling = narrowPermissions(
+        task.permissionCeiling ?? currentEffective,
+        currentEffective,
+      );
+    }
+
+    yield* this.runTurn(
+      sessionId,
+      agent,
+      task.description,
+      task.workspacePath,
+      task.delegatedBy,
+      undefined,
+      permissionCeiling,
+      task,
     );
   }
 
@@ -143,20 +337,39 @@ export class Orchestration {
     cwd?: string,
     delegatedBy?: string,
     parent?: ActiveTask,
+    permissionCeiling?: EffectivePermissions,
+    existingTask?: SessionTask,
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
       throw new Error('This agent already has an active task in this session');
     const controller = new AbortController();
+    // T059: a retried task's prior attempt is preserved, never overwritten.
+    const previousAttempts = existingTask
+      ? [
+          ...(existingTask.previousAttempts ?? []),
+          {
+            status: existingTask.status,
+            partialResult: existingTask.partialResult,
+            responseParts: existingTask.responseParts,
+            error: existingTask.error,
+            startedAt: existingTask.startedAt,
+            finishedAt: existingTask.finishedAt,
+          },
+        ]
+      : existingTask;
     const task: SessionTask = {
-      id: randomUUID(),
+      id: existingTask?.id ?? randomUUID(),
       agentId: agent.id,
       agentAlias: agent.alias,
-      parentTaskId: parent?.task.id,
+      parentTaskId: existingTask?.parentTaskId ?? parent?.task.id,
+      delegatedBy: existingTask?.delegatedBy ?? delegatedBy,
       description: text,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
+      permissionCeiling: permissionCeiling ?? existingTask?.permissionCeiling,
+      previousAttempts,
     };
     const active: ActiveTask = { sessionId, agent, task, controller };
     this.active.set(key, active);
@@ -199,6 +412,7 @@ export class Orchestration {
           : introduction;
       const conversationDirectory = await this.hooks.conversationDirectory?.(sessionId);
       const effectiveCwd = cwd ?? conversationDirectory;
+      task.workspacePath = effectiveCwd;
       const seconds = this.hooks.timeoutSeconds?.(agent) ?? agent.executionTimeoutSeconds ?? 0;
       if (seconds > 0)
         timer = setTimeout(() => {
@@ -206,7 +420,10 @@ export class Orchestration {
           controller.abort(new Error('Task execution timeout'));
         }, seconds * 1000);
       const sessionPermissions = (await this.sessions.get(sessionId))?.agentPermissions?.[agent.id];
-      const permissions = effectiveAgentPermissions(agent, sessionPermissions, !cwd);
+      const basePermissions = effectiveAgentPermissions(agent, sessionPermissions, !cwd);
+      const permissions = task.permissionCeiling
+        ? narrowPermissions(basePermissions, task.permissionCeiling)
+        : basePermissions;
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
@@ -221,16 +438,21 @@ export class Orchestration {
             active.stop = async () => {
               await adapter.cancel?.(ref);
             };
+            task.threadRef = ref;
             await this.sessions.setThreadRef(sessionId, agent.id, ref);
           },
         }),
         controller.signal,
       );
+      task.threadRef = threadRef;
       await this.sessions.setThreadRef(sessionId, agent.id, threadRef);
       active.stop = async () => {
         await adapter.cancel?.(threadRef);
       };
       controller.signal.throwIfAborted();
+      // Meaningful lifecycle transition (connection established): persist
+      // the checkpoint fields now, not only once streaming produces events.
+      await this.sessions.saveTask(sessionId, task);
       const iterator = adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
       try {
         for (;;) {

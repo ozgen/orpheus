@@ -47,6 +47,11 @@ export class SessionStore {
     });
   }
 
+  async getTask(sessionId: string, taskId: string): Promise<SessionTask | undefined> {
+    const session = await this.requireSession(sessionId);
+    return session.tasks?.find((task) => task.id === taskId);
+  }
+
   async saveTask(sessionId: string, task: SessionTask): Promise<void> {
     await this.mutate(sessionId, (session) => {
       session.tasks ??= [];

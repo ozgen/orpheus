@@ -516,6 +516,11 @@ summary:hover {
   font-size: 11px;
   padding-top: 5px;
 }
+.retry-task {
+  margin-top: 5px;
+  font-size: 11px;
+  padding: 2px 10px;
+}
 footer {
   padding: 5px 0 7px;
 }

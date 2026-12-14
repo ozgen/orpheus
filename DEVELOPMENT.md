@@ -2,6 +2,52 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Manual delegation UI: Delegation tab replaces sequential QuickPicks: 2026-12-14
+
+Pure UI refinement on top of the already-complete T042/T059 work below: no orchestration, authorization, or persistence logic changed. Manual delegation previously ran three sequential native dialogs (`ChatViewProvider.delegateTask`: QuickPick FROM, QuickPick TO, InputBox task). That method is removed; `orpheus.delegateTask` now opens a "Delegation" tab in the management editor panel (renamed from "Orpheus: Manage Agents & Accounts" to **Orpheus Management**, now with three tabs: Agents, Accounts, Delegation).
+
+- The Delegation tab shows an originating-agent selector (defaulting to the active session's most recently active agent, since there is no existing "currently selected composer agent" state to read instead), a receiving-agent selector (excluding the originating agent), the active conversation's workspace/busy context, both agents' account info, a live effective-permission/decision preview, and a task textarea with Delegate/Cancel actions.
+- The preview and the actual submission both reuse existing logic with nothing duplicated: `Orchestration.previewDelegation(sessionId, fromAlias, toAlias)` (new, read-only, built from the same private `evaluateDelegationDecision`/`computeDelegationCeiling` helpers `delegate()` itself uses, factored out rather than copied) is a preview only; the real authorization is re-run in full, unchanged, inside `delegate()` when the user actually submits. `ChatViewProvider.requestDelegation` is a one-line wrapper around the exact same `runDelegation` the old QuickPick flow called, so delegated execution and results still stream into the active chat session exactly as before, and cross-account/ask approvals still render through the existing chat-view `pendingApprovals`/`ApprovalRegistry` UI, not a second mechanism.
+- `ManagementPanelProvider` gained three narrow callback deps (`getDelegationContext`, `previewDelegation`, `requestDelegation`), the same injection pattern already used for `onChange`/`disconnectAccount`, wired in `extension.ts` to three new thin `ChatViewProvider` methods. `ManagementPanelProvider` still has no direct `SessionStore`/`Orchestration` reference; it reaches session/workspace context and delegation only through those callbacks, never by reimplementing `ensureSession`/`resolveWorkspace`.
+- Fixed a pre-existing gap while here: `ManagementPanelProvider.show(section)` only set the section at panel _creation_; calling it while the panel was already open (as `orpheus.delegateTask` now always does) just revealed whatever tab was last active. A new `showSection` host→webview message fixes this for all callers, not just the new one.
+- Agent-initiated delegation (`delegate_to_agent`) is unchanged. The chat composer still has no Delegate button.
+
+### Verification
+
+`npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check` all pass. `npm test`: **210 passed, 1 gated live-provider test skipped, 211 total**. New/updated tests: `tests/unit/orchestration/delegate.test.ts` (`previewDelegation` mirrors `delegate`'s decision/ceiling and never throws), `tests/unit/ui/managementPanelProvider.test.ts` (`previewDelegation`/`submitDelegation` message routing, `show('delegation')` on an already-open panel), `tests/unit/ui/chatViewProvider.test.ts` (the three new wrapper methods call through to existing logic). No live model inference was run; actual on-screen layout/behavior of the new tab is DOM/host-fixture tested only and still needs an F5 pass (open an existing two-agent conversation, run `Orpheus: Delegate Task`, confirm it lands on Delegation even when the panel was already open elsewhere, the preview updates on selection change, and submitting reveals the chat view with results/approvals appearing there).
+
+## T042/T059 delegation authorization and task retry/checkpoint: 2026-12-14
+
+This section is the current source of truth and supersedes the stabilization handover's "T042 and T059 remain unchecked" statement below. The maintainer supplied concrete, reviewed rules for both (see `specs/001-orpheus-foundation/tasks.md`'s T042/T059 entries and `spec.md`'s FR-007/FR-011 for the authoritative text); this pass implements them.
+
+### T042: full multi-layer delegation authorization (implemented)
+
+All seven layers from the original design are now enforced, not just the receiving agent's own `delegationAuthorization` (layer 7):
+
+- **Global**: `orpheus.delegationEnabled` (`package.json`, `scope: application`, default `true`). Application scope is VS Code's own mechanism restricting a setting to User level only: no workspace or folder settings file, including an untrusted repository's, can set or override it. Checked first in `Orchestration.delegate`/`retry` via `ExecutionHooks.delegationEnabled`.
+- **Workspace**: already structurally enforced (no new code) by `runTurn`'s session-workspace resolution and per-turn workspace-trust check; documented in `permissions.ts`'s design comment.
+- **Account**: a cross-account hop (`fromAgent.accountId !== toAgent.accountId`) always forces at least `ask`, and `chatViewProvider.requestDelegationApproval` names both account labels and the task content being shared, never a generic "ask."
+- **Session**: a receiving agent not yet in `session.participatingAgentIds` is floored to at least `ask` regardless of its own configured policy. The discoverability/teammate roster (`listAvailableTeammates`) is explicitly NOT treated as session authorization; it only tells an agent who exists, not who this session has approved.
+- **Provider**: a new `isProviderAvailable` check (wired to `codexAdapters.isConnected`) is centralized in `Orchestration.evaluateDelegationDecision`, used identically by manual delegation, the `delegate_to_agent` dynamic tool, and retry. The prior ad hoc duplicate (only on the agent-initiated path, in `chatViewProvider.handleAgentToolCall`) was removed.
+- **Task**: `agentPermissions.narrowPermissions` clamps sandbox mode, approval policy, and network access jointly (never as one scalar ordering) to the more restrictive of two tuples. `SessionTask.permissionCeiling` carries this through nested delegation chains against the chain's ORIGINAL ceiling (read from the parent's own `permissionCeiling`, not just its immediate effective permissions), so A→B→C narrows cumulatively.
+- **Combination**: every layer above only narrows; `evaluateDelegatedAction`'s `deny` short-circuits first. No separate merge step was needed.
+
+Tests: `tests/unit/orchestration/delegate.test.ts` (one regression per layer, plus a two-hop chain case), `tests/unit/ui/chatViewProvider.test.ts` (cross-account approval wording).
+
+### T059: task retry, checkpoint, and controls (implemented except automatic retry, which stays open)
+
+- **Checkpoint fields** added to `SessionTask`: `threadRef`, `workspacePath` (both snapshotted during `runTurn`), `permissionCeiling`, `delegatedBy`, `previousAttempts`. `responseParts` continues to be reused as the best-effort record of tool calls/activity/file changes; it is documented as exactly that (best-effort, limited to what the provider reports), not claimed to guarantee a complete record of "decisions and unresolved issues."
+- **Explicit, user-triggered retry only**: `Orchestration.retry(sessionId, taskId)`, reachable via a new `retryTask` webview message and a "Retry" button on failed/interrupted/timed-out tasks in `media/chat.js`. Retry is restricted to `failed`/`interrupted`/`timedOut` tasks. It reuses the task's own `id` (not a new unrelated task) and the session's existing provider thread for conversational continuity; it is explicitly retry (a fresh turn), never claimed as resuming the interrupted turn itself, which Codex's protocol does not expose. The prior attempt's full terminal state (status, partial result, response parts, error, timestamps) is pushed onto `previousAttempts` before being reset, never overwritten.
+- **Revalidation on retry**: for a delegated task, retry re-runs the same `evaluateDelegationDecision` (global/session/account/provider layers) against CURRENT state, and clamps the retried permission to the more restrictive of the original `permissionCeiling` and the current configuration, so neither a loosened nor a since-changed config can grant more than the original ceiling allowed.
+- **Cancellation scope and no-silent-restart**: both were already correct (the `active` map is keyed per `sessionId:agentId`, and `recoverInterruptedTasks` only marks tasks `interrupted`, never resubmits); covered by new regression tests, not new production code.
+- **Automatic retry is explicitly NOT implemented, and this is a deliberate, permanent-until-the-protocol-changes limitation, not an oversight.** Codex's protocol (`codexAdapter.ts`/`jsonRpcClient.ts`) has no typed signal anywhere distinguishing "request never dispatched" from "dispatched, outcome unknown": every connection/transport/execution failure surfaces as an indistinguishable plain `Error`. An earlier draft of this work inferred safety from "no stream event observed yet"; that inference was identified as unsound (absence of an observed event is not proof that no side effect occurred) and was removed rather than shipped. Do not add automatic retry without a real protocol-level dispatch-confirmation signal from Codex.
+
+Tests: `tests/unit/orchestration/retry.test.ts`, `tests/unit/ui/chatViewProvider.test.ts`.
+
+### Verification
+
+`npm run compile`, `npm run typecheck`, `npm run lint`, `npm run format:check` all pass. `npm test`: **205 passed, 1 gated live-provider test skipped, 206 total**, no failures. No live model inference was run. Packaging was not repeated this pass.
+
 ## Documentation punctuation
 
 Replaced prose dashes with commas, parentheses, colons or sentences across project

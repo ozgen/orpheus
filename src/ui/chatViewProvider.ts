@@ -236,6 +236,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'cancel':
         await this.cancel(message.agentAlias);
         return;
+      case 'retryTask':
+        if (typeof message.sessionId === 'string' && typeof message.taskId === 'string')
+          await this.retryTask(message.sessionId, message.taskId);
+        return;
       case 'requestSignIn':
         await vscode.commands.executeCommand('orpheus.signIn');
         return;
@@ -501,6 +505,44 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** T059: explicit user-triggered retry of one failed/interrupted/timed-out task, never automatic. */
+  private async retryTask(sessionId: string, taskId: string): Promise<void> {
+    if (this.busy || sessionId !== this.sessionId) return;
+    if (!vscode.workspace.isTrusted) {
+      await this.postError('Trust this workspace before running Codex');
+      return;
+    }
+    const session = await this.sessions.get(sessionId);
+    const task = session?.tasks?.find((entry) => entry.id === taskId);
+    const agentAlias = task?.agentAlias ?? (await this.agents.get(task?.agentId ?? ''))?.alias;
+    if (!task || !agentAlias) {
+      await this.postError('That task is no longer available to retry');
+      return;
+    }
+    this.busy = true;
+    this.cancellationRequested = false;
+    this.activeAlias = agentAlias;
+    try {
+      let state = await this.buildBaseState();
+      this.streamState = state;
+      for await (const event of this.orchestration.retry(sessionId, taskId)) {
+        state = { ...(await this.buildBaseState()), streaming: state.streaming };
+        state = applyStreamEvent(state, agentAlias, event);
+        this.streamState = state;
+        this.post({ type: 'state', state });
+      }
+    } catch (err) {
+      this.busy = false;
+      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+      return;
+    } finally {
+      this.busy = false;
+      this.activeAlias = undefined;
+      await this.postState({ error: this.streamState?.error });
+      this.streamState = undefined;
+    }
+  }
+
   /**
    * Resolves which agent/session a server-initiated approval or tool call
    * belongs to by scanning ALL sessions' thread refs (never inferring
@@ -651,13 +693,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       call.signal?.throwIfAborted();
       if (!context.agentId || !this.orchestration.isActive(context.sessionId, context.agentId))
         throw new Error('The calling task is no longer active');
-      const target = await this.agents.resolve(toAlias);
-      await this.agents.validateBinding(target);
-      if (
-        !this.codexAdapters.isConnected(target.accountId) ||
-        target.delegationAuthorization === 'deny'
-      )
-        throw new Error('The requested teammate is not authorized or available');
+      // Provider availability and delegation-authorization are enforced
+      // centrally by Orchestration.delegate for every caller (T042); no
+      // duplicate ad hoc check here.
       let parts: import('../providers/provider.contract.ts').ResponsePart[] = [];
       for await (const event of this.orchestration.delegate(
         context.sessionId,
@@ -910,33 +948,45 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
-  /** Manual delegation trigger: Command Palette / settings QuickPick, not the main composer. */
-  async delegateTask(): Promise<void> {
-    if (this.busy) return;
-    const agentList = await this.agents.list();
-    if (agentList.length < 2) {
-      void vscode.window.showInformationMessage(
-        'Orpheus: configure at least two agents to delegate between them',
-      );
-      return;
-    }
-    const fromPicked = await vscode.window.showQuickPick(
-      agentList.map((a) => ({ label: `@${a.alias}`, alias: a.alias })),
-      { placeHolder: 'Delegate FROM which agent?' },
-    );
-    if (!fromPicked) return;
-    const toPicked = await vscode.window.showQuickPick(
-      agentList
-        .filter((a) => a.alias !== fromPicked.alias)
-        .map((a) => ({ label: `@${a.alias}`, alias: a.alias })),
-      { placeHolder: 'Delegate TO which agent?' },
-    );
-    if (!toPicked) return;
-    const task = await vscode.window.showInputBox({
-      prompt: `Task to delegate to @${toPicked.alias}`,
-    });
-    if (!task || !task.trim()) return;
-    await this.runDelegation(fromPicked.alias, toPicked.alias, task.trim());
+  /**
+   * For the management page's Delegation tab: read-only context, never
+   * mutates. `defaultFromAlias` is derived from the session's most recent
+   * history entry (there is no existing "currently selected composer
+   * agent" state on the host side to read from instead).
+   */
+  async getDelegationContext(): Promise<{
+    sessionId: string;
+    workspaceLabel?: string;
+    defaultFromAlias?: string;
+    busy: boolean;
+  }> {
+    const state = await this.buildBaseState();
+    const session = await this.sessions.get(this.sessionId);
+    const lastAgentId = [...(session?.history ?? [])]
+      .reverse()
+      .find((h) => h.role === 'user')?.agentId;
+    const defaultFromAlias =
+      state.agents.find((a) => a.id === lastAgentId)?.alias ?? state.agents[0]?.alias;
+    return {
+      sessionId: this.sessionId,
+      workspaceLabel: state.workspaceLabel,
+      defaultFromAlias,
+      busy: this.busy,
+    };
+  }
+
+  /** For the management page's Delegation tab: a read-only preview, never a substitute for `Orchestration.delegate`'s own checks. */
+  async previewDelegation(fromAlias: string, toAlias: string) {
+    return this.orchestration.previewDelegation(this.sessionId, fromAlias, toAlias);
+  }
+
+  /** Entry point for the management page's Delegation tab: identical to the former QuickPick flow's final step. */
+  async requestDelegation(
+    fromAlias: string,
+    toAlias: string,
+    taskDescription: string,
+  ): Promise<void> {
+    await this.runDelegation(fromAlias, toAlias, taskDescription);
   }
 
   private async runDelegation(
@@ -1001,6 +1051,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     signal?: AbortSignal,
   ): Promise<boolean> {
     const requestId = randomUUID();
+    // T042 Account layer: a cross-account hop must name both accounts and
+    // the content being shared, so the approval is informed consent, not a
+    // generic "ask" that happens to also cover this case.
+    let summary = `@${fromAgent.alias} wants to delegate to @${toAgent.alias}: ${taskDescription}`;
+    if (fromAgent.accountId !== toAgent.accountId) {
+      const [fromAccount, toAccount] = await Promise.all([
+        this.accounts.get(fromAgent.accountId),
+        this.accounts.get(toAgent.accountId),
+      ]);
+      summary =
+        `Cross-account delegation: @${fromAgent.alias} (${fromAccount?.label ?? fromAgent.accountId}) ` +
+        `wants to share this task with @${toAgent.alias} (${toAccount?.label ?? toAgent.accountId}): ${taskDescription}`;
+    }
     const approval: PendingApproval = {
       requestId,
       accountId: toAgent.accountId,
@@ -1008,7 +1071,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       agentAlias: toAgent.alias,
       sessionId,
       method: 'orpheus/delegate',
-      summary: `@${fromAgent.alias} wants to delegate to @${toAgent.alias}: ${taskDescription}`,
+      summary,
     };
     try {
       await vscode.commands.executeCommand('orpheus.openChat');

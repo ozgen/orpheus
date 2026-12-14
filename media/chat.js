@@ -435,6 +435,22 @@
       );
       if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
       children.push(progress);
+    } else if (
+      task &&
+      (task.status === 'failed' || task.status === 'interrupted' || task.status === 'timedOut')
+    ) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'retry-task';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', () => {
+        vscode.postMessage({
+          type: 'retryTask',
+          sessionId: currentState.sessionId,
+          taskId: task.id,
+        });
+      });
+      children.push(retry);
     }
     reconcile(row.body, children);
   }

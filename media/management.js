@@ -16,6 +16,11 @@
     }
     byId('section-agents').hidden = name !== 'agents';
     byId('section-accounts').hidden = name !== 'accounts';
+    byId('section-delegation').hidden = name !== 'delegation';
+    // The delegation tab shows the ACTIVE chat session's context, which can
+    // change while this panel stays open: re-pull full state on every visit,
+    // the same path the initial 'ready' message already uses.
+    if (name === 'delegation') vscode.postMessage({ type: 'ready' });
   }
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', () => showSection(tab.dataset.section));
@@ -236,6 +241,117 @@
     vscode.postMessage({ type: 'createAccount' }),
   );
 
+  // --- Delegation ---------------------------------------------------------
+  let delegationDefaultsAppliedFor = null; // tracks which sessionId defaults were last applied for
+
+  function agentLabel(agent) {
+    return agent.displayName ? `${agent.displayName} (@${agent.alias})` : `@${agent.alias}`;
+  }
+
+  function populateDelegationAgentOptions() {
+    const fromSelect = byId('delegation-fromAlias');
+    const toSelect = byId('delegation-toAlias');
+    const previousFrom = fromSelect.value;
+    fromSelect.replaceChildren();
+    for (const agent of currentState.agents) {
+      fromSelect.appendChild(new Option(agentLabel(agent), agent.alias));
+    }
+    if (currentState.agents.some((a) => a.alias === previousFrom)) fromSelect.value = previousFrom;
+
+    const context = currentState.delegationContext;
+    if (context && delegationDefaultsAppliedFor !== context.sessionId) {
+      delegationDefaultsAppliedFor = context.sessionId;
+      if (context.defaultFromAlias) fromSelect.value = context.defaultFromAlias;
+    }
+
+    const previousTo = toSelect.value;
+    toSelect.replaceChildren();
+    for (const agent of currentState.agents) {
+      if (agent.alias === fromSelect.value) continue;
+      toSelect.appendChild(new Option(agentLabel(agent), agent.alias));
+    }
+    if (currentState.agents.some((a) => a.alias === previousTo && a.alias !== fromSelect.value))
+      toSelect.value = previousTo;
+  }
+
+  function requestDelegationPreview() {
+    const fromAlias = byId('delegation-fromAlias').value;
+    const toAlias = byId('delegation-toAlias').value;
+    if (fromAlias && toAlias && fromAlias !== toAlias)
+      vscode.postMessage({ type: 'previewDelegation', fromAlias, toAlias });
+  }
+
+  function renderDelegationInfo() {
+    const context = currentState.delegationContext;
+    byId('delegation-context').textContent = context
+      ? `Conversation: ${context.workspaceLabel || 'General conversation (no workspace)'}${context.busy ? ' · Busy: this conversation is currently running a turn' : ''}`
+      : '';
+
+    const fromAgent = currentState.agents.find(
+      (a) => a.alias === byId('delegation-fromAlias').value,
+    );
+    const toAgent = currentState.agents.find((a) => a.alias === byId('delegation-toAlias').value);
+    byId('delegation-accounts').textContent =
+      fromAgent && toAgent
+        ? `${agentLabel(fromAgent)}: ${accountLabel(fromAgent.accountId)} · ${agentLabel(toAgent)}: ${accountLabel(toAgent.accountId)}`
+        : '';
+
+    const preview = currentState.delegationPreview;
+    const previewEl = byId('delegation-preview');
+    if (!preview) previewEl.textContent = '';
+    else if ('error' in preview) previewEl.textContent = `Preview unavailable: ${preview.error}`;
+    else {
+      const perm = preview.permissionCeiling;
+      previewEl.textContent =
+        `Preview (re-checked on submit): ${preview.decision}` +
+        `${preview.crossAccount ? ' · cross-account consent required' : ''}` +
+        `${!preview.alreadyParticipating ? ' · not yet in this conversation (treated as ask)' : ''}` +
+        ` · effective permission: ${perm.permissionMode} / ${perm.approvalPolicy} / ${perm.networkAccess ? 'network allowed' : 'no network'}`;
+    }
+
+    byId('delegation-submit').disabled = Boolean(context?.busy);
+  }
+
+  function resetDelegationForm() {
+    byId('delegation-task').value = '';
+    byId('delegation-form-error').hidden = true;
+    delegationDefaultsAppliedFor = null;
+    populateDelegationAgentOptions();
+    renderDelegationInfo();
+    requestDelegationPreview();
+  }
+
+  byId('delegation-fromAlias').addEventListener('change', () => {
+    populateDelegationAgentOptions();
+    renderDelegationInfo();
+    requestDelegationPreview();
+  });
+  byId('delegation-toAlias').addEventListener('change', () => {
+    renderDelegationInfo();
+    requestDelegationPreview();
+  });
+  byId('delegation-cancel').addEventListener('click', () => resetDelegationForm());
+  byId('delegation-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fromAlias = byId('delegation-fromAlias').value;
+    const toAlias = byId('delegation-toAlias').value;
+    const task = byId('delegation-task').value.trim();
+    const errorEl = byId('delegation-form-error');
+    if (!fromAlias || !toAlias || fromAlias === toAlias) {
+      errorEl.textContent = 'Choose two different agents.';
+      errorEl.hidden = false;
+      return;
+    }
+    if (!task) {
+      errorEl.textContent = 'Describe the task to delegate.';
+      errorEl.hidden = false;
+      return;
+    }
+    errorEl.hidden = true;
+    vscode.postMessage({ type: 'submitDelegation', fromAlias, toAlias, task });
+    byId('delegation-task').value = '';
+  });
+
   // --- Host messages ---------------------------------------------------------
   function render() {
     byId('error').textContent = currentState.error || '';
@@ -249,10 +365,15 @@
         byId('agent-reasoningEffort').value,
       );
     }
+    byId('delegation-unavailable').hidden = currentState.agents.length >= 2;
+    byId('delegation-form').hidden = currentState.agents.length < 2;
+    populateDelegationAgentOptions();
+    renderDelegationInfo();
   }
 
   window.addEventListener('message', (event) => {
     if (event.data?.type === 'agentSaved') byId('agent-form').hidden = true;
+    if (event.data?.type === 'showSection') showSection(event.data.section);
     if (event.data?.type === 'state') {
       currentState = event.data.state;
       render();

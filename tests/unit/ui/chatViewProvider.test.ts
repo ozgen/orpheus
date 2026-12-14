@@ -475,3 +475,115 @@ test('diff messages resolve persisted provider identities and reject stale, forg
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('T042 Account layer: a cross-account delegation approval names both accounts and the shared task content', async () => {
+  const { dir, host, provider, states } = await setup(true);
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    await accounts.create({
+      id: 'account-2',
+      label: 'Secondary Account',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    const agents = new AgentStore(storage, accounts);
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      provider: 'codex',
+      accountId: 'account-2',
+    });
+    const fromAgent = await agents.resolve('coder');
+    const toAgent = await agents.resolve('reviewer');
+    const pending = provider.requestDelegationApproval(
+      fromAgent,
+      toAgent,
+      'Share this diff',
+      'default',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const approval = states.at(-1)?.pendingApprovals.find((a) => a.agentAlias === 'reviewer');
+    assert.match(approval?.summary ?? '', /Cross-account delegation/);
+    assert.match(approval?.summary ?? '', /Account/);
+    assert.match(approval?.summary ?? '', /Secondary Account/);
+    assert.match(approval?.summary ?? '', /Share this diff/);
+    await host.handleMessage({
+      type: 'resolveApproval',
+      requestId: approval!.requestId,
+      decision: 'deny',
+    });
+    assert.equal(await pending, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('T059: retryTask re-invokes orchestration.retry for the addressed task and updates state, mirroring cancel/openChangeDiff addressing', async () => {
+  const { dir, host, sessions, states } = await setup(true);
+  try {
+    await host.submitPrompt('coder', 'Keep my message');
+    const failed = (await sessions.get('default'))?.tasks?.[0];
+    assert.equal(failed?.status, 'failed');
+
+    // Unknown session/task: silently ignored, same as openChangeDiff's stale-session guard.
+    await host.handleMessage({ type: 'retryTask', sessionId: 'not-default', taskId: failed!.id });
+    assert.equal((await sessions.get('default'))?.tasks?.length, 1);
+
+    await host.handleMessage({ type: 'retryTask', sessionId: 'default', taskId: failed!.id });
+    const retried = (await sessions.get('default'))?.tasks?.find((t) => t.id === failed!.id);
+    // Still fails (the fixture's connection always fails), but it is the
+    // SAME retried task, not a new unrelated one, and the state posted
+    // afterward reflects it.
+    assert.equal((await sessions.get('default'))?.tasks?.length, 1);
+    assert.equal(retried?.status, 'failed');
+    assert.equal(retried?.previousAttempts?.length, 1);
+    assert.equal(retried?.previousAttempts?.[0].status, 'failed');
+    assert.ok(states.at(-1)?.error);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('getDelegationContext/previewDelegation/requestDelegation wrap buildBaseState/Orchestration.previewDelegation/runDelegation, never reimplementing them', async () => {
+  const { dir, host, provider, sessions, states } = await setup(false);
+  try {
+    const storage = new FileStorage(dir);
+    const agents = new AgentStore(storage, new AccountStore(storage));
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      provider: 'codex',
+      accountId: 'account',
+      delegationAuthorization: 'allow',
+    });
+
+    await host.submitPrompt('coder', 'First message');
+    // This fixture's Orchestration has no approval callback injected (fails
+    // closed to "denied"); mark reviewer as already participating so the
+    // Session-layer floor doesn't force an "ask" this test can't satisfy.
+    await sessions.setThreadRef('default', 'reviewer', 'prior-thread');
+
+    const context = await provider.getDelegationContext();
+    assert.equal(context.sessionId, 'default');
+    assert.equal(context.defaultFromAlias, 'coder');
+    assert.equal(context.busy, false);
+
+    const preview = await provider.previewDelegation('coder', 'reviewer');
+    assert.ok(!('error' in preview));
+
+    await provider.requestDelegation('coder', 'reviewer', 'Review the diff');
+    const session = await sessions.get('default');
+    assert.equal(
+      session?.history.some(
+        (entry) => entry.agentId === 'reviewer' && entry.content.includes('Review the diff'),
+      ),
+      true,
+    );
+    // Results stream into the SAME chat session's state, same as the
+    // former QuickPick-driven runDelegation path.
+    assert.equal(states.at(-1)?.sessionId, 'default');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
