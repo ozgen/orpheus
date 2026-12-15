@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
 import { CodexCredentialStore } from '../../../src/accounts/codexCredentialStore.ts';
+import { AccountStore } from '../../../src/accounts/accounts.ts';
+import { FileStorage } from '../../../src/storage/storage.ts';
 import type { SecretStore } from '../../../src/accounts/secretStore.types.ts';
 import type { CodexAdapter } from '../../../src/providers/codex/codexAdapter.ts';
 import type { QuotaInfo } from '../../../src/providers/provider.contract.ts';
@@ -78,6 +80,38 @@ test('ensureConnected throws a clear error when no credentials are stored', asyn
   const credentials = new CodexCredentialStore(createFakeSecretStore());
   const registry = new CodexAdapterRegistry(credentials, () => createFakeAdapter([]));
   await assert.rejects(() => registry.ensureConnected('missing'), /No stored Codex credentials/);
+});
+
+test('ensureConnected refuses a native account (temporarily disabled), blocking direct and delegated execution without connecting', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-disabled-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir));
+    await accounts.create({
+      id: 'native-acc',
+      provider: 'codex',
+      label: 'Native',
+      credentialHandle: undefined,
+      authenticationMethod: 'native',
+      nativeIdentity: { userId: 'user', accountId: 'workspace' },
+    });
+    const connectCalls: string[] = [];
+    const credentials = new CodexCredentialStore(createFakeSecretStore());
+    const registry = new CodexAdapterRegistry(
+      credentials,
+      () => createFakeAdapter(connectCalls),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      accounts,
+    );
+    await assert.rejects(() => registry.ensureConnected('native-acc'), /temporarily unsupported/);
+    assert.equal(connectCalls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('resolve throws before a connection has been established', () => {

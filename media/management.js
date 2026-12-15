@@ -36,6 +36,7 @@
 
   function agentStatusLabel(status) {
     if (status === 'accountRemoved') return 'Account removed';
+    if (status === 'accountUnsupported') return 'Native sign-in temporarily unsupported';
     if (status === 'accountDisconnected') return 'Needs reauthentication';
     return '';
   }
@@ -362,6 +363,13 @@
       subtitle.textContent +=
         account.authenticationMethod === 'native' ? ' · Native Codex' : ' · SIWC';
       meta.append(title, subtitle);
+      if (account.authenticationMethod === 'native') {
+        const note = document.createElement('span');
+        note.className = 'info-line';
+        note.textContent =
+          'Temporarily unsupported — reassign agents to a ChatGPT (SIWC) account. Credentials are preserved.';
+        meta.append(note);
+      }
       renderQuota(meta, account);
 
       const actions = document.createElement('div');
@@ -384,6 +392,7 @@
       const reauthBtn = document.createElement('button');
       reauthBtn.className = 'secondary';
       reauthBtn.textContent = 'Reauthenticate';
+      reauthBtn.disabled = account.authenticationMethod === 'native';
       reauthBtn.addEventListener('click', () =>
         vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
       );
@@ -396,6 +405,7 @@
       const connectionBtn = document.createElement('button');
       connectionBtn.className = 'secondary';
       connectionBtn.textContent = account.connected ? 'Stop provider' : 'Reconnect';
+      connectionBtn.disabled = !account.connected && account.authenticationMethod === 'native';
       connectionBtn.addEventListener('click', () =>
         vscode.postMessage({
           type: account.connected ? 'stopAccountProvider' : 'connectAccount',
@@ -433,7 +443,9 @@
   function populateDelegationAgentOptions() {
     const fromSelect = byId('delegation-fromAlias');
     const toSelect = byId('delegation-toAlias');
-    const selectable = currentState.agents.filter((a) => a.status !== 'accountRemoved');
+    const selectable = currentState.agents.filter(
+      (a) => a.status !== 'accountRemoved' && a.status !== 'accountUnsupported',
+    );
     const previousFrom = fromSelect.value;
     fromSelect.replaceChildren();
     for (const agent of selectable) {

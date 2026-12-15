@@ -782,7 +782,9 @@ test('native login handles early completion, persists across restart and uses na
       cwd: '/workspace',
       permissionMode: 'workspaceWrite',
     });
-    assert.equal(first.sent.thread.modelProvider, 'openai');
+    // Native omits modelProvider so the binary uses its own logged-in provider,
+    // rather than an unregistered, unverified override (T078 investigation).
+    assert.equal(first.sent.thread.modelProvider, undefined);
     assert.equal(first.sent.thread.sandbox, undefined);
     assert.equal(first.sent.turn.sandboxPolicy, undefined);
     assert.equal(first.sent.turn.permissions, 'orpheus-account-write-offline');
@@ -813,6 +815,40 @@ test('native login handles early completion, persists across restart and uses na
   } finally {
     await adapter.shutdown();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('native omits modelProvider at thread/start, thread/resume and turn/start; SIWC keeps its explicit provider at every boundary (T078 fix)', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-native-provider-'));
+  const make = () =>
+    new CodexAdapter(() => ({
+      command: process.execPath,
+      args: ['--experimental-strip-types', fixturePath],
+    }));
+  let native = make();
+  try {
+    await native.connect({ authenticationMethod: 'native', codexHome: home });
+    const started = await inspectSentConfig(native, undefined, { cwd: '/workspace' });
+    assert.equal(started.sent.thread.modelProvider, undefined);
+    assert.equal('modelProvider' in started.sent.turn, false);
+
+    // A fresh adapter instance against the same thread forces thread/resume.
+    await native.shutdown();
+    native = make();
+    await native.connect({ authenticationMethod: 'native', codexHome: home });
+    const resumed = await inspectSentConfig(native, started.threadRef, { cwd: '/workspace' });
+    assert.equal(resumed.sent.thread.modelProvider, undefined);
+  } finally {
+    await native.shutdown();
+    await rm(home, { recursive: true, force: true });
+  }
+
+  const siwc = await createConnectedAdapter();
+  try {
+    const started = await inspectSentConfig(siwc, undefined, { cwd: '/workspace' });
+    assert.equal(started.sent.thread.modelProvider, 'openai_chatgpt_plan');
+  } finally {
+    siwc.dispose();
   }
 });
 

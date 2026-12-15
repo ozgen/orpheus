@@ -11,7 +11,8 @@ import type { CodexAuthenticationMethod } from '../../accounts/accounts.types.ts
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
 // Removed accounts require reassignment; disconnected accounts can reconnect lazily.
-export type AgentStatus = 'active' | 'accountDisconnected' | 'accountRemoved';
+export type AgentStatus =
+  'active' | 'accountDisconnected' | 'accountRemoved' | 'accountUnsupported';
 
 export interface AgentDetail {
   executionTimeoutSeconds?: number;

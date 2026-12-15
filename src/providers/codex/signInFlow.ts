@@ -12,7 +12,7 @@ import type {
 } from '../../accounts/accounts.types.ts';
 import type { AccountStore } from '../../accounts/accounts.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
-import type { CodexAdapterRegistry } from './codexAdapterRegistry.ts';
+import { NATIVE_AUTH_DISABLED_REASON, type CodexAdapterRegistry } from './codexAdapterRegistry.ts';
 
 export interface SignInFlowDeps {
   openExternal: (url: string) => Promise<void> | void;
@@ -35,30 +35,7 @@ export async function performSignIn(
   labelHint: string,
   authenticationMethod: CodexAuthenticationMethod = 'siwc',
 ): Promise<Account> {
-  if (authenticationMethod === 'native') {
-    const accountId = (deps.randomId ?? randomUUID)();
-    if (await deps.accounts.get(accountId)) throw new Error('Account already exists');
-    const identity = await (deps.nativeSignIn
-      ? deps.nativeSignIn(accountId)
-      : deps.codexAdapters.signInNative(accountId, deps.openExternal));
-    try {
-      const account: Account = {
-        id: accountId,
-        provider: 'codex',
-        label: labelHint,
-        credentialHandle: undefined,
-        authenticationMethod: 'native',
-        nativeIdentity: identity,
-      };
-      await deps.accounts.create(account);
-      await deps.codexAdapters.ensureConnected(accountId);
-      return account;
-    } catch (error) {
-      await deps.codexAdapters.logoutNative(accountId);
-      await deps.accounts.remove(accountId);
-      throw error;
-    }
-  }
+  if (authenticationMethod === 'native') throw new Error(NATIVE_AUTH_DISABLED_REASON);
   const signInFn = deps.signIn ?? defaultSignIn;
   const randomId = deps.randomId ?? randomUUID;
 
@@ -97,12 +74,7 @@ export async function performReauthentication(
   if (!account) throw new Error(`Unknown account: ${accountId}`);
 
   if (account.authenticationMethod === 'native') {
-    if (!account.nativeIdentity) throw new Error('Native Codex account identity is missing');
-    if (deps.nativeSignIn) await deps.nativeSignIn(accountId, account.nativeIdentity);
-    else
-      await deps.codexAdapters.signInNative(accountId, deps.openExternal, account.nativeIdentity);
-    await deps.codexAdapters.ensureConnected(accountId);
-    return;
+    throw new Error(NATIVE_AUTH_DISABLED_REASON);
   }
 
   const oldTokens = await deps.credentials.load(accountId);

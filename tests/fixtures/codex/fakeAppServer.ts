@@ -178,6 +178,7 @@ rl.on('line', (line) => {
       break;
     }
     case 'thread/resume':
+      lastThreadParams = req.params;
       send({ id: req.id, result: { threadId: req.params?.threadId } });
       break;
     case 'turn/start': {

@@ -546,7 +546,9 @@ export class CodexAdapter implements ProviderAdapter {
       model,
       developerInstructions: options?.instructions,
       cwd,
-      modelProvider: this.native ? 'openai' : 'openai_chatgpt_plan',
+      // Native already has its own logged-in provider; only SIWC needs an explicit
+      // override (the custom provider registered in defaultProcessSpec's -c flags).
+      modelProvider: this.native ? undefined : 'openai_chatgpt_plan',
       approvalPolicy,
       approvalsReviewer: 'user',
       sandbox: permissionProfile ? undefined : sandboxMode(options?.permissionMode),
@@ -564,25 +566,45 @@ export class CodexAdapter implements ProviderAdapter {
           ? [DELEGATE_TOOL_SPEC]
           : undefined,
     };
+    // Sanitized: no secrets, no prompt/instructions text. Logged so a bootstrap
+    // failure (e.g. a provider-rejected config value) shows what was actually sent.
+    const bootstrapContext = () =>
+      `account=${this.native ? 'native' : 'siwc'} cwd=${cwd} modelProvider=${config.modelProvider ?? '(native default)'} permissions=${permissionProfile ?? sandboxMode(options?.permissionMode)} model=${model ?? '(default)'}`;
     let threadId = threadRef;
     if (!threadId) {
       let result: { thread: { id: string } };
+      this.log(`[bootstrap] thread/start ${bootstrapContext()}`);
       try {
-        result = await client.request('thread/start', config);
+        try {
+          result = await client.request('thread/start', config);
+        } catch (error) {
+          if (!config.dynamicTools || !this.isExperimentalRejection(error)) throw error;
+          this.disableExperimentalApi();
+          if (options?.workspaceFree)
+            throw new Error(
+              'This runtime cannot enforce workspace-free permissions; select a workspace for ordinary chat.',
+            );
+          result = await client.request('thread/start', { ...config, dynamicTools: undefined });
+        }
       } catch (error) {
-        if (!config.dynamicTools || !this.isExperimentalRejection(error)) throw error;
-        this.disableExperimentalApi();
-        if (options?.workspaceFree)
-          throw new Error(
-            'This runtime cannot enforce workspace-free permissions; select a workspace for ordinary chat.',
-          );
-        result = await client.request('thread/start', { ...config, dynamicTools: undefined });
+        this.log(
+          `[bootstrap] thread/start failed: ${bootstrapContext()} error=${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
       }
       threadId = result.thread.id;
       this.loadedThreads.add(threadId);
     } else if (!this.loadedThreads.has(threadId)) {
       const resumeConfig = { ...config, dynamicTools: undefined };
-      await client.request('thread/resume', { threadId, ...resumeConfig });
+      this.log(`[bootstrap] thread/resume ${bootstrapContext()}`);
+      try {
+        await client.request('thread/resume', { threadId, ...resumeConfig });
+      } catch (error) {
+        this.log(
+          `[bootstrap] thread/resume failed: ${bootstrapContext()} error=${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      }
       this.loadedThreads.add(threadId);
     }
     await options?.onThreadReady?.(threadId);
@@ -617,6 +639,7 @@ export class CodexAdapter implements ProviderAdapter {
           'orpheus-team-roster': { value: teammatesContext, kind: 'application' },
         };
       }
+      this.log(`[bootstrap] turn/start ${bootstrapContext()}`);
       const result = await client.request<{ turn: { id: string } }>('turn/start', turnParams);
       if (this.experimentalApi && teammatesContext !== undefined)
         this.lastSentTeammatesContext.set(threadId, teammatesContext);
@@ -628,6 +651,9 @@ export class CodexAdapter implements ProviderAdapter {
       return { threadRef: threadId };
     } catch (error) {
       this.streams.delete(threadId);
+      this.log(
+        `[bootstrap] turn/start failed: ${bootstrapContext()} error=${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error;
     }
   }
@@ -709,7 +735,7 @@ export class CodexAdapter implements ProviderAdapter {
       config: this.protectedPaths.length ? this.protectedProfiles() : undefined,
       approvalPolicy: 'on-request',
       approvalsReviewer: 'user',
-      modelProvider: this.native ? 'openai' : 'openai_chatgpt_plan',
+      modelProvider: this.native ? undefined : 'openai_chatgpt_plan',
     });
     this.loadedThreads.add(threadRef);
   }

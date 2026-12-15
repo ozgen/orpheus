@@ -10,6 +10,7 @@ import { AgentStore } from './agents/agents.ts';
 import { SessionStore } from './sessions/sessions.ts';
 import { Orchestration } from './orchestration/orchestration.ts';
 import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts';
+import type { CodexAuthenticationMethod } from './accounts/accounts.types.ts';
 import { performSignIn } from './providers/codex/signInFlow.ts';
 import { ChatViewProvider } from './ui/chatViewProvider.ts';
 import { ManagementPanelProvider } from './ui/management/managementPanelProvider.ts';
@@ -42,13 +43,18 @@ export function activate(context: vscode.ExtensionContext): void {
   const listAvailableTeammates = async (excludingAgentId: string) => {
     const [all, accountList] = await Promise.all([agents.list(), accounts.list()]);
     // Unused accounts connect lazily; exclude only teammates whose accounts were removed.
+    // Native accounts are temporarily unsupported (NATIVE_AUTH_DISABLED_REASON): excluded
+    // from delegation eligibility, not just connection.
     return all
-      .filter(
-        (a) =>
+      .filter((a) => {
+        const account = accountList.find((acc) => acc.id === a.accountId);
+        return (
           a.id !== excludingAgentId &&
           a.delegationAuthorization !== 'deny' &&
-          accountList.some((account) => account.id === a.accountId),
-      )
+          account &&
+          account.authenticationMethod !== 'native'
+        );
+      })
       .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
   };
 
@@ -188,24 +194,9 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
         throw new Error('Could not open the sign-in browser');
     },
-    chooseAuthenticationMethod: async () => {
-      const selected = await vscode.window.showQuickPick(
-        [
-          {
-            label: 'Sign in with ChatGPT (SIWC)',
-            description: 'Existing ChatGPT plan integration',
-            method: 'siwc' as const,
-          },
-          {
-            label: 'Native Codex',
-            description: 'Codex-managed sign-in with account usage information',
-            method: 'native' as const,
-          },
-        ],
-        { placeHolder: 'Choose how to authenticate this Codex account' },
-      );
-      return selected?.method;
-    },
+    // Native Codex sign-in is temporarily disabled (NATIVE_AUTH_DISABLED_REASON);
+    // SIWC is the only choice until it's re-enabled.
+    chooseAuthenticationMethod: async (): Promise<CodexAuthenticationMethod | undefined> => 'siwc',
     nativeSignIn: async (
       accountId: string,
       identity?: import('./accounts/accounts.types.ts').NativeCodexIdentity,

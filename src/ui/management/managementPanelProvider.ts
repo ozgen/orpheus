@@ -365,9 +365,11 @@ export class ManagementPanelProvider {
       const account = accounts.find((a) => a.id === agent.accountId);
       const status: AgentDetail['status'] = !account
         ? 'accountRemoved'
-        : this.deps.codexAdapters.isConnected(agent.accountId)
-          ? 'active'
-          : 'accountDisconnected';
+        : account.authenticationMethod === 'native'
+          ? 'accountUnsupported'
+          : this.deps.codexAdapters.isConnected(agent.accountId)
+            ? 'active'
+            : 'accountDisconnected';
       return {
         id: agent.id,
         alias: agent.alias,

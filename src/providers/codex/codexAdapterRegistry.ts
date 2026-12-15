@@ -12,6 +12,14 @@ import type { ProviderAdapter, QuotaState } from '../provider.contract.ts';
 import { hasQuotaData } from './codexQuota.ts';
 import type { McpServerHost } from '../mcp/mcpServerHost.ts';
 
+// Temporarily disabled (not removed): custom permission profiles reproduce
+// "failed to load workspace requirements" on native threads (investigated and
+// confirmed against the real pinned binary, independent of Orpheus). Existing
+// native accounts/credentials are preserved; re-enable once native accounts can
+// get filesystem isolation without this mechanism.
+export const NATIVE_AUTH_DISABLED_REASON =
+  'Native Codex authentication is temporarily unsupported. Reassign this agent to a ChatGPT (SIWC) account, or sign in with ChatGPT instead.';
+
 export type CodexAdapterFactory = (accountId: string) => CodexAdapter;
 
 const defaultFactory: CodexAdapterFactory = () => new CodexAdapter();
@@ -82,6 +90,7 @@ export class CodexAdapterRegistry {
   async ensureConnected(accountId: string): Promise<CodexAdapter> {
     const account = await this.accounts?.get(accountId);
     const native = account?.authenticationMethod === 'native';
+    if (native) throw new Error(NATIVE_AUTH_DISABLED_REASON);
     const cached = this.live.get(accountId);
     if (
       cached &&

@@ -272,3 +272,44 @@ test('performReauthentication throws for an unknown account id', async () => {
     /Unknown account/,
   );
 });
+
+test('performSignIn refuses native authentication (temporarily disabled) without creating an account', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  const codexAdapters = {} as unknown as CodexAdapterRegistry;
+
+  await assert.rejects(
+    () =>
+      performSignIn(
+        { openExternal: () => {}, accounts, credentials, codexAdapters },
+        'Native Codex Account',
+        'native',
+      ),
+    /temporarily unsupported/,
+  );
+  assert.deepEqual(await accounts.list(), []);
+});
+
+test('performReauthentication refuses an existing native account (temporarily disabled) without touching its credentials', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  const codexAdapters = {} as unknown as CodexAdapterRegistry;
+  await accounts.create({
+    id: 'native-acc',
+    provider: 'codex',
+    label: 'Native',
+    credentialHandle: undefined,
+    authenticationMethod: 'native',
+    nativeIdentity: { userId: 'user', accountId: 'workspace' },
+  });
+
+  await assert.rejects(
+    () =>
+      performReauthentication(
+        { openExternal: () => {}, accounts, credentials, codexAdapters },
+        'native-acc',
+      ),
+    /temporarily unsupported/,
+  );
+  assert.ok(await accounts.get('native-acc'));
+});

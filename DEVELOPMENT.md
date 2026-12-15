@@ -2,6 +2,142 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Native Codex authentication temporarily disabled (T079): root cause confirmed in isolation, decision made, not a permanent removal: 2026-12-15 (later same day)
+
+### Root cause, confirmed (not a hypothesis this time)
+
+Per explicit approval, ran one final isolated investigation before deciding whether to keep native authentication: a **copy** of the maintainer's real, already-authenticated native Codex credentials (`~/.codex/auth.json`) was placed in a throwaway temp `CODEX_HOME`, and the real pinned `0.177.4` binary was driven directly over its NDJSON protocol — no Orpheus code imported or exercised.
+
+- **Bare `thread/start`/`turn/start`** (no permission profile, no `modelProvider`): succeeded. Real identity confirmed (`account/read`: `ozgn45@gmail.com`, plan `plus`). Real assistant reply streamed back ("OK") and `turn/completed` fired cleanly. Real quota was consumed (now ~1% of the 5h window, ~37% of the 7-day window).
+- **A built-in, colon-prefixed permission profile** (`permissions: ':read-only'`, no custom definition): also succeeded.
+- **Orpheus's exact production config for a native account's first turn** — `permissions: 'orpheus-account-read-offline'` plus a `config.config` map defining that profile (`extends: ':read-only'`, a filesystem deny-map, a network flag) — **reproduced the exact reported error verbatim**: `"failed to load workspace requirements: invalid input parameter"`, surfacing during the inference-streaming connection (`"Reconnecting... 1/5"` through `"5/5"`, then `"Falling back from WebSockets to HTTPS transport"`) after `thread/start`/`turn/start` both already succeeded — matching the "hangs for several seconds, then fails" symptom exactly.
+- This reproduced **regardless of which filesystem path was in the deny-map** — ruling out a "denying your own `CODEX_HOME`" theory formed mid-investigation. The trigger is the custom permission-profile _mechanism_ itself (a named profile that `extends` a built-in one with filesystem/network overrides), not which path it denies, and not `modelProvider` (every probe above omitted it; the earlier fix stands, see below, but it was never the cause).
+
+**Confirmed root cause**: the custom permission-profile mechanism Orpheus uses to enforce **native credential isolation** (denying the shared native-account-storage subtree, so no agent on any account can read another native account's `auth.json`) is itself incompatible with native (ChatGPT-session) thread execution on the pinned runtime. This is a real security property, not incidental — it can't be dropped to "make native work" without weakening exactly the protection it exists for. Fixing this properly means redesigning how native accounts get filesystem isolation, which is out of scope for a quick correction.
+
+### Decision: temporarily disable native authentication (smallest reversible change)
+
+Per the maintainer's explicit decision and fallback criteria (standalone execution succeeds, but required integration fails and a safe fix isn't small):
+
+- `src/providers/codex/signInFlow.ts`: `performSignIn`/`performReauthentication` refuse `authenticationMethod === 'native'` immediately, throwing `NATIVE_AUTH_DISABLED_REASON` (defined once in `codexAdapterRegistry.ts`, imported where needed — not a new feature-flag system, just one exported constant).
+- `src/providers/codex/codexAdapterRegistry.ts`: `ensureConnected()` refuses a native account before any connection work. This is the single, shared entry point for direct chat (`hooks.prepare`), delegation eligibility (`isProviderAvailable`), and `/compact` (the `ensureConnected` hook added for T075) — one guard covers all three, cleanly, with the existing non-silent error-surfacing path (T050) displaying it.
+- `src/extension.ts`: the sign-in QuickPick no longer offers "Native Codex" (SIWC is the only choice); `listAvailableTeammates` additionally excludes native-bound agents from delegation eligibility (MCP `list_teammates` and the dynamic-tool roster both consume this).
+- `media/management.js`: the Delegation tab's "from"/"to" dropdowns exclude agents whose status is the new `accountUnsupported`; the Accounts tab shows a native account's card with an explicit "Temporarily unsupported — reassign agents to a ChatGPT (SIWC) account. Credentials are preserved." note (reusing the existing `.info-line` convention) and disables Reconnect/Reauthenticate (Sign out/Remove remain available — these don't execute anything, and removal must stay user-initiated, never silent).
+- `src/ui/management/managementProtocol.ts` / `managementPanelProvider.ts`: new `AgentStatus` value `accountUnsupported`, computed ahead of the connected/disconnected check for agents bound to a native account; the Agents tab already shows per-status labels, so this needed one new label, not new UI.
+
+**Preserved, unmodified**: native account records, credentials, and the native sign-in/credential-isolation implementation itself — only entry points are gated with an early throw, nothing is deleted. SIWC authentication and execution are completely untouched. The quota-monitoring infrastructure (`quotaFor`, `refreshQuota`, notification merging, stale/exhausted/unavailable distinctions) is unmodified and reusable as-is once native is re-enabled. Cross-account consent, permission ceilings, and MCP discovery/delegation for non-native agents are unaffected — confirmed by the full existing regression suite passing unchanged.
+
+**Reassignment**: no new UI was needed — the Agents tab's existing edit-agent form already lets a user change an agent's bound account via a dropdown; a native-bound agent now showing "Native sign-in temporarily unsupported" makes this discoverable, and reassigning to a SIWC account is the existing flow.
+
+### Review of the earlier `modelProvider` fix: retained, now correctly scoped as a minor correction, not "the fix"
+
+Probes 1 and 3 above (bare config and built-in profile) both **omitted** `modelProvider` entirely and succeeded — direct empirical evidence that the pinned binary's own native-login-configured default handles inference correctly without Orpheus asserting an unverified override. The earlier change (native omits `modelProvider`; SIWC keeps its explicit, registered `'openai_chatgpt_plan'`) is retained on that basis — it's a real, justified correction (asserting a value Orpheus never registers and never confirmed was always wrong in principle, "No Invented Facts"), just not the cause of this bug. Probe 2 reproduced the failure with `modelProvider` already omitted, proving it conclusively.
+
+### Explicitly required cleanup — done
+
+The temp `CODEX_HOME` holding the copied `auth.json`, all four probe scripts, and the earlier protocol-schema scratch directories were deleted from the scratchpad. Verified: no credential content (access/refresh/ID tokens) appears anywhere under the scratchpad, in this repository, in any tool output logged to this conversation, or in any commit (nothing was committed this session). Per the maintainer's explicit instruction, no future investigation will reuse real external Codex credentials without separate approval — an independent, explicitly approved sign-in flow is required instead.
+
+### What remains uncertain
+
+Whether some different arrangement of the permission-profile mechanism (a more-specific filesystem "allow" entry, a different `extends` target, restructuring where the deny-map lives) could avoid the failure was not tested — doing so would mean more real-inference probe cycles, which is exactly the further investigation the maintainer asked not to spend right now. This is the main open question for whoever eventually revisits re-enabling native.
+
+### Criteria for re-enabling native authentication
+
+A way to enforce the native-credential-subtree filesystem deny-map (or an equivalent isolation mechanism that doesn't rely on a custom-extended permission profile) that does not break native thread execution — re-verified against the real pinned binary with a real native account before removing any of the guards above. Until then, this is accurately documented as disabled, not silently broken: the Accounts/Agents tabs say so, and every execution path refuses with a clear reason rather than hanging or failing silently.
+
+### Regression coverage added
+
+`tests/unit/providers-codex/signInFlow.test.ts`: `performSignIn`/`performReauthentication` refuse native, no account created, existing credentials/account untouched. `tests/unit/providers-codex/codexAdapterRegistry.test.ts`: `ensureConnected` refuses a native account without attempting to connect. `tests/unit/ui/managementPanelProvider.test.ts`: a native-bound agent is tagged `accountUnsupported` and still shown (never hidden). Two existing native-specific tests (`tests/integration/providers-codex/nativeAccounts.test.ts`, one test in `managementPanelProvider.test.ts`) are marked `{ skip: 'native authentication is temporarily disabled' }` with a comment pointing at the guard to remove — not deleted, since the underlying implementation they cover is preserved.
+
+### Verification
+
+`npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run compile` all pass. `npm test`: **323 passed, 3 skipped (1 gated live-provider test + 2 native-specific tests pending re-enable), 326 total**. The full existing SIWC, MCP delegation, and manual-compaction regression suites pass unchanged, confirming this change touches only native-specific paths. No live model inference was run as part of implementing this change (only the standalone investigation above did, against a real account with the maintainer's explicit approval). No commit, stash, reset, or push was made.
+
+### F5 verification still useful (not blocking, native is now gated regardless)
+
+1. Confirm a native account's Accounts-tab card shows "Temporarily unsupported" with Reconnect/Reauthenticate disabled, and a native-bound agent's row shows "Native sign-in temporarily unsupported" in the Agents tab.
+2. Confirm SIWC direct chat, SIWC↔SIWC delegation, and `/compact` on a SIWC agent all still work exactly as before (no observable change expected — the automated suite already confirms the code paths are untouched for SIWC).
+3. Reassign a native-bound agent to a SIWC account via the existing agent-edit form and confirm it becomes usable immediately.
+
+---
+
+## T078 continued: direct native execution also silently hangs; a concrete, well-reasoned `modelProvider` hypothesis fixed — NOT yet live-verified: 2026-12-15 (later same day)
+
+### The investigation changed direction
+
+The first pass (below) ruled out cwd/permissions/`protectedPaths`/config.toml-ordering divergence between SIWC and native, and added `[bootstrap]` diagnostics. Live reproduction then surfaced a materially different symptom than the original report: **a direct, non-delegated prompt to the native agent never produces a response at all** — no assistant reply, no error banner, just silence — confirmed by the maintainer to reproduce on real (non-trivial) prompts, not just a trivial greeting. The native account itself is genuinely connected and authenticated (quota reads succeed, 99% of the 5-hour window remaining). Delegation to the same agent hangs for several seconds before producing the "failed to load workspace requirements" error, rather than failing immediately.
+
+This redirects the investigation away from "something differs between direct and delegated calls" (ruled out) toward "something is wrong with native turn execution itself, independent of delegation" — delegating to an agent whose own turns never complete would hang and eventually fail no matter what delegation-specific code does.
+
+### What was found
+
+`codexAdapter.ts` unconditionally sent `modelProvider: this.native ? 'openai' : 'openai_chatgpt_plan'` on every `thread/start`, `thread/resume`, and `turn/start`. For SIWC, `'openai_chatgpt_plan'` is a real, explicitly-registered provider: `defaultProcessSpec` passes `-c model_providers.openai_chatgpt_plan.*` flags (base URL, `env_key="ACCESS_TOKEN"`, `wire_api="responses"`, `requires_openai_auth=false`) specifically so that the shared ChatGPT token Orpheus holds can drive inference — already documented in `docs/provider-capabilities.md`: _"SIWC requires the explicit `openai_chatgpt_plan` Responses provider configuration; setting `ACCESS_TOKEN` alone does not configure inference."_
+
+For native, `defaultProcessSpec` passes **zero** extra `-c` flags (`native ? [] : [...]`) — no provider is registered by Orpheus at all. Yet `submitPrompt()` still asserted `modelProvider: 'openai'` on every request, referencing a provider Orpheus never configured for that mode. No prior `DEVELOPMENT.md` entry or doc page documents why `'openai'` was chosen for native, or confirms it correctly routes a native ChatGPT-session login's credentials for inference (as opposed to expecting a direct OpenAI Platform API key, which native accounts don't have). Account-level RPCs (login, `account/rateLimits/read`) don't route through `model_provider` at all, which is consistent with those working while inference specifically does not.
+
+### Fix applied — explicitly a hypothesis, not a confirmed root cause
+
+Per the maintainer's explicit instruction: _OpenAI's `'openai'` string is itself a built-in Codex provider, so the mere absence of an Orpheus-side registration does not by itself prove it caused the hang._ This fix is implemented and tested, but **not marked resolved** until it is verified against the pinned runtime with a real native account.
+
+- `src/providers/codex/codexAdapter.ts`: `modelProvider: this.native ? undefined : 'openai_chatgpt_plan'` in both `submitPrompt()`'s `config` (feeds `thread/start`, the `thread/resume` branch inside it, and `turn/start`'s turn-level config) and the separate, currently-unused `resumeSession()` method (fixed for consistency; it has no production caller). Native requests now omit the field entirely — `JSON.stringify` drops `undefined` keys — letting the binary fall back to whatever provider its own native login already configured, exactly as an unmodified native CLI session would behave, instead of asserting an unverified override. SIWC is completely unchanged.
+- The `[bootstrap]` diagnostic log line (added in the first pass) is retained; it now prints `(native default)` when the field is omitted, so the Output channel still shows exactly what was sent.
+
+### Regression coverage added
+
+`tests/integration/providers-codex/codexAdapter.test.ts`: a new test drives a real native-connected `CodexAdapter` through `thread/start` (fresh), `turn/start`, and `thread/resume` (forced by shutting down and reconnecting a fresh adapter instance against the same thread — the only way to make the client not already consider the thread loaded) using the existing `inspectSentConfig`/`test/inspect` fixture mechanism, asserting `modelProvider` is absent at every one of those three RPC boundaries; the same test confirms SIWC still sends `'openai_chatgpt_plan'`. The pre-existing native-login test's now-stale `assert.equal(first.sent.thread.modelProvider, 'openai')` was corrected to assert `undefined`. `tests/fixtures/codex/fakeAppServer.ts`'s `thread/resume` case now also records `lastThreadParams` (previously only `thread/start` did), which the resume-boundary assertion depends on.
+
+No change to `protectedPaths`, permission-profile construction, sandbox policy, or account/session isolation — only the one `modelProvider` field, confirmed by the full existing permission/sandbox/native-security test suite passing unchanged.
+
+### Verification
+
+`npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run compile` all pass. `npm test`: **322 passed, 1 gated live-provider test skipped, 323 total** (1 new test; 1 existing assertion corrected to match the fix, not weakened). No live model inference or real network call was made. No commit, stash, reset, or push was made.
+
+### F5 verification needed — explicitly required before this can be marked resolved
+
+1. **Direct native execution first**: with the Extension Development Host rebuilt (`npm run compile`, relaunch), send a real, non-trivial prompt directly to the native agent (no delegation). Expect an actual assistant response this time. Open `View ▸ Output ▸ Orpheus` and confirm the `[bootstrap] thread/start ... modelProvider=(native default) ...` line appears with no corresponding failure line.
+2. **Only if step 1 succeeds**, retry the original repro: SIWC → native delegation via `delegate_task`. Then test the remaining three auth-method combinations (SIWC → SIWC, Native → Native, Native → SIWC) per the first pass's checklist below.
+3. **If the error persists in either step**, paste the `[bootstrap]` line(s) and the exact error — the diagnostics remain in place specifically so a recurrence can be diagnosed from actual RPC evidence rather than another round of static analysis.
+
+---
+
+## MCP delegation across mixed authentication methods: investigated, several hypotheses ruled out, diagnostics added, root cause not conclusively confirmed (T078): 2026-12-15
+
+### The report
+
+Delegating from @rev (SIWC) to @coder (native) via MCP's `delegate_task` fails with `failed to load workspace requirements: invalid input parameter`. `list_teammates` (read-only) succeeds. The user had the chat-UI's own narration of the failure, not the `View ▸ Output ▸ Orpheus` diagnostic channel, so no RPC-level detail (request method, params) was available to this investigation. The error text does not appear anywhere in this repository (confirmed by grep across `src/`, `docs/`, prior `DEVELOPMENT.md` entries) — it is surfaced verbatim from the pinned Codex binary. A web search of public Codex issue trackers confirms this is a known, generic app-server config/workspace-bootstrap failure, not wording Orpheus produces, and not necessarily about a filesystem "workspace" semantically.
+
+### What was checked and ruled out, by reading the code directly (not guessed)
+
+1. **cwd/workspace plumbing is identical for direct and delegated turns.** `orpheusMcpTools.ts`'s `delegate_task` handler calls `orchestration.delegate(sessionId, agentAlias, toAlias, task)` with no explicit `cwd`; `delegate()`'s own `session.workspacePath ?? cwd` is unconditionally overwritten by `runTurn()`'s shared `hooks.prepare` call (wired to `chatViewProvider.prepareWorkspace(sessionId)` in `extension.ts`) — the exact same call a direct `handlePrompt()` turn goes through. Both paths funnel through the one `runTurn()`; cwd/workspacePath cannot diverge between them.
+2. **`protectedPaths`/permission-profile construction is identical for SIWC and native in production** — this contradicts an earlier hypothesis formed mid-investigation (that SIWC accounts get an empty deny-map while native accounts get a populated one). Re-reading `codexAdapterRegistry.ts`'s `ensureConnected` directly: `protectedPaths = this.runtimeRoot ? [await this.nativeRoot()] : undefined` is computed **once, unconditionally**, and passed into every account's handle regardless of `authenticationMethod`. `codexAdapter.ts`'s own `this.native ? [codexHome!] : []` fallback never actually triggers via the real registry path. Both auth methods get the identical `[nativeRoot]` deny-map, identical named permission profiles (`protectedProfiles()`: all four `orpheus-account-{read|write}-{network|offline}` combinations plus the always-present `orpheus-conversation` profile), and identical, correct `sandbox`/`permissions` mutual exclusivity on `thread/start` and `turn/start` — re-verified against the real `0.177.4` generated schema (`ThreadStartParams.permissions`: "Cannot be combined with `sandbox`"), which Orpheus's ternary already enforces for both.
+3. **No accountId/adapter cross-talk.** `delegate()`/`runTurn()` always resolve the adapter via the _receiving_ agent's own `accountId`. The MCP handler's `accountId` parameter (the caller's account, from the authenticated socket) is used only for `resolveThreadIdentity`, never passed into the receiving agent's connection or config.
+4. **`config.toml` write ordering is safe.** `ensureConnected()` awaits `startMcpServerHost()` (which writes the account's isolated `config.toml`) to completion before `adapter.connect()` spawns the app-server process — no write/spawn race, for either auth method.
+5. **No committed F5 logs were available** to inspect (checked for `output_logging_*`/`Orpheus*.log` artifacts; none exist outside an active Extension Development Host session, as expected).
+
+None of the above are "previous foundation investigations" repeated — they are new checks specific to this delegation-across-auth-methods report, kept brief here because every one came back negative.
+
+### Why no auth-method-specific fix was written
+
+Inventing a code change now, without the exact failing RPC/parameter, would be exactly the "unnecessary authentication-specific orchestration logic" explicitly ruled out by the brief — built on a guess rather than evidence. This matches the project's own established pattern for prior uncertain MCP investigations (e.g. the `delegate_task`/Guardian entries below): add precise diagnostics, state plainly what's confirmed versus not, and give exact next steps rather than a speculative patch.
+
+### What was implemented
+
+- **Sanitized `[bootstrap]` diagnostics** (`src/providers/codex/codexAdapter.ts`'s `submitPrompt()`): logged immediately before `thread/start`, `thread/resume`, and `turn/start`, and on failure of any of them, naming the auth method (`native`/`siwc`), `cwd`, `modelProvider`, the resolved permission profile or sandbox mode, and the model — no secrets, no prompt/instructions text. Reuses the existing `this.log` sink (`View ▸ Output ▸ Orpheus`); no new logging mechanism. The next live failure's Output channel line now contains everything needed to name the actual malformed parameter without further guessing.
+- **Regression test, `tests/unit/orchestration/delegate.test.ts`**: "a delegated turn sends the receiving agent the same cwd/workspaceFree/conversationDirectory a direct turn would, across mixed SIWC/native accounts" — configures a SIWC agent and a native agent on separate accounts, drives one direct turn and one delegated turn to the native agent, and asserts the adapter receives identical `cwd`/`workspaceFree`/`conversationDirectory`. This locks in ruled-out hypothesis #1 as a permanent guarantee rather than a one-time check.
+- **Regression test, same file**: "cross-account delegation between SIWC and native accounts still requires explicit consent, not bypassed by differing auth methods" — confirms `evaluateDelegationDecision`'s cross-account `'ask'` floor (`fromAgent.accountId !== toAgent.accountId`) still applies when the two accounts also differ by authentication method, and that a denial is honored (adapter never called). No change to `orchestration.ts`'s authorization code was needed — this test proves the existing logic already covers the mixed-auth case correctly.
+
+### Verification
+
+`npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run compile` all pass. `npm test`: **321 passed, 1 gated live-provider test skipped, 322 total** (2 new tests). No live model inference or real network call was made. No commit, stash, reset, or push was made.
+
+### F5 verification needed (precise steps, maintainer-only — T078)
+
+For each combination below, open `View ▸ Output ▸ Orpheus` **before** triggering delegation:
+
+1. **SIWC → SIWC** and **Native → Native**: expected to succeed — this establishes a baseline. If either also fails, the bug is not actually about _mixed_ auth methods, and the next investigation should drop that framing entirely.
+2. **SIWC → Native** (the reported failure) and **Native → SIWC**: capture the `[bootstrap]` line(s) for the receiving agent's connection and the exact error text. If it recurs, paste the `[bootstrap] thread/start ...` (or `thread/resume`/`turn/start`) line plus the error verbatim — that single line now carries fresh-vs-resume, auth method, cwd, modelProvider, permission profile, and model, which should be enough to name the exact malformed parameter in a focused follow-up.
+3. For whichever combination fails, also address the receiving agent **directly** (an ordinary chat message, not delegation) before retrying delegation to it — this isolates whether a "cold" first-ever connection triggered specifically _during_ another agent's active turn (nested inside delegation) is a factor independent of auth method.
+
 ## Explicit `/compact` implemented (T075); real protocol schema regenerated and a fixture-drift bug found and fixed; automatic-compaction feasibility investigated and reported, not built (T077): 2026-12-15
 
 ### What was implemented: manual `/compact`

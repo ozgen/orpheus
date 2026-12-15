@@ -714,3 +714,131 @@ test('previewDelegation never throws: self-delegation, an unknown agent and an u
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a delegated turn sends the receiving agent the same cwd/workspaceFree/conversationDirectory a direct turn would, across mixed SIWC/native accounts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'acc-siwc',
+      provider: 'codex',
+      label: 'SIWC',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'acc-native',
+      provider: 'codex',
+      label: 'Native',
+      credentialHandle: {},
+      authenticationMethod: 'native',
+    });
+    await agents.create({ id: 'rev', alias: 'rev', accountId: 'acc-siwc', provider: 'codex' });
+    await agents.create({
+      id: 'coder',
+      alias: 'coder',
+      accountId: 'acc-native',
+      provider: 'codex',
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('session-direct');
+    await sessions.create('session-delegate');
+    await sessions.setWorkspacePath('session-direct', dir);
+    await sessions.setWorkspacePath('session-delegate', dir);
+
+    const adapter = createFakeCodexAdapter();
+    // Mirrors chatViewProvider.prepareWorkspace: session-scoped, identical for every
+    // turn regardless of which agent or whether it's a direct or delegated call.
+    const prepare = async (sessionId: string) => ({
+      cwd: (await sessions.get(sessionId))?.workspacePath ?? undefined,
+    });
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      { prepare },
+    );
+
+    for await (const _e of orchestration.handlePrompt('session-direct', 'coder', 'hi')) {
+      /* drain */
+    }
+    for await (const _e of orchestration.delegate(
+      'session-delegate',
+      'rev',
+      'coder',
+      'Review the diff',
+    )) {
+      /* drain */
+    }
+
+    assert.equal(adapter.calls.length, 2);
+    const [direct, delegated] = adapter.calls;
+    assert.equal(delegated.options?.cwd, direct.options?.cwd);
+    assert.equal(delegated.options?.workspaceFree, direct.options?.workspaceFree);
+    assert.equal(delegated.options?.conversationDirectory, direct.options?.conversationDirectory);
+    assert.equal(direct.options?.cwd, dir);
+    assert.equal(direct.options?.workspaceFree, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('cross-account delegation between SIWC and native accounts still requires explicit consent, not bypassed by differing auth methods', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'acc-siwc',
+      provider: 'codex',
+      label: 'SIWC',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'acc-native',
+      provider: 'codex',
+      label: 'Native',
+      credentialHandle: {},
+      authenticationMethod: 'native',
+    });
+    await agents.create({ id: 'rev', alias: 'rev', accountId: 'acc-siwc', provider: 'codex' });
+    await agents.create({
+      id: 'coder',
+      alias: 'coder',
+      accountId: 'acc-native',
+      provider: 'codex',
+      // Even an unconditional "allow" must still be forced to "ask" across accounts.
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('session-1');
+
+    const adapter = createFakeCodexAdapter();
+    let approvalCalls = 0;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => {
+        approvalCalls += 1;
+        return false;
+      },
+    );
+
+    await assert.rejects(async () => {
+      for await (const _e of orchestration.delegate('session-1', 'rev', 'coder', 'task')) {
+        /* should throw before yielding anything */
+      }
+    }, /was denied/);
+    assert.equal(approvalCalls, 1);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
