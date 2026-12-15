@@ -370,9 +370,21 @@ rl.on('line', (line) => {
       }
       send({ id: req.id, result: {} });
       break;
-    case 'thread/compact/start':
-      send({ id: req.id, result: { status: 'completed' } });
+    case 'thread/compact/start': {
+      // Real response is an empty ack (verified against the pinned 0.177.4 generated
+      // schema); completion is separately signaled via the item/completed envelope.
+      // Emitted before the ack so the client has already seen it by the time
+      // requestCompaction() resolves (same ordering concern as turn/start above).
+      const threadId = req.params?.threadId as string;
+      notify('item/completed', {
+        threadId,
+        turnId: `fake-compact-turn-${threadId}`,
+        item: { type: 'contextCompaction', id: `fake-compaction-${threadId}` },
+        completedAtMs: Date.now(),
+      });
+      send({ id: req.id, result: {} });
       break;
+    }
     case 'account/rateLimits/read':
       quotaReadCount++;
       if (process.argv.includes('--native-quota-updates')) {

@@ -464,6 +464,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async submitPrompt(agentAlias: string, text: string): Promise<void> {
     if (this.busy) return;
+    if (text.trim() === '/compact') {
+      await this.compactAgent(agentAlias);
+      return;
+    }
     if (!vscode.workspace.isTrusted) {
       await this.postError('Trust this workspace before running Codex');
       return;
@@ -495,6 +499,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.activeAlias = undefined;
       await this.postState({ error: this.streamState?.error });
       this.streamState = undefined;
+    }
+  }
+
+  // Compacts only this agent's provider thread; Orpheus's own history/task list are untouched.
+  private async compactAgent(agentAlias: string): Promise<void> {
+    this.busy = true;
+    this.activeAlias = agentAlias;
+    let warning: string | undefined;
+    let error: string | undefined;
+    try {
+      await this.ensureSession();
+      await this.postState();
+      await this.orchestration.compact(this.sessionId, agentAlias);
+      warning = `Context compacted for @${agentAlias}.`;
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      this.busy = false;
+      this.activeAlias = undefined;
+      await this.postState({ warning, error });
     }
   }
 

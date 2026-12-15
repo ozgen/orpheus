@@ -257,6 +257,11 @@ export class CodexAdapter implements ProviderAdapter {
             this.push(p.threadId, { type: 'message', itemId: p.item.id, text: p.item.text });
             return;
           }
+          // Non-deprecated compaction signal (supersedes `thread/compacted`); log-only for
+          // now — timing relative to requestCompaction()'s own RPC response is unconfirmed.
+          if (p.item.type === 'contextCompaction' && method === 'item/completed') {
+            this.log(`[compact] observed contextCompaction item for thread ${p.threadId}`);
+          }
           const activity = codexActivity(p.item, p.startedAtMs, p.completedAtMs);
           if (activity) this.push(p.threadId, { type: 'activity', activity });
         },

@@ -53,6 +53,8 @@ export interface ExecutionHooks {
   conversationDirectory?: (sessionId: string) => Promise<string>;
   // Disables delegation only; omission leaves delegation enabled.
   delegationEnabled?: () => boolean;
+  // Lazy-connects without prepare()'s unrelated workspace/permission setup.
+  ensureConnected?: (agent: Agent) => Promise<ProviderAdapter>;
 }
 
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -82,6 +84,8 @@ export class Orchestration {
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
   private readonly active = new Map<string, ActiveTask>();
+  // sessionId:agentAlias of in-flight compact() calls; guards against the active map below too.
+  private readonly compacting = new Set<string>();
 
   constructor(
     agents: AgentStore,
@@ -323,6 +327,10 @@ export class Orchestration {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
       throw new Error('This agent already has an active task in this session');
+    if (this.compacting.has(`${sessionId}:${agent.alias}`))
+      throw new Error(
+        `Cannot start a task for @${agent.alias} while its context is being compacted`,
+      );
     const controller = new AbortController();
     const previousAttempts = existingTask
       ? [
@@ -520,5 +528,37 @@ export class Orchestration {
         `No active thread to cancel for agent "${agentAlias}" in session ${sessionId}`,
       );
     await adapter.cancel(threadRef);
+  }
+
+  // Compacts only the resolved agent's own provider thread; Orpheus's own history/tasks
+  // and every other agent's thread are untouched.
+  async compact(sessionId: string, agentAlias: string): Promise<void> {
+    const key = `${sessionId}:${agentAlias}`;
+    // Synchronous check-then-lock, no await in between — mirrors runTurn's own
+    // active.has/active.set convention so concurrent compact() calls (or compact() vs.
+    // a new turn starting) can't both pass the check before either acquires the lock.
+    if (this.isAliasActive(sessionId, agentAlias))
+      throw new Error(`Cannot compact while @${agentAlias} has an active task`);
+    if (this.compacting.has(key)) throw new Error(`@${agentAlias} is already being compacted`);
+    this.compacting.add(key);
+    try {
+      const agent = await this.agents.resolve(agentAlias);
+      await this.agents.validateBinding(agent);
+      const session = await this.sessions.get(sessionId);
+      if (!session) throw new Error('Compaction session no longer exists');
+      const threadRef = await this.sessions.getThreadRef(sessionId, agent.id);
+      if (!threadRef)
+        throw new Error(
+          `No active thread to compact for agent "${agentAlias}" in session ${sessionId}`,
+        );
+      const adapter = this.hooks.ensureConnected
+        ? await this.hooks.ensureConnected(agent)
+        : this.getAdapter(agent.accountId);
+      if (!adapter.capabilities.requestCompaction || !adapter.requestCompaction)
+        throw new Error(`Provider for agent "${agentAlias}" does not support compaction`);
+      await adapter.requestCompaction(threadRef);
+    } finally {
+      this.compacting.delete(key);
+    }
   }
 }

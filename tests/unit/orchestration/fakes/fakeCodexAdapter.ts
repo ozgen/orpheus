@@ -44,5 +44,6 @@ export function createFakeCodexAdapter(options?: { cancellable?: boolean }): Fak
     async cancel() {
       cancelled = true;
     },
+    async requestCompaction() {},
   };
 }

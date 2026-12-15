@@ -60,6 +60,27 @@ test('resumeSession and requestCompaction round-trip without throwing', async ()
   }
 });
 
+test('requestCompaction accepts the real empty-ack response shape and logs the contextCompaction item', async () => {
+  const logs: string[] = [];
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    undefined,
+    (message) => logs.push(message),
+  );
+  try {
+    await adapter.connect({ accessToken: 'fake-access-token' });
+    const { threadRef } = await adapter.submitPrompt(undefined, 'hi');
+    await adapter.requestCompaction(threadRef);
+    assert.ok(
+      logs.some((line) => line.includes('[compact]') && line.includes(threadRef)),
+      `expected a contextCompaction observation log, got: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
 test('readQuota preserves both provider-reported rate-limit windows', async () => {
   const adapter = await createConnectedAdapter();
   try {

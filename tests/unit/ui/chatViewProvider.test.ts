@@ -841,3 +841,57 @@ test('host surfaces a chat banner when the account quota is exhausted', async ()
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('/compact posts a completion warning and leaves history/tasks untouched', async () => {
+  const { dir, host, sessions, states } = await setup(false);
+  try {
+    await host.submitPrompt('coder', 'Hello first');
+    const before = await sessions.get('default');
+    await host.submitPrompt('coder', '/compact');
+    const after = await sessions.get('default');
+    assert.deepEqual(after?.history, before?.history);
+    assert.deepEqual(after?.tasks, before?.tasks);
+    assert.match(states.at(-1)?.warning ?? '', /Context compacted for @coder/);
+    assert.equal(states.at(-1)?.busy, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('/compact failure (no provider thread yet) surfaces via error, not silently', async () => {
+  const { dir, host, states } = await setup(false);
+  try {
+    await host.submitPrompt('coder', '/compact');
+    assert.match(states.at(-1)?.error ?? '', /No active thread to compact/);
+    assert.equal(states.at(-1)?.busy, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('/compact is a no-op while already busy', async () => {
+  const { dir, host, adapter } = await setup(false);
+  try {
+    let requestCompactionCalled = false;
+    adapter.requestCompaction = async () => {
+      requestCompactionCalled = true;
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapter.streamResponse = async function* () {
+      await gate;
+      yield { type: 'delta', text: 'ok' };
+      yield { type: 'done' };
+    };
+    const running = host.submitPrompt('coder', 'Hello');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await host.submitPrompt('coder', '/compact');
+    assert.equal(requestCompactionCalled, false);
+    release();
+    await running;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
