@@ -9,7 +9,7 @@ import { AccountStore } from '../../../src/accounts/accounts.ts';
 import { FileStorage } from '../../../src/storage/storage.ts';
 import type { SecretStore } from '../../../src/accounts/secretStore.types.ts';
 import type { CodexAdapter } from '../../../src/providers/codex/codexAdapter.ts';
-import type { QuotaInfo } from '../../../src/providers/provider.contract.ts';
+import type { QuotaInfo, ContextUsage } from '../../../src/providers/provider.contract.ts';
 import type { McpServerHost } from '../../../src/providers/mcp/mcpServerHost.ts';
 
 function createFakeSecretStore(): SecretStore {
@@ -27,7 +27,10 @@ function createFakeSecretStore(): SecretStore {
   };
 }
 
-function createFakeAdapter(connectCalls: string[]): CodexAdapter {
+function createFakeAdapter(
+  connectCalls: string[],
+): CodexAdapter & { fireContextUsage: (threadId: string, usage: ContextUsage) => void } {
+  const contextUsageListeners = new Set<(threadId: string, usage: ContextUsage) => void>();
   return {
     capabilities: {
       cancel: true,
@@ -50,8 +53,17 @@ function createFakeAdapter(connectCalls: string[]): CodexAdapter {
       return undefined;
     },
     async resolvePermissionRequest() {},
+    onContextUsageUpdated(listener: (threadId: string, usage: ContextUsage) => void) {
+      contextUsageListeners.add(listener);
+      return () => contextUsageListeners.delete(listener);
+    },
+    fireContextUsage(threadId: string, usage: ContextUsage) {
+      for (const listener of contextUsageListeners) listener(threadId, usage);
+    },
     dispose() {},
-  } as unknown as CodexAdapter;
+  } as unknown as CodexAdapter & {
+    fireContextUsage: (threadId: string, usage: ContextUsage) => void;
+  };
 }
 
 test('ensureConnected loads credentials, connects once, and caches the adapter', async () => {
@@ -74,6 +86,34 @@ test('ensureConnected loads credentials, connects once, and caches the adapter',
   assert.equal(a, b);
   assert.equal(connectCalls.length, 1);
   assert.equal(registry.resolve('acc-1'), a);
+});
+
+test('ensureConnected wires onContextUsageChange with the connecting account id, independent of quota', async () => {
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  await credentials.save('acc-1', {
+    accessToken: 'at',
+    refreshToken: 'rt',
+    expiresAt: 1,
+    clientId: 'c',
+  });
+  const changes: Array<[string, string, ContextUsage]> = [];
+  const adapter = createFakeAdapter([]);
+  const registry = new CodexAdapterRegistry(
+    credentials,
+    () => adapter,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (accountId, threadId, usage) => changes.push([accountId, threadId, usage]),
+  );
+  await registry.ensureConnected('acc-1');
+  const usage: ContextUsage = { totalTokens: 42, modelContextWindow: 100, observedAt: 1 };
+  adapter.fireContextUsage('thread-1', usage);
+  assert.deepEqual(changes, [['acc-1', 'thread-1', usage]]);
 });
 
 test('ensureConnected throws a clear error when no credentials are stored', async () => {

@@ -14,6 +14,7 @@ import type {
   ProviderAdapter,
   ProviderCapabilities,
   QuotaInfo,
+  ContextUsage,
   StreamEvent,
   SubmitPromptResult,
   PromptOptions,
@@ -169,6 +170,9 @@ export class CodexAdapter implements ProviderAdapter {
   private quotaReadInFlight: Promise<QuotaInfo | undefined> | undefined;
   private quotaNotifications: unknown[] | undefined;
   private readonly quotaListeners = new Set<(quota: QuotaInfo | undefined) => void>();
+  private readonly contextUsageListeners = new Set<
+    (threadId: string, usage: ContextUsage) => void
+  >();
   private readonly lastSentTeammatesContext = new Map<string, string>();
 
   private readonly log: (message: string) => void;
@@ -293,6 +297,24 @@ export class CodexAdapter implements ProviderAdapter {
       this.quota = updated;
       for (const listener of this.quotaListeners) listener(this.quota);
     });
+    // Fires regardless of an active stream: ordinary turns, /compact, and any
+    // notification outside one all reach listeners. "last" is the active context
+    // size (what the next request would send); "total" is cumulative and never
+    // shrinks, so it cannot represent current occupancy.
+    client.on(
+      'thread/tokenUsage/updated',
+      (p: {
+        threadId: string;
+        tokenUsage: { last: { totalTokens: number }; modelContextWindow: number | null };
+      }) => {
+        const usage: ContextUsage = {
+          totalTokens: p.tokenUsage.last.totalTokens,
+          modelContextWindow: p.tokenUsage.modelContextWindow,
+          observedAt: Date.now(),
+        };
+        for (const listener of this.contextUsageListeners) listener(p.threadId, usage);
+      },
+    );
     client.on('disconnected', () => {
       this.connected = false;
       for (const listener of this.quotaListeners) listener(undefined);
@@ -778,6 +800,12 @@ export class CodexAdapter implements ProviderAdapter {
     this.quotaListeners.add(listener);
     return () => {
       this.quotaListeners.delete(listener);
+    };
+  }
+  onContextUsageUpdated(listener: (threadId: string, usage: ContextUsage) => void): () => void {
+    this.contextUsageListeners.add(listener);
+    return () => {
+      this.contextUsageListeners.delete(listener);
     };
   }
   private async handleApproval(request: ServerRequest): Promise<void> {

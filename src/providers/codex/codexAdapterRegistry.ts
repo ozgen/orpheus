@@ -8,7 +8,7 @@ import { refreshTokens } from './codexAuth.ts';
 import { CodexAdapter } from './codexAdapter.ts';
 import type { CodexAccountHandle } from './codexAdapter.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
-import type { ProviderAdapter, QuotaState } from '../provider.contract.ts';
+import type { ProviderAdapter, QuotaState, ContextUsage } from '../provider.contract.ts';
 import { hasQuotaData } from './codexQuota.ts';
 import type { McpServerHost } from '../mcp/mcpServerHost.ts';
 
@@ -43,7 +43,13 @@ export class CodexAdapterRegistry {
   private readonly quotas = new Map<string, QuotaState>();
   private readonly quotaReads = new Map<string, Promise<void>>();
   private readonly quotaSubscriptions = new Map<string, () => void>();
+  private readonly contextUsageSubscriptions = new Map<string, () => void>();
   private readonly onQuotaChange: () => void;
+  private readonly onContextUsageChange: (
+    accountId: string,
+    threadId: string,
+    usage: ContextUsage,
+  ) => void;
   private readonly accounts?: AccountStore;
   private nativeSignInAccount: string | undefined;
   get nativeAuthenticationPending(): boolean {
@@ -67,6 +73,11 @@ export class CodexAdapterRegistry {
     log: (message: string) => void = () => {},
     onQuotaChange: () => void = () => {},
     accounts?: AccountStore,
+    onContextUsageChange: (
+      accountId: string,
+      threadId: string,
+      usage: ContextUsage,
+    ) => void = () => {},
   ) {
     this.accounts = accounts;
     this.runtimeRoot = runtimeRoot;
@@ -77,6 +88,7 @@ export class CodexAdapterRegistry {
     this.bridgeScriptPath = bridgeScriptPath;
     this.log = log;
     this.onQuotaChange = onQuotaChange;
+    this.onContextUsageChange = onContextUsageChange;
   }
 
   mcpReadyFor(accountId: string): boolean {
@@ -210,6 +222,11 @@ export class CodexAdapterRegistry {
         this.onQuotaChange();
       });
       if (unsubscribe) this.quotaSubscriptions.set(accountId, unsubscribe);
+      const unsubscribeContextUsage = adapter.onContextUsageUpdated?.((threadId, usage) => {
+        this.onContextUsageChange(accountId, threadId, usage);
+      });
+      if (unsubscribeContextUsage)
+        this.contextUsageSubscriptions.set(accountId, unsubscribeContextUsage);
       void this.refreshQuota(accountId);
       return adapter;
     })();
@@ -422,6 +439,8 @@ export class CodexAdapterRegistry {
     this.generations.set(accountId, (this.generations.get(accountId) ?? 0) + 1);
     this.quotaSubscriptions.get(accountId)?.();
     this.quotaSubscriptions.delete(accountId);
+    this.contextUsageSubscriptions.get(accountId)?.();
+    this.contextUsageSubscriptions.delete(accountId);
     this.quotaReads.delete(accountId);
     this.connecting.delete(accountId);
     this.live.get(accountId)?.dispose();

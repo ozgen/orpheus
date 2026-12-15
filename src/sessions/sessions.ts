@@ -1,6 +1,11 @@
 import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
-import type { Session, SessionHistoryEntry, SessionTask } from './sessions.types.ts';
+import type {
+  Session,
+  SessionHistoryEntry,
+  SessionTask,
+  StoredContextUsage,
+} from './sessions.types.ts';
 
 export class SessionStore {
   private readonly storage: Storage;
@@ -38,6 +43,16 @@ export class SessionStore {
       session.providerThreadRefs[agentId] = threadRef;
       if (!session.participatingAgentIds.includes(agentId))
         session.participatingAgentIds.push(agentId);
+    });
+  }
+
+  async setContextUsage(
+    sessionId: string,
+    agentId: string,
+    usage: StoredContextUsage,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.contextUsage = { ...session.contextUsage, [agentId]: usage };
     });
   }
 

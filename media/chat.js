@@ -69,6 +69,20 @@
       : { readOnly: 'Read-only', workspaceWrite: 'Workspace', dangerFullAccess: 'Full access' }[
           agent?.permissionMode
         ] || 'Read-only';
+    const usage =
+      agent && currentState.contextUsage ? currentState.contextUsage[agent.id] : undefined;
+    byId('context-bar').hidden = !usage;
+    if (usage) {
+      const pct =
+        usage.modelContextWindow != null
+          ? Math.round((usage.totalTokens / usage.modelContextWindow) * 100)
+          : undefined;
+      const contextBtn = byId('context-usage');
+      contextBtn.textContent =
+        pct != null ? `${pct}% context` : `${usage.totalTokens.toLocaleString()} tokens`;
+      contextBtn.title = `${usage.totalTokens.toLocaleString()} tokens${usage.modelContextWindow != null ? ` of ${usage.modelContextWindow.toLocaleString()}` : ''}${pct != null ? ` (${pct}%)` : ''} — as of ${formatRelativeTime(usage.observedAt)}`;
+    }
+    byId('compact-context').disabled = Boolean(currentState.busy);
   }
   let nextClipboardRequest = 0;
   const clipboardScope = Date.now();
@@ -879,6 +893,13 @@
       sessionId: currentState.sessionId,
       agentAlias: agentSelect.value,
     }),
+  );
+
+  byId('context-usage').addEventListener('click', () =>
+    vscode.postMessage({ type: 'showContextUsageDetail', agentAlias: agentSelect.value }),
+  );
+  byId('compact-context').addEventListener('click', () =>
+    vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text: '/compact' }),
   );
 
   byId('stop').addEventListener('click', () =>

@@ -29,6 +29,8 @@ import { renderChatHtml } from './chatWebviewHtml.ts';
 import { applyStreamEvent } from './chatState.ts';
 import { ApprovalRegistry, type PendingApproval } from './approvalRegistry.ts';
 import { summarizeSession, sortByRecentActivity } from './historyState.ts';
+import { liveContextUsage } from '../sessions/contextUsage.ts';
+import { formatRelativeTime } from './relativeTime.ts';
 import type { ChatRenderState, HostMessage, WebviewMessage } from './chatProtocol.ts';
 
 function summarizeApproval(request: CodexApproval): string {
@@ -272,7 +274,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'selectWorkspace':
         await this.selectWorkspace();
         return;
+      case 'showContextUsageDetail':
+        await this.showContextUsageDetail(message.agentAlias);
+        return;
     }
+  }
+
+  private async showContextUsageDetail(agentAlias: string): Promise<void> {
+    const [agent, session] = await Promise.all([
+      this.agents.resolve(agentAlias).catch(() => undefined),
+      this.sessions.get(this.sessionId),
+    ]);
+    const usage = agent && session ? liveContextUsage(session, agent.id, agent.model) : undefined;
+    if (!usage) {
+      void vscode.window.showInformationMessage(
+        `No context usage reported yet for @${agentAlias}.`,
+      );
+      return;
+    }
+    const pct =
+      usage.modelContextWindow != null
+        ? ` (${Math.round((usage.totalTokens / usage.modelContextWindow) * 100)}%)`
+        : '';
+    const window =
+      usage.modelContextWindow != null ? ` of ${usage.modelContextWindow.toLocaleString()}` : '';
+    void vscode.window.showInformationMessage(
+      `@${agentAlias}: ${usage.totalTokens.toLocaleString()} tokens${window}${pct} — as of ${formatRelativeTime(new Date(usage.observedAt).toISOString())}.`,
+    );
   }
 
   private async buildBaseState(): Promise<ChatRenderState> {
@@ -302,6 +330,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }));
     const workspaceFree =
       session?.workspacePath === null || (!session?.workspacePath && folders.length === 0);
+    const contextUsage = session
+      ? Object.fromEntries(
+          agents.flatMap((a) => {
+            const usage = liveContextUsage(session, a.id, a.model);
+            return usage ? [[a.id, usage]] : [];
+          }),
+        )
+      : undefined;
     return {
       accounts: accounts.map((a) => ({
         id: a.id,
@@ -325,6 +361,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       activeAlias: this.activeAlias,
       history: session?.history ?? [],
       tasks: session?.tasks,
+      contextUsage,
       sessionId: this.sessionId,
       workspacePath: session?.workspacePath ?? undefined,
       pendingApprovals: this.approvalRegistry.list(),

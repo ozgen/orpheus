@@ -2,7 +2,14 @@ import type {
   AgentPermissionOverride,
   EffectivePermissions,
 } from '../permissions/agentPermissions.ts';
-import type { ResponsePart } from '../providers/provider.contract.ts';
+import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
+
+// Identity-stamped so stale telemetry (thread replaced, model changed) is never shown.
+export interface StoredContextUsage extends ContextUsage {
+  threadRef: string;
+  model?: string;
+}
+
 export interface SessionHistoryEntry {
   agentAlias?: string;
   responseParts?: ResponsePart[];
@@ -26,6 +33,8 @@ export interface Session {
   providerThreadRefs: Record<string, string>;
   history: SessionHistoryEntry[];
   tasks?: SessionTask[];
+  /** agentId -> last known context usage for that agent's own thread */
+  contextUsage?: Record<string, StoredContextUsage>;
 }
 
 // Preserved on retry so recovery data is not overwritten.

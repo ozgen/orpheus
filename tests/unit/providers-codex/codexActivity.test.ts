@@ -30,6 +30,14 @@ test('native command actions provide concise meaningful activity descriptions', 
   );
 });
 
+test('contextCompaction reports completion only once the provider has confirmed it', () => {
+  const inProgress = codexActivity({ type: 'contextCompaction', id: 'c1' }, 1000);
+  assert.equal(inProgress?.title, 'Context compaction');
+  assert.equal(inProgress?.status, 'inProgress');
+  const completed = codexActivity({ type: 'contextCompaction', id: 'c1' }, 1000, 1100);
+  assert.equal(completed?.status, 'completed');
+});
+
 test('native file changes preserve verified paths, provenance and provider-specific content formats', () => {
   const activity = codexActivity({
     type: 'fileChange',

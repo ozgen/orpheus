@@ -269,6 +269,61 @@ test('concurrent threads on one adapter instance stay independent', async () => 
   }
 });
 
+test('thread/tokenUsage/updated reports the active (last) context size, never the cumulative total', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const updates: Array<[string, { totalTokens: number; modelContextWindow: number | null }]> = [];
+    adapter.onContextUsageUpdated((threadId, usage) => updates.push([threadId, usage]));
+    const { threadRef } = await adapter.submitPrompt(undefined, 'tokenUsage');
+    for await (const _event of adapter.streamResponse(threadRef)) {
+      /* drain */
+    }
+    assert.equal(updates.length, 1);
+    const [threadId, usage] = updates[0];
+    assert.equal(threadId, threadRef);
+    assert.equal(usage.totalTokens, 1234); // last, not the 50000 cumulative total
+    assert.equal(usage.modelContextWindow, 8000);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('context usage is captured for a notification outside any active stream (e.g. after requestCompaction)', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { threadRef } = await adapter.submitPrompt(undefined, 'hi');
+    for await (const _event of adapter.streamResponse(threadRef)) {
+      /* drain the first turn so no stream is active */
+    }
+    const updates: Array<{ totalTokens: number }> = [];
+    adapter.onContextUsageUpdated((_threadId, usage) => updates.push(usage));
+    await adapter.requestCompaction(threadRef);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].totalTokens, 100); // lower than before compaction, not clamped
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('context usage updates are isolated per thread', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const updates: string[] = [];
+    adapter.onContextUsageUpdated((threadId) => updates.push(threadId));
+    const a = await adapter.submitPrompt(undefined, 'tokenUsage');
+    for await (const _event of adapter.streamResponse(a.threadRef)) {
+      /* drain */
+    }
+    const b = await adapter.submitPrompt(undefined, 'hi');
+    for await (const _event of adapter.streamResponse(b.threadRef)) {
+      /* drain: no tokenUsage notification for this thread */
+    }
+    assert.deepEqual(updates, [a.threadRef]);
+  } finally {
+    adapter.dispose();
+  }
+});
+
 for (const accepted of [true, false]) {
   test(`server command approval preserves numeric ID and responds ${accepted ? 'accept' : 'decline'}`, async () => {
     const adapter = new CodexAdapter(

@@ -154,3 +154,36 @@ test('restart recovery preserves partial results once and marks abandoned tasks 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('setContextUsage persists per agent, independent of other agents, and can decrease', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('session-1');
+    await sessions.setContextUsage('session-1', 'agent-1', {
+      totalTokens: 5000,
+      modelContextWindow: 8000,
+      observedAt: 1,
+      threadRef: 'thread-a',
+    });
+    await sessions.setContextUsage('session-1', 'agent-2', {
+      totalTokens: 100,
+      modelContextWindow: 8000,
+      observedAt: 2,
+      threadRef: 'thread-b',
+    });
+    let session = await sessions.get('session-1');
+    assert.equal(session?.contextUsage?.['agent-1'].totalTokens, 5000);
+    assert.equal(session?.contextUsage?.['agent-2'].totalTokens, 100);
+
+    // Compaction (or any later report) can lower it — never clamped/monotonic.
+    await sessions.setContextUsage('session-1', 'agent-1', {
+      totalTokens: 200,
+      modelContextWindow: 8000,
+      observedAt: 3,
+      threadRef: 'thread-a',
+    });
+    session = await sessions.get('session-1');
+    assert.equal(session?.contextUsage?.['agent-1'].totalTokens, 200);
+    assert.equal(session?.contextUsage?.['agent-2'].totalTokens, 100);
+  });
+});

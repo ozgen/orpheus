@@ -36,6 +36,9 @@ export function codexActivity(
       mcpToolCall: 'Tool',
       dynamicToolCall: 'Orpheus tool',
       collabAgentToolCall: 'Native Codex agent activity',
+      // No client-correlation field exists for compaction; manual vs automatic is
+      // never distinguished (would require guessing).
+      contextCompaction: 'Context compaction',
     } as Record<string, string>
   )[item.type];
   if (!title) return undefined;

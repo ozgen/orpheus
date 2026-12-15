@@ -199,6 +199,23 @@ footer {
 #composer:focus-within {
   border-color: var(--vscode-focusBorder);
 }
+#context-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+#context-usage {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 5px;
+}
+#compact-context {
+  padding: 2px 5px;
+}
 #prompt {
   display: block;
   width: 100%;
@@ -603,6 +620,13 @@ header {
 #workspace-bar {
   padding-bottom: 4px;
   font-size: 10px;
+}
+#context-bar {
+  padding-bottom: 4px;
+  font-size: 10px;
+}
+#context-usage {
+  max-width: 50%;
 }
 footer {
   padding: 4px 0 6px;

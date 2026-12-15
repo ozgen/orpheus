@@ -48,6 +48,10 @@ export function renderChatHtml({
   <footer>
     <div id="composer">
       <ul id="mentions" hidden></ul>
+      <div id="context-bar" hidden>
+        <button id="context-usage" class="quiet" aria-label="Context usage for the selected agent"></button>
+        <button id="compact-context" class="quiet" title="Compact context" aria-label="Compact context">Compact</button>
+      </div>
       <textarea id="prompt" rows="1" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>

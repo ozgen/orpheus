@@ -354,6 +354,21 @@ rl.on('line', (line) => {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         break;
       }
+      if (input[0].text === 'tokenUsage') {
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('thread/tokenUsage/updated', {
+          threadId,
+          turnId: `fake-turn-${threadId}`,
+          // Deliberately different: total (cumulative) must never be used for occupancy.
+          tokenUsage: {
+            total: { totalTokens: 50000 },
+            last: { totalTokens: 1234 },
+            modelContextWindow: 8000,
+          },
+        });
+        notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        break;
+      }
       // Deliberately emit output before the start response to detect event loss.
       notify('item/agentMessage/delta', { threadId, delta: 'Hello ' });
       send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
@@ -382,6 +397,16 @@ rl.on('line', (line) => {
         turnId: `fake-compact-turn-${threadId}`,
         item: { type: 'contextCompaction', id: `fake-compaction-${threadId}` },
         completedAtMs: Date.now(),
+      });
+      // Reflects the post-compaction size; arrives with no active stream/turn.
+      notify('thread/tokenUsage/updated', {
+        threadId,
+        turnId: `fake-compact-turn-${threadId}`,
+        tokenUsage: {
+          total: { totalTokens: 99999 },
+          last: { totalTokens: 100 },
+          modelContextWindow: 10000,
+        },
       });
       send({ id: req.id, result: {} });
       break;

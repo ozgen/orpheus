@@ -101,6 +101,13 @@ export interface QuotaState {
   error?: string;
 }
 
+// Active context size for one provider thread; never account-scoped or cumulative.
+export interface ContextUsage {
+  totalTokens: number;
+  modelContextWindow: number | null;
+  observedAt: number;
+}
+
 export interface ProviderAdapter {
   readonly capabilities: ProviderCapabilities;
   connect(accountHandle: unknown): Promise<void>;
@@ -115,5 +122,6 @@ export interface ProviderAdapter {
   requestCompaction?(threadRef: string): Promise<void>;
   readQuota?(): Promise<QuotaInfo | undefined>;
   onQuotaUpdated?(listener: (quota: QuotaInfo | undefined) => void): () => void;
+  onContextUsageUpdated?(listener: (threadId: string, usage: ContextUsage) => void): () => void;
   resolvePermissionRequest?(requestId: string, decision: 'approve' | 'deny'): Promise<void>;
 }

@@ -1,5 +1,5 @@
 import type { PromptOptions } from '../providers/provider.contract.ts';
-import type { ResponsePart } from '../providers/provider.contract.ts';
+import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
 import type { SessionTask } from '../sessions/sessions.types.ts';
 import type { SessionHistoryEntry } from '../sessions/sessions.types.ts';
 import type { PendingApproval } from './approvalRegistry.ts';
@@ -29,6 +29,8 @@ export interface ChatRenderState {
   agents: AgentSummary[];
   history: SessionHistoryEntry[];
   tasks?: SessionTask[];
+  // agentId -> current context usage; absent means unavailable or stale, never fabricated.
+  contextUsage?: Record<string, ContextUsage>;
   workspacePath?: string;
   sessionId?: string;
   streaming?: { agentAlias: string; partialText: string; parts?: ResponsePart[] };
@@ -77,4 +79,5 @@ export type WebviewMessage =
   | { type: 'backToChat' }
   | { type: 'renameSession'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
-  | { type: 'selectWorkspace' };
+  | { type: 'selectWorkspace' }
+  | { type: 'showContextUsageDetail'; agentAlias: string };

@@ -16,6 +16,7 @@ import { ChatViewProvider } from './ui/chatViewProvider.ts';
 import { ManagementPanelProvider } from './ui/management/managementPanelProvider.ts';
 import type { ManagementSection } from './ui/management/managementProtocol.ts';
 import { createMcpServerHost } from './providers/mcp/mcpServerHost.ts';
+import { resolveThreadIdentity } from './providers/mcp/threadIdentity.ts';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('Orpheus');
@@ -115,6 +116,21 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     },
     accounts,
+    (accountId, threadId, usage) => {
+      void (async () => {
+        const matches = await resolveThreadIdentity(agents, sessions, accountId, threadId);
+        for (const match of matches) {
+          const agent = await agents.get(match.agentId);
+          if (!agent) continue;
+          await sessions.setContextUsage(match.sessionId, match.agentId, {
+            ...usage,
+            threadRef: threadId,
+            model: agent.model,
+          });
+        }
+        await chatViewProvider.refresh();
+      })();
+    },
   );
   orchestration = new Orchestration(
     agents,
