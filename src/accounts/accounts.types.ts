@@ -1,4 +1,10 @@
 export type ProviderId = 'codex';
+export type CodexAuthenticationMethod = 'siwc' | 'native';
+
+export interface NativeCodexIdentity {
+  userId: string;
+  accountId: string;
+}
 
 export interface Account {
   id: string;
@@ -6,4 +12,6 @@ export interface Account {
   label: string;
   // Opaque provider-specific credential reference.
   credentialHandle: unknown;
+  authenticationMethod?: CodexAuthenticationMethod;
+  nativeIdentity?: NativeCodexIdentity;
 }

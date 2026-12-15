@@ -63,11 +63,42 @@ export type StreamEvent =
   | { type: 'done' }
   | { type: 'error'; message: string; cancelled?: boolean };
 
-// Codex reports percent-used rolling windows; raw preserves the provider payload.
-export interface QuotaInfo {
+export interface QuotaWindow {
   usedPercent: number;
-  resetsAt: number;
+  remainingPercent: number;
+  windowDurationMins?: number;
+  resetsAt?: number;
+}
+
+export interface QuotaBucket {
+  id?: string;
+  name?: string;
+  primary?: QuotaWindow;
+  secondary?: QuotaWindow;
+  credits?: { hasCredits: boolean; unlimited: boolean; balance?: string };
+  individualLimit?: {
+    unit?: string;
+    limit: string;
+    used: string;
+    remainingPercent?: number;
+    resetsAt?: number;
+  };
+  spendControlReached?: boolean;
+  rateLimitReachedType?: string;
+}
+
+export interface QuotaInfo {
+  buckets: QuotaBucket[];
+  ordinaryUsageAllowed?: boolean;
+  observedAt: number;
   raw: unknown;
+}
+
+export interface QuotaState {
+  status: 'available' | 'unavailable' | 'stale' | 'exhausted';
+  info?: QuotaInfo;
+  refreshing: boolean;
+  error?: string;
 }
 
 export interface ProviderAdapter {
@@ -83,5 +114,6 @@ export interface ProviderAdapter {
   resumeSession?(threadRef: string): Promise<void>;
   requestCompaction?(threadRef: string): Promise<void>;
   readQuota?(): Promise<QuotaInfo | undefined>;
+  onQuotaUpdated?(listener: (quota: QuotaInfo | undefined) => void): () => void;
   resolvePermissionRequest?(requestId: string, decision: 'approve' | 'deny'): Promise<void>;
 }

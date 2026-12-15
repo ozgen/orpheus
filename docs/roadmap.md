@@ -23,10 +23,10 @@ Claude is explicitly **not** in this MVP (resolved FR-008): offering claude.ai l
 - Claude provider adapter, API-key-only (per resolved FR-008), unlocking a cross-provider delegation story that reuses the same `permissions`/`context` machinery built for Phase 1's same-provider delegation.
 - Copilot provider adapter via its SDK, pending the still-unretrieved GitHub ToS text (`docs/security.md`): planning continues now, shipping waits on that review.
 - Automatic/adaptive delegation and routing (vs. manual delegation only in MVP).
-- Multiple accounts per provider (Copilot SDK's `account.list`/`setActive` as the first-class case; Codex/Claude via per-process credential isolation).
+- Extend multiple-account support to later providers (Copilot SDK's `account.list`/`setActive`; Claude via per-process isolation). Optional isolated native Codex accounts are now part of the approved foundation increment (FR-013); live acceptance remains open.
 - Equal-agent collaboration, parallel execution, dynamic primary-agent handover workflows from the product brief's orchestration list.
 - Centralized engineering-policy support beyond respecting existing AGENTS.md/CLAUDE.md/Copilot-instructions files (the brief's "centralized... at global, workspace, session and agent levels").
-- Context usage indicators in the UI, where a provider exposes the data (Codex `account/rateLimits/read`, Copilot SDK `account.getQuota`; not available for Claude).
+- Context usage indicators in the UI, where a provider exposes context usage. Account quota monitoring is a separate foundation feature (FR-012).
 - Orpheus-owned sessions registered into VS Code's native chat UI via the Chat Session Item Controller API (stability of that API needs reconfirmation first).
 - Contributing tools/skills/agents/MCP servers/models into Copilot's existing surfaces (distinct from, and additional to, driving Copilot via its SDK).
 

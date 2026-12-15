@@ -92,7 +92,7 @@ export function renderManagementHtml({
       <p>No accounts connected yet.</p>
     </div>
     <div id="accounts-list"></div>
-    <button id="account-new">Sign in with ChatGPT</button>
+    <button id="account-new">Add Codex account</button>
   </section>
 
   <section id="section-delegation" data-section="delegation" hidden>

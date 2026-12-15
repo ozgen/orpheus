@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import { signIn as defaultSignIn } from './codexAuth.ts';
 import type { CodexTokens, SignInDeps, SignInOptions } from './codexAuth.ts';
 import { CodexAdapter } from './codexAdapter.ts';
-import type { Account } from '../../accounts/accounts.types.ts';
+import type {
+  Account,
+  CodexAuthenticationMethod,
+  NativeCodexIdentity,
+} from '../../accounts/accounts.types.ts';
 import type { AccountStore } from '../../accounts/accounts.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
 import type { CodexAdapterRegistry } from './codexAdapterRegistry.ts';
@@ -18,10 +22,43 @@ export interface SignInFlowDeps {
   randomId?: () => string;
   signIn?: (deps: SignInDeps, options: SignInOptions) => Promise<CodexTokens>;
   makeProbeAdapter?: () => CodexAdapter;
+  chooseAuthenticationMethod?: () => Promise<CodexAuthenticationMethod | undefined>;
+  nativeSignIn?: (
+    accountId: string,
+    expectedIdentity?: NativeCodexIdentity,
+  ) => Promise<NativeCodexIdentity>;
 }
 
 // Save secrets first so account creation cannot leave an entry without credentials.
-export async function performSignIn(deps: SignInFlowDeps, labelHint: string): Promise<Account> {
+export async function performSignIn(
+  deps: SignInFlowDeps,
+  labelHint: string,
+  authenticationMethod: CodexAuthenticationMethod = 'siwc',
+): Promise<Account> {
+  if (authenticationMethod === 'native') {
+    const accountId = (deps.randomId ?? randomUUID)();
+    if (await deps.accounts.get(accountId)) throw new Error('Account already exists');
+    const identity = await (deps.nativeSignIn
+      ? deps.nativeSignIn(accountId)
+      : deps.codexAdapters.signInNative(accountId, deps.openExternal));
+    try {
+      const account: Account = {
+        id: accountId,
+        provider: 'codex',
+        label: labelHint,
+        credentialHandle: undefined,
+        authenticationMethod: 'native',
+        nativeIdentity: identity,
+      };
+      await deps.accounts.create(account);
+      await deps.codexAdapters.ensureConnected(accountId);
+      return account;
+    } catch (error) {
+      await deps.codexAdapters.logoutNative(accountId);
+      await deps.accounts.remove(accountId);
+      throw error;
+    }
+  }
   const signInFn = deps.signIn ?? defaultSignIn;
   const randomId = deps.randomId ?? randomUUID;
 
@@ -58,6 +95,15 @@ export async function performReauthentication(
 ): Promise<void> {
   const account = await deps.accounts.get(accountId);
   if (!account) throw new Error(`Unknown account: ${accountId}`);
+
+  if (account.authenticationMethod === 'native') {
+    if (!account.nativeIdentity) throw new Error('Native Codex account identity is missing');
+    if (deps.nativeSignIn) await deps.nativeSignIn(accountId, account.nativeIdentity);
+    else
+      await deps.codexAdapters.signInNative(accountId, deps.openExternal, account.nativeIdentity);
+    await deps.codexAdapters.ensureConnected(accountId);
+    return;
+  }
 
   const oldTokens = await deps.credentials.load(accountId);
   const signInFn = deps.signIn ?? defaultSignIn;

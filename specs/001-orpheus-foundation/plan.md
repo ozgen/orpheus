@@ -124,3 +124,30 @@ demonstrated need, not a hypothetical one") is satisfied by the dependency
 being added only after exactly this: a documented instability in the existing
 mechanism, a feasibility report, and an empirical spike resolving the one
 concrete open risk — not speculatively ahead of any of that.
+
+## Account quota monitoring increment (2026-12-14)
+
+FR-012 extends the existing provider quota contract and Accounts tab. The Codex
+adapter normalizes the pinned runtime's multi-bucket read and sparse
+`account/rateLimits/updated` notifications. The existing per-account adapter
+registry owns shared observations and coalesces refresh requests. Rendering reads
+that state without RPCs; connect, Accounts-tab entry and explicit Refresh are the
+read triggers. Notifications update the display without polling or inference.
+
+Freshness follows failed reads, connection loss and reported reset boundaries;
+there is no invented age threshold or inferred recovery. The current isolated
+SIWC connection reports native account authentication unavailable and null rolling
+windows. Keep numeric live-data acceptance open; do not borrow ambient credentials,
+silently change authentication or guess a provider usage endpoint to fill the gap.
+
+## Optional native Codex authentication (FR-013)
+
+The accepted native-login proof permits an opt-in account method in the existing
+adapter and management page. Legacy accounts retain SIWC. Native homes live in a
+separate protected subtree; conversation working directories stay outside it.
+Codex writes and refreshes credentials. Reauthentication uses a staging home,
+compares native user/workspace identity, stops the old process and atomically
+publishes the runtime-written credential file. Sandboxed profiles deny the native
+subtree across both account methods. Full access requires a credential-exposure
+confirmation, as approved by the maintainer. Shutdown never signs out; sign-out
+and removal are explicit account actions. No new provider or dependency is needed.

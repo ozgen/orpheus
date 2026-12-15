@@ -4,12 +4,14 @@
 
   let currentState = { accounts: [], agents: [], modelsByAccount: {} };
   let editingId = null; // null => creating a new agent
+  let quotaResetTimer;
 
   function isAliasTaken(agents, alias, excludingId) {
     return agents.some((a) => a.id !== excludingId && a.alias === alias);
   }
 
   function showSection(name) {
+    clearTimeout(quotaResetTimer);
     for (const tab of document.querySelectorAll('.tab')) {
       tab.classList.toggle('active', tab.dataset.section === name);
     }
@@ -19,6 +21,10 @@
     byId('section-settings').hidden = name !== 'settings';
     // Refresh on each visit because chat context and connection state can change while open.
     if (name === 'delegation' || name === 'settings') vscode.postMessage({ type: 'ready' });
+    if (name === 'accounts') {
+      vscode.postMessage({ type: 'refreshQuota' });
+      scheduleQuotaReset();
+    }
   }
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', () => showSection(tab.dataset.section));
@@ -199,6 +205,144 @@
     vscode.postMessage(editingId ? { type: 'updateAgent', agent } : { type: 'createAgent', agent });
   });
 
+  function quotaLine(parent, text, className = 'usage-line') {
+    const line = document.createElement('div');
+    line.className = className;
+    line.textContent = text;
+    parent.appendChild(line);
+    return line;
+  }
+
+  function resetLabel(resetsAt) {
+    if (resetsAt === undefined) return 'Reset unavailable';
+    return `Resets ${new Date(resetsAt * 1000).toLocaleString()}`;
+  }
+
+  function scheduleQuotaReset() {
+    clearTimeout(quotaResetTimer);
+    if (byId('section-accounts').hidden) return;
+    const resets = currentState.accounts.flatMap((account) =>
+      (account.quota?.info?.buckets || []).flatMap((bucket) =>
+        [bucket.primary, bucket.secondary, bucket.individualLimit]
+          .filter((window) => window?.resetsAt !== undefined && window.resetsAt * 1000 > Date.now())
+          .map((window) => window.resetsAt * 1000),
+      ),
+    );
+    if (resets.length)
+      quotaResetTimer = setTimeout(
+        () => {
+          renderAccountsList();
+          scheduleQuotaReset();
+        },
+        Math.min(Math.max(1, Math.min(...resets) - Date.now()), 2147483647),
+      );
+  }
+
+  function renderQuota(parent, account) {
+    const quota = account.quota;
+    const info = quota?.info;
+    const passedReset = info?.buckets.some((bucket) =>
+      [bucket.primary, bucket.secondary, bucket.individualLimit].some(
+        (window) => window?.resetsAt !== undefined && window.resetsAt * 1000 <= Date.now(),
+      ),
+    );
+    const status =
+      info && (passedReset || !account.connected) ? 'stale' : quota?.status || 'unavailable';
+    const group = document.createElement('div');
+    group.className = 'account-usage';
+    group.setAttribute('aria-label', `Usage for ${account.label}`);
+    const label = {
+      available: 'Usage',
+      unavailable: 'Usage unavailable',
+      stale: 'Usage stale · last known values',
+      exhausted: 'Limit exhausted',
+    }[status];
+    const header = quotaLine(
+      group,
+      quota?.refreshing ? `${label} · Refreshing…` : label,
+      'usage-status',
+    );
+    header.dataset.status = status;
+    if (quota?.error && quota.error !== 'Provider disconnected') {
+      const reason = quota.error.includes('authentication required to read rate limits')
+        ? 'Quota is unavailable for this sign-in method in the current Codex runtime.'
+        : 'Quota refresh failed.';
+      quotaLine(group, reason).title = quota.error;
+    }
+    for (const bucket of info?.buckets || []) {
+      if (
+        !bucket.primary &&
+        !bucket.secondary &&
+        !bucket.credits &&
+        !bucket.individualLimit &&
+        !bucket.rateLimitReachedType &&
+        bucket.spendControlReached === undefined
+      )
+        continue;
+      quotaLine(group, bucket.name || bucket.id || 'Account usage', 'usage-bucket');
+      for (const [kind, window] of [
+        ['Primary', bucket.primary],
+        ['Secondary', bucket.secondary],
+      ]) {
+        if (!window) continue;
+        const duration =
+          window.windowDurationMins === undefined
+            ? `${kind} window`
+            : window.windowDurationMins % 1440 === 0
+              ? `${window.windowDurationMins / 1440}d`
+              : window.windowDurationMins % 60 === 0
+                ? `${window.windowDurationMins / 60}h`
+                : `${window.windowDurationMins.toLocaleString()} min`;
+        const remaining = window.remainingPercent.toLocaleString(undefined, {
+          maximumSignificantDigits: 12,
+        });
+        const line = quotaLine(
+          group,
+          `${duration} · ${remaining}% remaining · ${resetLabel(window.resetsAt)}`,
+        );
+        line.title = `${kind}: ${window.usedPercent}% used · ${resetLabel(window.resetsAt)}`;
+        if (window.remainingPercent <= 0) line.dataset.exhausted = 'true';
+      }
+      if (bucket.individualLimit) {
+        const spend = bucket.individualLimit;
+        const remaining =
+          spend.limit === 'unlimited'
+            ? 'No spend cap'
+            : spend.remainingPercent === undefined
+              ? 'Remaining unavailable'
+              : `${spend.remainingPercent}% remaining`;
+        quotaLine(
+          group,
+          `Spend: ${spend.used} / ${spend.limit}${spend.unit ? ` ${spend.unit}` : ''} · ${remaining} · ${resetLabel(spend.resetsAt)}`,
+        );
+      }
+      if (bucket.credits) {
+        const credits = bucket.credits;
+        quotaLine(
+          group,
+          credits.unlimited
+            ? 'Credits: unlimited'
+            : credits.balance !== undefined
+              ? `Credits: ${credits.balance}`
+              : credits.hasCredits
+                ? 'Credits available · balance unavailable'
+                : 'No extra credits reported',
+        );
+      }
+      if (bucket.rateLimitReachedType)
+        quotaLine(group, `Provider limit: ${bucket.rateLimitReachedType.replaceAll('_', ' ')}`);
+      if (bucket.spendControlReached) quotaLine(group, 'Provider spend limit reached');
+    }
+    if (info?.ordinaryUsageAllowed !== undefined)
+      quotaLine(
+        group,
+        `Provider reports included usage ${info.ordinaryUsageAllowed ? 'allowed' : 'unavailable'}`,
+      );
+    if (info?.observedAt !== undefined)
+      quotaLine(group, `Last update: ${new Date(info.observedAt).toLocaleString()}`);
+    parent.appendChild(group);
+  }
+
   function renderAccountsList() {
     const list = byId('accounts-list');
     list.replaceChildren();
@@ -214,16 +358,22 @@
       title.textContent = account.label;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      const quota = account.quota
-        ? ` · ${Math.round(account.quota.usedPercent)}% used`
-        : account.quotaUnavailable
-          ? ' · Usage unavailable'
-          : '';
-      subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)${quota}`;
+      subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
+      subtitle.textContent +=
+        account.authenticationMethod === 'native' ? ' · Native Codex' : ' · SIWC';
       meta.append(title, subtitle);
+      renderQuota(meta, account);
 
       const actions = document.createElement('div');
       actions.className = 'actions';
+      const refreshBtn = document.createElement('button');
+      refreshBtn.className = 'secondary';
+      refreshBtn.textContent = 'Refresh usage';
+      refreshBtn.disabled = !account.connected || !!account.quota?.refreshing;
+      refreshBtn.addEventListener('click', () => {
+        refreshBtn.disabled = true;
+        vscode.postMessage({ type: 'refreshQuota', accountId: account.id });
+      });
       const renameBtn = document.createElement('button');
       renameBtn.className = 'secondary';
       renameBtn.textContent = 'Rename';
@@ -239,11 +389,30 @@
       );
       const disconnectBtn = document.createElement('button');
       disconnectBtn.className = 'danger';
-      disconnectBtn.textContent = 'Disconnect';
+      disconnectBtn.textContent = 'Remove';
       disconnectBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'disconnectAccount', id: account.id });
       });
-      actions.append(renameBtn, reauthBtn, disconnectBtn);
+      const connectionBtn = document.createElement('button');
+      connectionBtn.className = 'secondary';
+      connectionBtn.textContent = account.connected ? 'Stop provider' : 'Reconnect';
+      connectionBtn.addEventListener('click', () =>
+        vscode.postMessage({
+          type: account.connected ? 'stopAccountProvider' : 'connectAccount',
+          id: account.id,
+        }),
+      );
+      actions.append(refreshBtn, renameBtn, reauthBtn, connectionBtn);
+      if (account.authenticationMethod === 'native') {
+        const logoutBtn = document.createElement('button');
+        logoutBtn.className = 'secondary';
+        logoutBtn.textContent = 'Sign out';
+        logoutBtn.addEventListener('click', () =>
+          vscode.postMessage({ type: 'logoutAccount', id: account.id }),
+        );
+        actions.append(logoutBtn);
+      }
+      actions.append(disconnectBtn);
 
       card.append(meta, actions);
       list.appendChild(card);
@@ -501,6 +670,7 @@
       }
       currentState = incoming;
       render();
+      scheduleQuotaReset();
     }
   });
 

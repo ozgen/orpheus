@@ -11,6 +11,7 @@ import { AgentStore } from '../../../src/agents/agents.ts';
 import type { ManagementPanelDeps } from '../../../src/ui/management/managementPanelProvider.ts';
 import type {
   ManagementHostMessage,
+  ManagementRenderState,
   ManagementWebviewMessage,
 } from '../../../src/ui/management/managementProtocol.ts';
 
@@ -44,6 +45,7 @@ test('management host creates, edits, duplicates, deletes and renames with share
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {
         refreshed++;
@@ -118,6 +120,7 @@ test('management host routes previewDelegation/submitDelegation through the inje
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       getDelegationContext: async () => ({
@@ -217,6 +220,7 @@ test('previewDelegation/submitDelegation reject a stale sessionId instead of sil
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'current-session', busy: false }),
@@ -294,6 +298,7 @@ test('submitDelegation surfaces a failed delegation as delegationSubmitResult.er
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
@@ -378,6 +383,7 @@ test('buildState tags agents with accountRemoved/accountDisconnected/active and 
         isConnected: (id: string) => id === 'live',
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       clearAgentThreadRefs: async () => {},
@@ -408,7 +414,7 @@ test('buildState tags agents with accountRemoved/accountDisconnected/active and 
   }
 });
 
-test('buildState marks a connected account quotaUnavailable (not silently blank) when readQuota throws, and logs it', async () => {
+test('buildState displays unavailable quota from the shared account cache without reading the provider', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
   try {
     const storage = new FileStorage(dir);
@@ -430,9 +436,10 @@ test('buildState marks a connected account quotaUnavailable (not silently blank)
       agents,
       codexAdapters: {
         isConnected: () => true,
-        resolve: () => ({ readQuota: async () => Promise.reject(new Error('boom')) }),
+        resolve: () => assert.fail('Rendering must not issue quota RPCs'),
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false, error: 'boom' }),
       },
       onChange: async () => {},
       clearAgentThreadRefs: async () => {},
@@ -455,10 +462,10 @@ test('buildState marks a connected account quotaUnavailable (not silently blank)
     assert.equal(state?.type, 'state');
     if (state?.type === 'state') {
       const account = state.state.accounts.find((a) => a.id === 'acc-1');
-      assert.equal(account?.quota, undefined);
-      assert.equal(account?.quotaUnavailable, true);
+      assert.equal(account?.quota?.status, 'unavailable');
+      assert.equal(account?.quota?.error, 'boom');
     }
-    assert.ok(logs.some((line) => line.includes('boom')));
+    assert.equal(logs.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -496,6 +503,7 @@ test('updateAgent on an orphaned agent succeeds, and reassigning its account cle
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       clearAgentThreadRefs: async (agentId: string) => {
@@ -553,6 +561,7 @@ test('show("delegation") on an already-open panel posts showSection instead of o
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {},
       getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
@@ -616,6 +625,7 @@ test('buildState reports configured vs active collaboration mechanism per accoun
       codexAdapters: {
         isConnected: (id: string) => id !== 'not-connected',
         mcpReadyFor: (id: string) => id === 'mcp-ok',
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
         mcpFailureReasonFor: (id: string) =>
           id === 'mcp-failed' ? 'socket bind failed: permission denied' : undefined,
       },
@@ -681,6 +691,7 @@ test('the updateSetting message writes through the injected dep and refreshes sh
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {
         refreshed++;
@@ -729,6 +740,7 @@ test('a failed updateSetting write surfaces the error instead of silently refres
         isConnected: () => false,
         mcpReadyFor: () => false,
         mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
       },
       onChange: async () => {
         refreshed++;
@@ -752,6 +764,157 @@ test('a failed updateSetting write surfaces the error instead of silently refres
     const state = messages.at(-1);
     assert.equal(state?.type, 'state');
     if (state?.type === 'state') assert.equal(state.state.error, 'Unable to write user settings');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('account rendering uses shared cached quota and refreshes only valid accounts on explicit request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-quota-host-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    await accounts.create({ id: 'one', label: 'Primary', provider: 'codex', credentialHandle: {} });
+    for (const id of ['coder', 'reviewer'])
+      await agents.create({ id, alias: id, provider: 'codex', accountId: 'one' });
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const reads: string[] = [];
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => true,
+        quotaFor: () => ({
+          status: 'available',
+          refreshing: false,
+          info: {
+            buckets: [{ primary: { usedPercent: 25, remainingPercent: 75 } }],
+            observedAt: 123,
+            raw: { private: 'not for webview' },
+          },
+        }),
+        refreshQuota: async (accountId: string) => {
+          reads.push(accountId);
+        },
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+      },
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    host.panel = {
+      webview: {
+        postMessage: (message: ManagementHostMessage) => {
+          messages.push(message);
+        },
+      },
+    };
+    await host.handleMessage({ type: 'ready' });
+    await provider.refresh();
+    assert.deepEqual(reads, []);
+    const latest = messages.at(-1);
+    assert.equal(latest?.type, 'state');
+    if (latest?.type === 'state') {
+      assert.equal(latest.state.accounts.length, 1);
+      assert.equal(latest.state.accounts[0].agentCount, 2);
+      assert.equal(latest.state.accounts[0].quota?.info?.buckets[0].primary?.remainingPercent, 75);
+      assert.equal('raw' in latest.state.accounts[0].quota!.info!, false);
+    }
+    await host.handleMessage({ type: 'refreshQuota', accountId: 'unknown' });
+    assert.deepEqual(reads, []);
+    await host.handleMessage({ type: 'refreshQuota', accountId: 'one' });
+    assert.deepEqual(reads, ['one']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('management offers native authentication and separates provider stop, logout and removal', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-management-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir));
+    const agents = new AgentStore(new FileStorage(dir), accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {
+      window: { showWarningMessage: async (...args: unknown[]) => args.at(-1) },
+    });
+    const calls: string[] = [];
+    let method: 'native' | undefined;
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
+        shutdown: async (id: string) => {
+          calls.push('stop:' + id);
+        },
+        logoutNative: async (id: string) => {
+          calls.push('logout:' + id);
+        },
+        ensureConnected: async (id: string) => {
+          calls.push('connect:' + id);
+        },
+      },
+      buildSignInDeps: () => ({
+        openExternal: () => {},
+        chooseAuthenticationMethod: async () => method,
+        nativeSignIn: async () => {
+          calls.push('native-login');
+          return { userId: 'user', accountId: 'workspace' };
+        },
+      }),
+      credentials: {},
+      disconnectAccount: async (id: string) => {
+        calls.push('remove:' + id);
+        await accounts.remove(id);
+      },
+      onChange: async () => {},
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({}),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
+    } as never);
+    const host = provider as unknown as {
+      handleMessage: (message: unknown) => Promise<void>;
+      buildState: () => Promise<ManagementRenderState>;
+    };
+    await host.handleMessage({ type: 'createAccount' });
+    assert.deepEqual(await accounts.list(), []);
+    assert.deepEqual(calls, []);
+    method = 'native';
+    await host.handleMessage({ type: 'createAccount' });
+    const [account] = await accounts.list();
+    assert.equal(account.authenticationMethod, 'native');
+    assert.equal((await host.buildState()).accounts[0].authenticationMethod, 'native');
+    await host.handleMessage({ type: 'stopAccountProvider', id: account.id });
+    assert.ok(await accounts.get(account.id));
+    await host.handleMessage({ type: 'connectAccount', id: account.id });
+    await host.handleMessage({ type: 'logoutAccount', id: account.id });
+    assert.ok(await accounts.get(account.id));
+    await host.handleMessage({ type: 'disconnectAccount', id: account.id });
+    assert.equal(await accounts.get(account.id), undefined);
+    assert.deepEqual(calls, [
+      'native-login',
+      'connect:' + account.id,
+      'stop:' + account.id,
+      'connect:' + account.id,
+      'logout:' + account.id,
+      'remove:' + account.id,
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

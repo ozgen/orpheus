@@ -5,6 +5,8 @@ import type {
 } from '../../agents/agents.types.ts';
 import type { CodexModel } from '../../providers/codex/codexAdapter.ts';
 import type { DelegationPreview } from '../../orchestration/orchestration.ts';
+import type { QuotaState } from '../../providers/provider.contract.ts';
+import type { CodexAuthenticationMethod } from '../../accounts/accounts.types.ts';
 
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
@@ -36,9 +38,8 @@ export interface AccountDetail {
   provider: 'codex';
   connected: boolean;
   agentCount: number;
-  quota?: { usedPercent: number; resetsAt: number };
-  /** True when connected and a quota fetch was attempted but returned no usable data. */
-  quotaUnavailable?: boolean;
+  authenticationMethod?: CodexAuthenticationMethod;
+  quota?: Omit<QuotaState, 'info'> & { info?: Omit<NonNullable<QuotaState['info']>, 'raw'> };
 }
 
 export interface DelegationContext {
@@ -86,6 +87,7 @@ export type ManagementHostMessage =
 
 export type ManagementWebviewMessage =
   | { type: 'ready' }
+  | { type: 'refreshQuota'; accountId?: string }
   | { type: 'createAgent'; agent: Omit<AgentDetail, 'id'> }
   | { type: 'updateAgent'; agent: AgentDetail }
   | { type: 'duplicateAgent'; id: string }
@@ -94,6 +96,9 @@ export type ManagementWebviewMessage =
   | { type: 'renameAccount'; id: string }
   | { type: 'reauthenticateAccount'; id: string }
   | { type: 'disconnectAccount'; id: string }
+  | { type: 'stopAccountProvider'; id: string }
+  | { type: 'connectAccount'; id: string }
+  | { type: 'logoutAccount'; id: string }
   | { type: 'loadModels'; accountId: string }
   | {
       type: 'previewDelegation';

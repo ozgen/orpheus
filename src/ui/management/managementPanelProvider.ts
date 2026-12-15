@@ -100,6 +100,7 @@ export class ManagementPanelProvider {
 
   // Refresh after changes made outside this panel.
   async refresh(): Promise<void> {
+    if (!this.panel) return;
     await this.postState();
   }
 
@@ -108,6 +109,18 @@ export class ManagementPanelProvider {
       case 'ready':
         await this.postState();
         return;
+      case 'refreshQuota': {
+        const accounts = await this.deps.accounts.list();
+        const pending = Promise.all(
+          accounts
+            .filter((account) => !message.accountId || account.id === message.accountId)
+            .map((account) => this.deps.codexAdapters.refreshQuota(account.id)),
+        );
+        await this.postState();
+        await pending;
+        await this.postState();
+        return;
+      }
       case 'createAgent':
         await this.deps.agents.create({ ...message.agent, id: randomUUID() } as Agent);
         this.post({ type: 'agentSaved' });
@@ -139,18 +152,25 @@ export class ManagementPanelProvider {
         await this.afterChange();
         return;
       }
-      case 'createAccount':
+      case 'createAccount': {
+        const deps = this.deps.buildSignInDeps();
+        const method = deps.chooseAuthenticationMethod
+          ? await deps.chooseAuthenticationMethod()
+          : 'siwc';
+        if (!method) return;
         await performSignIn(
           {
-            ...this.deps.buildSignInDeps(),
+            ...deps,
             accounts: this.deps.accounts,
             credentials: this.deps.credentials,
             codexAdapters: this.deps.codexAdapters,
           },
-          'ChatGPT Account',
+          method === 'native' ? 'Native Codex Account' : 'ChatGPT Account',
+          method,
         );
         await this.afterChange();
         return;
+      }
       case 'renameAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
@@ -180,12 +200,36 @@ export class ManagementPanelProvider {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
         const choice = await vscode.window.showWarningMessage(
-          `Disconnect "${account.label}"? Its agents will stop working until reconnected.`,
+          `Remove "${account.label}" and its saved sign-in? Its agents will need another account.`,
           { modal: true },
-          'Disconnect',
+          'Remove',
         );
-        if (choice !== 'Disconnect') return;
+        if (choice !== 'Remove') return;
         await this.deps.disconnectAccount(message.id);
+        await this.afterChange();
+        return;
+      }
+      case 'stopAccountProvider':
+        if (!(await this.deps.accounts.get(message.id))) return;
+        await this.deps.codexAdapters.shutdown(message.id);
+        await this.afterChange();
+        return;
+      case 'connectAccount':
+        if (!(await this.deps.accounts.get(message.id))) return;
+        await this.deps.codexAdapters.ensureConnected(message.id);
+        await this.afterChange();
+        return;
+      case 'logoutAccount': {
+        const account = await this.deps.accounts.get(message.id);
+        if (account?.authenticationMethod !== 'native') return;
+        const choice = await vscode.window.showWarningMessage(
+          `Sign out of "${account.label}"? The account and its agents will remain.`,
+          { modal: true },
+          'Sign out',
+        );
+        if (choice !== 'Sign out') return;
+        await this.deps.codexAdapters.logoutNative(message.id);
+        this.modelsByAccount.delete(message.id);
         await this.afterChange();
         return;
       }
@@ -298,28 +342,22 @@ export class ManagementPanelProvider {
     const accountDetails = await Promise.all(
       accounts.map(async (account) => {
         const connected = this.deps.codexAdapters.isConnected(account.id);
-        let quota: { usedPercent: number; resetsAt: number } | undefined;
-        let quotaUnavailable = false;
-        if (connected) {
-          try {
-            const info = await this.deps.codexAdapters.resolve(account.id).readQuota?.();
-            if (info) quota = { usedPercent: info.usedPercent, resetsAt: info.resetsAt };
-            else quotaUnavailable = true;
-          } catch (error) {
-            quotaUnavailable = true;
-            this.deps.log?.(
-              `[quota] readQuota failed for account ${account.id}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
+        const state = this.deps.codexAdapters.quotaFor(account.id);
+        const info = state.info
+          ? {
+              buckets: state.info.buckets,
+              ordinaryUsageAllowed: state.info.ordinaryUsageAllowed,
+              observedAt: state.info.observedAt,
+            }
+          : undefined;
         return {
           id: account.id,
           label: account.label,
           provider: 'codex' as const,
+          authenticationMethod: account.authenticationMethod ?? 'siwc',
           connected,
           agentCount: agents.filter((a) => a.accountId === account.id).length,
-          quota,
-          quotaUnavailable,
+          quota: { ...state, info },
         };
       }),
     );

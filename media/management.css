@@ -71,6 +71,37 @@ body {
   display: flex;
   gap: 6px;
 }
+#section-accounts .card {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+#section-accounts .meta {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+#section-accounts .actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.account-usage {
+  margin-top: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.usage-status,
+.usage-bucket {
+  margin-top: 3px;
+  font-weight: 500;
+}
+.usage-line {
+  color: var(--vscode-descriptionForeground);
+  margin-top: 2px;
+}
+.usage-status[data-status='stale'],
+.usage-status[data-status='exhausted'],
+.usage-line[data-exhausted='true'] {
+  color: var(--vscode-editorWarning-foreground);
+}
 button {
   font: inherit;
   cursor: pointer;

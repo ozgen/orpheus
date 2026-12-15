@@ -46,7 +46,7 @@
       },
       {
         "command": "orpheus.disconnectAccount",
-        "title": "Orpheus: Disconnect Account"
+        "title": "Orpheus: Stop Account Provider"
       },
       {
         "command": "orpheus.configureAgent",

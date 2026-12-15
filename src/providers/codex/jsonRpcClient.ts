@@ -48,10 +48,14 @@ export class JsonRpcClient extends EventEmitter {
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private disconnected = false;
+  private exited: Promise<void> = Promise.resolve();
 
   spawn(command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string): void {
     const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, cwd });
     this.child = child;
+    this.exited = new Promise((resolve) => {
+      child.once('close', () => resolve());
+    });
 
     // Drain diagnostic output so a full stderr pipe cannot block the server.
     child.stderr.resume();
@@ -167,5 +171,10 @@ export class JsonRpcClient extends EventEmitter {
   dispose(): void {
     this.rejectAllPending(new Error('Codex app-server disposed'));
     this.child?.kill();
+  }
+
+  async close(): Promise<void> {
+    this.dispose();
+    await this.exited;
   }
 }

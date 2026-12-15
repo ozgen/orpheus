@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Fake NDJSON app-server for integration tests; no live provider calls.
 import { createInterface } from 'node:readline';
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 const rl = createInterface({ input: process.stdin });
 const threads = new Map<string, number>();
@@ -10,6 +12,12 @@ let initialized = false;
 const pendingResponses = new Map<number | string, { threadId: string; tool: boolean }>();
 let nextServerId = -1;
 let lastThreadParams: unknown;
+let quotaReadCount = 0;
+const nativeAuthFile = process.env.CODEX_HOME
+  ? join(process.env.CODEX_HOME, 'auth.json')
+  : undefined;
+const nativeUser =
+  process.argv.find((arg) => arg.startsWith('--native-user='))?.split('=')[1] ?? 'native-user';
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -73,6 +81,59 @@ rl.on('line', (line) => {
     return;
   }
   switch (req.method) {
+    case 'account/login/start': {
+      if (!nativeAuthFile) throw new Error('Missing isolated home');
+      writeFileSync(
+        nativeAuthFile,
+        JSON.stringify({ userId: nativeUser, accountId: `workspace-${nativeUser}`, revision: 1 }),
+        { mode: 0o600 },
+      );
+      const completed = () =>
+        notify('account/login/completed', { loginId: 'native-login', success: true });
+      if (process.argv.includes('--login-before-response')) completed();
+      send({
+        id: req.id,
+        result: {
+          type: 'chatgpt',
+          loginId: 'native-login',
+          authUrl: 'https://auth.openai.com/test-native-login',
+        },
+      });
+      if (
+        !process.argv.includes('--native-login-waits') &&
+        !process.argv.includes('--login-before-response')
+      )
+        setTimeout(completed, 5);
+      break;
+    }
+    case 'account/login/cancel':
+      notify('account/login/completed', { loginId: 'native-login', success: false });
+      send({ id: req.id, result: { status: 'canceled' } });
+      break;
+    case 'account/read': {
+      const stored =
+        nativeAuthFile && existsSync(nativeAuthFile)
+          ? JSON.parse(readFileSync(nativeAuthFile, 'utf8'))
+          : undefined;
+      if (stored && req.params?.refreshToken) {
+        stored.revision++;
+        writeFileSync(nativeAuthFile!, JSON.stringify(stored), { mode: 0o600 });
+      }
+      send({
+        id: req.id,
+        result: {
+          account: stored ? { type: 'chatgpt', planType: 'plus' } : null,
+          userId: stored?.userId ?? null,
+          workspaceRouting: stored ? { chatgptAccountId: stored.accountId } : null,
+          requiresOpenaiAuth: true,
+        },
+      });
+      break;
+    }
+    case 'account/logout':
+      if (nativeAuthFile) rmSync(nativeAuthFile, { force: true });
+      send({ id: req.id, result: {} });
+      break;
     case 'test/inspect':
       send({ id: req.id, result: { lastThreadParams, cwd: process.cwd() } });
       break;
@@ -313,15 +374,53 @@ rl.on('line', (line) => {
       send({ id: req.id, result: { status: 'completed' } });
       break;
     case 'account/rateLimits/read':
+      quotaReadCount++;
+      if (process.argv.includes('--native-quota-updates')) {
+        const identity =
+          nativeAuthFile && existsSync(nativeAuthFile)
+            ? JSON.parse(readFileSync(nativeAuthFile, 'utf8'))
+            : undefined;
+        if (!identity) {
+          send({
+            id: req.id,
+            error: {
+              code: -32600,
+              message: 'codex account authentication required to read rate limits',
+            },
+          });
+          break;
+        }
+        notify('account/rateLimits/updated', {
+          rateLimits: {
+            limitId: 'codex',
+            primary: {
+              usedPercent: identity.userId === 'alice' ? 44 : 66,
+              windowDurationMins: 300,
+              resetsAt: 1900000000,
+            },
+          },
+        });
+      }
       // Simulate a token session with no primary rate-limit window.
       if (process.env.ACCESS_TOKEN === 'fake-access-token-no-primary') {
         send({ id: req.id, result: { rateLimits: { primary: null } } });
         break;
       }
+      if (process.env.ACCESS_TOKEN === 'fake-access-token-quota-updates') {
+        notify('account/rateLimits/updated', {
+          rateLimits: {
+            limitId: 'codex',
+            primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1900000000 },
+            secondary: null,
+          },
+        });
+      }
       send({
         id: req.id,
         result: {
+          quotaReadCount,
           rateLimits: {
+            limitId: 'codex',
             primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1700000000 },
             secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: 1700600000 },
           },

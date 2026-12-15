@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CodexAdapter } from '../../../src/providers/codex/codexAdapter.ts';
 
 const fixturePath = fileURLToPath(
@@ -57,12 +60,14 @@ test('resumeSession and requestCompaction round-trip without throwing', async ()
   }
 });
 
-test('readQuota normalizes the primary rate-limit window', async () => {
+test('readQuota preserves both provider-reported rate-limit windows', async () => {
   const adapter = await createConnectedAdapter();
   try {
     const quota = await adapter.readQuota();
-    assert.equal(quota?.usedPercent, 12);
-    assert.equal(quota?.resetsAt, 1700000000);
+    assert.equal(quota?.buckets[0].primary?.usedPercent, 12);
+    assert.equal(quota?.buckets[0].primary?.remainingPercent, 88);
+    assert.equal(quota?.buckets[0].primary?.resetsAt, 1700000000);
+    assert.equal(quota?.buckets[0].secondary?.usedPercent, 3);
     assert.ok(quota?.raw);
   } finally {
     adapter.dispose();
@@ -85,7 +90,7 @@ test('readQuota returns undefined (not a thrown error) when the server reports n
     const quota = await adapter.readQuota();
     assert.equal(quota, undefined);
     assert.ok(
-      logs.some((line) => line.includes('[quota]') && line.includes('primary=absent')),
+      logs.some((line) => line.includes('[quota]') && line.includes('usage bucket')),
       `expected a quota diagnostic log, got: ${JSON.stringify(logs)}`,
     );
   } finally {
@@ -304,6 +309,10 @@ test('the pinned real binary initializes with isolated SIWC configuration (no in
     assert.equal(adapter.isConnected, true);
     const account = (await adapter.readAccount()) as { account: unknown };
     assert.equal(account.account, null);
+    await assert.rejects(
+      () => adapter.readQuota(),
+      /-32600: codex account authentication required to read rate limits/,
+    );
   } finally {
     adapter.dispose();
     await rm(home, { recursive: true, force: true });
@@ -690,5 +699,150 @@ test('full access uses the pinned native schema while preserving the explicit ap
     assert.equal(restricted.turn.sandboxPolicy, undefined);
   } finally {
     adapter.dispose();
+  }
+});
+
+test('quota reads are coalesced without any model turn or duplicate RPC', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const values = await Promise.all(Array.from({ length: 10 }, () => adapter.readQuota()));
+    assert.ok(
+      values.every((value) => (value?.raw as { quotaReadCount: number }).quotaReadCount === 1),
+    );
+    assert.equal(
+      ((await adapter.readQuota())?.raw as { quotaReadCount: number }).quotaReadCount,
+      2,
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('quota notifications update subscribers and a newer window wins over an in-flight read', async () => {
+  const adapter = new CodexAdapter(() => ({
+    command: process.execPath,
+    args: ['--experimental-strip-types', fixturePath],
+  }));
+  await adapter.connect({ accessToken: 'fake-access-token-quota-updates' });
+  const updates: number[] = [];
+  const stop = adapter.onQuotaUpdated((info) => {
+    if (info) updates.push(info.buckets[0].primary!.usedPercent);
+  });
+  try {
+    const info = await adapter.readQuota();
+    assert.deepEqual(updates, [42]);
+    assert.equal(info?.buckets[0].primary?.usedPercent, 42);
+    assert.equal(info?.buckets[0].secondary?.usedPercent, 3);
+    stop();
+    await adapter.readQuota();
+    assert.deepEqual(updates, [42]);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('native login handles early completion, persists across restart and uses native provider profiles', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-native-adapter-'));
+  const make = () =>
+    new CodexAdapter(() => ({
+      command: process.execPath,
+      args: ['--experimental-strip-types', fixturePath, '--login-before-response'],
+    }));
+  let adapter = make();
+  try {
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    const opened: string[] = [];
+    const identity = await adapter.signInNative((url) => {
+      opened.push(url);
+    });
+    assert.deepEqual(identity, { userId: 'native-user', accountId: 'workspace-native-user' });
+    assert.deepEqual(opened, ['https://auth.openai.com/test-native-login']);
+    const first = await inspectSentConfig(adapter, undefined, {
+      cwd: '/workspace',
+      permissionMode: 'workspaceWrite',
+    });
+    assert.equal(first.sent.thread.modelProvider, 'openai');
+    assert.equal(first.sent.thread.sandbox, undefined);
+    assert.equal(first.sent.turn.sandboxPolicy, undefined);
+    assert.equal(first.sent.turn.permissions, 'orpheus-account-write-offline');
+    const profiles = first.sent.thread.config as Record<
+      string,
+      { filesystem: Record<string, string>; extends: string }
+    >;
+    assert.equal(profiles['permissions.orpheus-account-write-offline'].filesystem[home], 'deny');
+    assert.equal(profiles['permissions.orpheus-account-write-offline'].extends, ':workspace');
+    const changed = await inspectSentConfig(adapter, first.threadRef, {
+      cwd: '/workspace',
+      permissionMode: 'readOnly',
+      networkAccess: true,
+    });
+    assert.equal(changed.sent.turn.permissions, 'orpheus-account-read-network');
+    const original = JSON.parse(await readFile(join(home, 'auth.json'), 'utf8'));
+    assert.deepEqual(await adapter.readNativeIdentity(true), identity);
+    assert.equal(
+      JSON.parse(await readFile(join(home, 'auth.json'), 'utf8')).revision,
+      original.revision + 1,
+    );
+    await adapter.shutdown();
+    adapter = make();
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    assert.deepEqual(await adapter.readNativeIdentity(), identity);
+    await adapter.signOutNative();
+    await assert.rejects(() => adapter.readNativeIdentity(), /sign-in is required/);
+  } finally {
+    await adapter.shutdown();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('native login cancellation rejects without accepting the staged identity', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-native-cancel-'));
+  const adapter = new CodexAdapter(() => ({
+    command: process.execPath,
+    args: ['--experimental-strip-types', fixturePath, '--native-login-waits'],
+  }));
+  const abort = new AbortController();
+  try {
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    await assert.rejects(
+      () => adapter.signInNative(() => abort.abort(), abort.signal),
+      /cancelled/,
+    );
+  } finally {
+    await adapter.shutdown();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('unrestricted execution needs explicit credential-exposure confirmation', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-native-full-access-'));
+  let allowed = false;
+  let confirmations = 0;
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async () => {
+      confirmations++;
+      return allowed;
+    },
+  );
+  try {
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    await assert.rejects(
+      () => adapter.submitPrompt(undefined, 'inspect', { permissionMode: 'dangerFullAccess' }),
+      /not authorized/,
+    );
+    allowed = true;
+    const sent = await inspectSentConfig(adapter, undefined, {
+      permissionMode: 'dangerFullAccess',
+    });
+    assert.deepEqual(sent.sent.turn.sandboxPolicy, { type: 'dangerFullAccess' });
+    assert.equal(confirmations, 2);
+  } finally {
+    await adapter.shutdown();
+    await rm(home, { recursive: true, force: true });
   }
 });

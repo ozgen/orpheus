@@ -7,6 +7,7 @@ import { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterR
 import { CodexCredentialStore } from '../../../src/accounts/codexCredentialStore.ts';
 import type { SecretStore } from '../../../src/accounts/secretStore.types.ts';
 import type { CodexAdapter } from '../../../src/providers/codex/codexAdapter.ts';
+import type { QuotaInfo } from '../../../src/providers/provider.contract.ts';
 import type { McpServerHost } from '../../../src/providers/mcp/mcpServerHost.ts';
 
 function createFakeSecretStore(): SecretStore {
@@ -457,5 +458,174 @@ test('ordinary disposal (disposeAll) never deletes stored credentials — only a
     assert.ok(await credentials.load('acc-1'), 'disposeAll must never delete stored credentials');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('account quota reads coalesce across callers and remain isolated between accounts', async () => {
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  const readers = new Map<
+    string,
+    {
+      calls: number;
+      resolve: (value: QuotaInfo) => void;
+    }
+  >();
+  for (const id of ['one', 'two'])
+    await credentials.save(id, {
+      accessToken: id,
+      refreshToken: id,
+      clientId: id,
+      expiresAt: Date.now() + 60000,
+    });
+  const registry = new CodexAdapterRegistry(credentials, (id) => {
+    const adapter = createFakeAdapter([]);
+    Object.defineProperty(adapter, 'isConnected', { value: true });
+    const entry = {
+      calls: 0,
+      resolve: (_value: QuotaInfo) => {},
+    };
+    adapter.readQuota = () => {
+      entry.calls++;
+      return new Promise((resolve) => {
+        entry.resolve = resolve;
+      });
+    };
+    readers.set(id, entry);
+    return adapter;
+  });
+  try {
+    const first = await registry.ensureConnected('one');
+    assert.equal(await registry.ensureConnected('one'), first);
+    await registry.ensureConnected('two');
+    const pending = Array.from({ length: 10 }, () => registry.refreshQuota('one'));
+    assert.equal(readers.get('one')!.calls, 1);
+    assert.equal(readers.get('two')!.calls, 1);
+    readers.get('one')!.resolve({
+      buckets: [{ primary: { usedPercent: 20, remainingPercent: 80 } }],
+      observedAt: Date.now(),
+      raw: {},
+    });
+    readers.get('two')!.resolve({
+      buckets: [{ primary: { usedPercent: 100, remainingPercent: 0 } }],
+      observedAt: Date.now(),
+      raw: {},
+    });
+    await Promise.all([...pending, registry.refreshQuota('two')]);
+    assert.equal(registry.quotaFor('one').status, 'available');
+    assert.equal(registry.quotaFor('two').status, 'exhausted');
+    assert.equal(registry.quotaFor('one').info?.buckets[0].primary?.remainingPercent, 80);
+    assert.equal(readers.get('one')!.calls, 1);
+  } finally {
+    registry.disposeAll();
+  }
+});
+
+test('failed refresh, reset boundaries and connection loss retain stale observations without assuming recovery', async () => {
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  await credentials.save('one', {
+    accessToken: 'one',
+    refreshToken: 'one',
+    clientId: 'one',
+    expiresAt: Date.now() + 60000,
+  });
+  let listener: ((info: QuotaInfo | undefined) => void) | undefined;
+  let fail = false;
+  const info: QuotaInfo = {
+    buckets: [
+      {
+        id: 'codex',
+        primary: {
+          usedPercent: 25,
+          remainingPercent: 75,
+          resetsAt: Math.floor(Date.now() / 1000) + 3600,
+        },
+      },
+    ],
+    observedAt: Date.now(),
+    raw: {},
+  };
+  const adapter = createFakeAdapter([]);
+  Object.defineProperty(adapter, 'isConnected', { value: true });
+  adapter.readQuota = async () => {
+    if (fail) throw new Error('network unavailable');
+    return info;
+  };
+  adapter.onQuotaUpdated = (callback) => {
+    listener = callback;
+    return () => {
+      listener = undefined;
+    };
+  };
+  const registry = new CodexAdapterRegistry(credentials, () => adapter);
+  try {
+    await registry.ensureConnected('one');
+    await registry.refreshQuota('one');
+    fail = true;
+    await registry.refreshQuota('one');
+    assert.equal(registry.quotaFor('one').status, 'stale');
+    assert.equal(registry.quotaFor('one').info?.buckets[0].primary?.usedPercent, 25);
+    listener!({ ...info, observedAt: Date.now(), ordinaryUsageAllowed: false });
+    assert.equal(registry.quotaFor('one').status, 'exhausted');
+    listener!({
+      ...info,
+      buckets: [
+        {
+          primary: {
+            usedPercent: 100,
+            remainingPercent: 0,
+            resetsAt: Math.floor(Date.now() / 1000) - 1,
+          },
+        },
+      ],
+    });
+    assert.equal(registry.quotaFor('one').status, 'stale');
+    assert.equal(registry.quotaFor('one').info?.buckets[0].primary?.remainingPercent, 0);
+    registry.disconnect('one');
+    assert.equal(listener, undefined);
+    assert.equal(registry.quotaFor('one').status, 'stale');
+  } finally {
+    registry.disposeAll();
+  }
+});
+
+test('a quota response from a disconnected generation cannot overwrite a reconnected account', async () => {
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  await credentials.save('one', {
+    accessToken: 'one',
+    refreshToken: 'one',
+    clientId: 'one',
+    expiresAt: Date.now() + 60000,
+  });
+  let oldResolve!: (value: QuotaInfo) => void;
+  let generation = 0;
+  const fresh = {
+    buckets: [{ primary: { usedPercent: 10, remainingPercent: 90 } }],
+    observedAt: Date.now(),
+    raw: {},
+  };
+  const registry = new CodexAdapterRegistry(credentials, () => {
+    const adapter = createFakeAdapter([]);
+    Object.defineProperty(adapter, 'isConnected', { value: true });
+    adapter.readQuota =
+      ++generation === 1
+        ? () =>
+            new Promise((resolve) => {
+              oldResolve = resolve;
+            })
+        : async () => fresh;
+    return adapter;
+  });
+  try {
+    await registry.ensureConnected('one');
+    const old = registry.refreshQuota('one');
+    registry.disconnect('one');
+    await registry.ensureConnected('one');
+    await registry.refreshQuota('one');
+    oldResolve({ ...fresh, buckets: [{ primary: { usedPercent: 100, remainingPercent: 0 } }] });
+    await old;
+    assert.equal(registry.quotaFor('one').info?.buckets[0].primary?.remainingPercent, 90);
+    assert.equal(registry.quotaFor('one').status, 'available');
+  } finally {
+    registry.disposeAll();
   }
 });

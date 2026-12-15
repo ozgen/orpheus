@@ -1,0 +1,164 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import { testDocument, descendants } from '../../fixtures/webview/dom.ts';
+
+const source = await readFile(new URL('../../../media/management.js', import.meta.url), 'utf8');
+
+function mount() {
+  const doc = testDocument();
+  doc.body.dataset.initialSection = 'accounts';
+  const messages: Record<string, unknown>[] = [];
+  const timers: (() => void)[] = [];
+  let receive!: (event: unknown) => void;
+  runInNewContext(source, {
+    document: doc,
+    Option: function (text: string, value: string) {
+      const option = doc.createElement('option');
+      option.textContent = text;
+      option.value = value;
+      return option;
+    },
+    window: {
+      addEventListener: (_name: string, handler: (event: unknown) => void) => {
+        receive = handler;
+      },
+    },
+    clearTimeout() {},
+    setTimeout: (callback: () => void) => {
+      timers.push(callback);
+      return timers.length;
+    },
+    acquireVsCodeApi: () => ({
+      postMessage: (message: Record<string, unknown>) => messages.push(message),
+    }),
+  });
+  return {
+    doc,
+    messages,
+    timers,
+    send: (state: unknown) => receive({ data: { type: 'state', state } }),
+  };
+}
+
+const future = Math.floor(Date.now() / 1000) + 3600;
+function state(status = 'available') {
+  return {
+    agents: [],
+    modelsByAccount: {},
+    accounts: [
+      {
+        id: 'one',
+        label: 'Primary account',
+        connected: true,
+        agentCount: 2,
+        quota: {
+          status,
+          refreshing: false,
+          info: {
+            observedAt: Date.now(),
+            buckets: [
+              {
+                id: 'codex',
+                primary: {
+                  usedPercent: 25,
+                  remainingPercent: 75,
+                  windowDurationMins: 300,
+                  resetsAt: future,
+                },
+                secondary: {
+                  usedPercent: 90,
+                  remainingPercent: 10,
+                  windowDurationMins: 10080,
+                  resetsAt: future + 86400,
+                },
+                credits: { hasCredits: true, unlimited: false, balance: '12.30' },
+              },
+              {
+                id: 'review',
+                name: 'Code review',
+                secondary: { usedPercent: 100, remainingPercent: 0 },
+              },
+              {
+                id: 'spend',
+                individualLimit: {
+                  used: '5.25',
+                  limit: '20',
+                  unit: 'usd',
+                  remainingPercent: 73.75,
+                  resetsAt: future,
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+}
+
+test('Accounts shows all reported windows and spend limits once for a shared account, with explicit refresh', () => {
+  const ui = mount();
+  ui.send(state('exhausted'));
+  const list = ui.doc.getElementById('accounts-list');
+  assert.equal(list.children.length, 1);
+  assert.match(list.textContent, /2 agent\(s\)/);
+  assert.match(list.textContent, /75% remaining/);
+  assert.match(list.textContent, /10% remaining/);
+  assert.match(list.textContent, /0% remaining/);
+  assert.match(list.textContent, /73.75% remaining/);
+  assert.match(list.textContent, /Reset unavailable/);
+  assert.match(list.textContent, /Credits: 12.30/);
+  assert.match(list.textContent, /Code review/);
+  assert.match(list.textContent, /Limit exhausted/);
+  assert.equal(ui.messages.filter((message) => message.type === 'refreshQuota').length, 1);
+  ui.send(state());
+  ui.send(state());
+  assert.equal(ui.messages.filter((message) => message.type === 'refreshQuota').length, 1);
+  const refresh = descendants(
+    list,
+    (node) => node.tagName === 'button' && node.textContent === 'Refresh usage',
+  )[0];
+  refresh.dispatch('click');
+  assert.equal(refresh.disabled, true);
+  assert.equal(ui.messages.at(-1)?.accountId, 'one');
+  assert.equal(ui.messages.at(-1)?.type, 'refreshQuota');
+});
+
+test('unavailable quota stays distinct from exhausted or stale data and never shows an invented zero', () => {
+  const ui = mount();
+  const value = state();
+  value.accounts[0].quota = {
+    status: 'unavailable',
+    refreshing: false,
+    error: 'codex account authentication required to read rate limits',
+  } as never;
+  ui.send(value);
+  const list = ui.doc.getElementById('accounts-list');
+  assert.match(list.textContent, /Usage unavailable/);
+  assert.match(list.textContent, /unavailable for this sign-in method/);
+  assert.ok(!list.textContent.includes('%'));
+  value.accounts[0].quota = {
+    ...state().accounts[0].quota,
+    status: 'stale',
+    error: 'network failure',
+  } as never;
+  value.accounts[0].quota.status = 'stale';
+  ui.send(value);
+  assert.match(list.textContent, /last known values/);
+  assert.match(list.textContent, /refresh failed/);
+  assert.match(list.textContent, /75% remaining/);
+});
+
+test('a passed provider reset only marks data stale; reset timers do not issue provider reads', () => {
+  const ui = mount();
+  const value = state();
+  value.accounts[0].quota.info.buckets[0].primary!.resetsAt = Math.floor(Date.now() / 1000) - 1;
+  ui.send(value);
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Usage stale/);
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /75% remaining/);
+  const reads = ui.messages.filter((message) => message.type === 'refreshQuota').length;
+  ui.timers.at(-1)!();
+  assert.equal(ui.messages.filter((message) => message.type === 'refreshQuota').length, reads);
+});

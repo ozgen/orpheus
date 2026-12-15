@@ -1,4 +1,5 @@
 import { codexActivity } from './codexActivity.ts';
+import { hasQuotaData, quotaRead, quotaUpdate } from './codexQuota.ts';
 import {
   nativeApprovalOptions,
   nativeApprovalResponse,
@@ -17,10 +18,17 @@ import type {
   SubmitPromptResult,
   PromptOptions,
 } from '../provider.contract.ts';
+import type {
+  CodexAuthenticationMethod,
+  NativeCodexIdentity,
+} from '../../accounts/accounts.types.ts';
 
 export interface CodexAccountHandle {
-  accessToken: string;
+  accessToken?: string;
   codexHome?: string;
+  authenticationMethod?: CodexAuthenticationMethod;
+  conversationDirectory?: string;
+  protectedPaths?: string[];
 }
 export interface CodexProcessSpec {
   command: string;
@@ -99,19 +107,26 @@ function sandboxPolicy(
   return { type: 'readOnly', networkAccess };
 }
 
-const defaultProcessSpec = (): CodexProcessSpec => ({
+const defaultProcessSpec = (native = false): CodexProcessSpec => ({
   command: resolveCodexBinaryPathForCurrentPlatform(),
   args: [
     'app-server',
-    ...[
-      'model_provider="openai_chatgpt_plan"',
-      'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
-      'model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"',
-      'model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"',
-      'model_providers.openai_chatgpt_plan.wire_api="responses"',
-      'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
-      'model_providers.openai_chatgpt_plan.supports_websockets=false',
-    ].flatMap((setting) => ['-c', setting]),
+    '-c',
+    'cli_auth_credentials_store="file"',
+    '-c',
+    'shell_environment_policy.exclude=["ACCESS_TOKEN","OPENAI_*","CODEX_*TOKEN*","CODEX_API_KEY"]',
+    ...(native
+      ? []
+      : [
+          'model_provider="openai_chatgpt_plan"',
+          'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
+          'model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"',
+          'model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"',
+          'model_providers.openai_chatgpt_plan.wire_api="responses"',
+          'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
+          'model_providers.openai_chatgpt_plan.supports_websockets=false',
+        ]
+    ).flatMap((setting) => ['-c', setting]),
   ],
 });
 
@@ -135,6 +150,8 @@ export class CodexAdapter implements ProviderAdapter {
   private experimentalApi = true;
   collaborationWarning: string | undefined;
   private workingDirectory: string | undefined;
+  private native = false;
+  private protectedPaths: string[] = [];
   get isConnected(): boolean {
     return this.connected;
   }
@@ -148,11 +165,16 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly interruptions = new Map<string, Promise<void>>();
   private readonly loadedThreads = new Set<string>();
   private readonly approvals = new Map<string, ServerRequest>();
+  private quota: QuotaInfo | undefined;
+  private quotaReadInFlight: Promise<QuotaInfo | undefined> | undefined;
+  private quotaNotifications: unknown[] | undefined;
+  private readonly quotaListeners = new Set<(quota: QuotaInfo | undefined) => void>();
   private readonly lastSentTeammatesContext = new Map<string, string>();
 
   private readonly log: (message: string) => void;
   // Use actual MCP readiness; dynamicTools must not advertise duplicate delegation tools.
   private readonly mcpDelegationActive: () => boolean;
+  private readonly confirmFullAccess?: () => Promise<boolean>;
 
   constructor(
     resolveProcessSpec?: () => CodexProcessSpec,
@@ -160,30 +182,40 @@ export class CodexAdapter implements ProviderAdapter {
     onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>,
     log: (message: string) => void = () => {},
     mcpDelegationActive: () => boolean = () => false,
+    confirmFullAccess?: () => Promise<boolean>,
   ) {
     this.requiresIsolatedHome = resolveProcessSpec === undefined;
-    this.resolveProcessSpec = resolveProcessSpec ?? defaultProcessSpec;
+    this.resolveProcessSpec = resolveProcessSpec ?? (() => defaultProcessSpec(this.native));
     this.approve = approve;
     this.onToolCall = onToolCall;
     this.log = log;
     this.mcpDelegationActive = mcpDelegationActive;
+    this.confirmFullAccess = confirmFullAccess;
   }
 
   async connect(accountHandle: unknown): Promise<void> {
-    const { accessToken, codexHome } = accountHandle as CodexAccountHandle;
-    if (this.requiresIsolatedHome && !codexHome)
+    const handle = accountHandle as CodexAccountHandle;
+    const { accessToken, codexHome } = handle;
+    this.native = handle.authenticationMethod === 'native';
+    if ((this.requiresIsolatedHome || this.native) && !codexHome)
       throw new Error('An isolated Codex runtime home is required');
-    if (!accessToken) throw new Error('An explicit ChatGPT access token is required');
+    if (!this.native && !accessToken)
+      throw new Error('An explicit ChatGPT access token is required');
+    this.protectedPaths = handle.protectedPaths ?? (this.native ? [codexHome!] : []);
     const { command, args } = this.resolveProcessSpec();
     const client = new JsonRpcClient();
     const env = { ...process.env };
-    delete env.OPENAI_API_KEY;
-    delete env.CODEX_API_KEY;
+    for (const key of Object.keys(env)) {
+      if (/^(CODEX_|OPENAI_|CHATGPT_|AZURE_OPENAI_)/.test(key) || key === 'ACCESS_TOKEN')
+        delete env[key];
+    }
     if (codexHome) env.CODEX_HOME = codexHome;
-    env.ACCESS_TOKEN = accessToken;
-    this.workingDirectory = codexHome
-      ? join(codexHome, 'conversations')
-      : await mkdtemp(join(tmpdir(), 'orpheus-conversations-'));
+    if (!this.native) env.ACCESS_TOKEN = accessToken;
+    this.workingDirectory =
+      handle.conversationDirectory ??
+      (codexHome && !this.native
+        ? join(codexHome, 'conversations')
+        : await mkdtemp(join(tmpdir(), 'orpheus-conversations-')));
     await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
     client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
@@ -249,8 +281,16 @@ export class CodexAdapter implements ProviderAdapter {
         );
       },
     );
+    client.on('account/rateLimits/updated', (params: unknown) => {
+      this.quotaNotifications?.push(params);
+      const updated = quotaUpdate(this.quota, params);
+      if (updated === this.quota) return;
+      this.quota = updated;
+      for (const listener of this.quotaListeners) listener(this.quota);
+    });
     client.on('disconnected', () => {
       this.connected = false;
+      for (const listener of this.quotaListeners) listener(undefined);
       for (const call of this.toolCalls.values())
         call.abort.abort(new Error('Provider disconnected'));
       this.toolCalls.clear();
@@ -329,10 +369,109 @@ export class CodexAdapter implements ProviderAdapter {
     );
   }
 
+  async readNativeIdentity(refreshToken = false): Promise<NativeCodexIdentity> {
+    if (!this.native) throw new Error('This account does not use native Codex authentication');
+    const result = await this.requireClient().request<{
+      account: { type: string } | null;
+      userId: string | null;
+      workspaceRouting: { chatgptAccountId: string } | null;
+    }>('account/read', { refreshToken });
+    if (
+      result.account?.type !== 'chatgpt' ||
+      !result.userId ||
+      !result.workspaceRouting?.chatgptAccountId
+    )
+      throw new Error('Native Codex sign-in is required to verify this account identity');
+    return { userId: result.userId, accountId: result.workspaceRouting.chatgptAccountId };
+  }
+
+  async signInNative(
+    openExternal: (url: string) => Promise<void> | void,
+    signal?: AbortSignal,
+  ): Promise<NativeCodexIdentity> {
+    if (!this.native) throw new Error('This account does not use native Codex authentication');
+    signal?.throwIfAborted();
+    const client = this.requireClient();
+    let loginId: string | undefined;
+    let succeeded = false;
+    const early: { loginId: string; success: boolean }[] = [];
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const completed = new Promise<void>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    void completed.catch(() => {});
+    const onCompleted = (params: { loginId: string; success: boolean }): void => {
+      if (!loginId) {
+        early.push(params);
+        return;
+      }
+      if (params.loginId !== loginId) return;
+      if (params.success) resolve();
+      else reject(new Error('Native Codex sign-in did not complete'));
+    };
+    const onAbort = (): void => reject(new Error('Native Codex sign-in cancelled'));
+    const onDisconnected = (): void => reject(new Error('Codex disconnected during sign-in'));
+    client.on('account/login/completed', onCompleted);
+    client.on('disconnected', onDisconnected);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const login = await client.request<{ loginId: string; authUrl: string }>(
+        'account/login/start',
+        { type: 'chatgpt' },
+      );
+      loginId = login.loginId;
+      const url = new URL(login.authUrl);
+      if (url.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com'].includes(url.hostname))
+        throw new Error('Codex returned an unexpected sign-in destination');
+      for (const params of early) onCompleted(params);
+      signal?.throwIfAborted();
+      await openExternal(login.authUrl);
+      await completed;
+      const identity = await this.readNativeIdentity();
+      succeeded = true;
+      return identity;
+    } finally {
+      client.off('account/login/completed', onCompleted);
+      client.off('disconnected', onDisconnected);
+      signal?.removeEventListener('abort', onAbort);
+      if (!succeeded && loginId && this.isConnected)
+        await client.request('account/login/cancel', { loginId }).catch(() => {});
+    }
+  }
+
+  async signOutNative(): Promise<void> {
+    if (!this.native) throw new Error('This account does not use native Codex authentication');
+    await this.requireClient().request('account/logout');
+  }
+
+  async shutdown(): Promise<void> {
+    const client = this.client;
+    this.dispose();
+    await client?.close();
+  }
+
   private disableExperimentalApi(): void {
     this.experimentalApi = false;
     this.collaborationWarning =
       'This Codex runtime does not support experimental collaboration tools. Agent delegation and team-context refresh are unavailable; ordinary chat remains available.';
+  }
+
+  private protectedProfiles(): Record<string, unknown> {
+    const filesystem = Object.fromEntries(this.protectedPaths.map((path) => [path, 'deny']));
+    return Object.fromEntries(
+      ['read', 'write'].flatMap((mode) =>
+        [false, true].map((network) => [
+          `permissions.orpheus-account-${mode}-${network ? 'network' : 'offline'}`,
+          {
+            extends: mode === 'write' ? ':workspace' : ':read-only',
+            filesystem,
+            network: { enabled: network },
+          },
+        ]),
+      ),
+    );
   }
 
   private requireClient(): JsonRpcClient {
@@ -355,6 +494,16 @@ export class CodexAdapter implements ProviderAdapter {
     options?: PromptOptions,
   ): Promise<SubmitPromptResult> {
     const client = this.requireClient();
+    if (
+      this.protectedPaths.length &&
+      !options?.workspaceFree &&
+      options?.permissionMode === 'dangerFullAccess'
+    ) {
+      if (!(await this.confirmFullAccess?.()))
+        throw new Error(
+          'Full access was not authorized: commands can access stored native credentials',
+        );
+    }
     if (threadRef && this.interruptions.has(threadRef))
       throw new Error(
         'The provider has not acknowledged the previous cancellation for this thread',
@@ -380,20 +529,29 @@ export class CodexAdapter implements ProviderAdapter {
       (options?.workspaceFree ? options.cwd : undefined) ??
       this.workingDirectory!;
     const cwd = options?.cwd ?? conversationDirectory;
+    const protectedProfile =
+      this.protectedPaths.length > 0 && options?.permissionMode !== 'dangerFullAccess';
+    const permissionProfile = options?.workspaceFree
+      ? 'orpheus-conversation'
+      : protectedProfile
+        ? `orpheus-account-${options?.permissionMode === 'workspaceWrite' ? 'write' : 'read'}-${networkAccess ? 'network' : 'offline'}`
+        : undefined;
+    const denies = Object.fromEntries(this.protectedPaths.map((path) => [path, 'deny']));
     const config = {
       model,
       developerInstructions: options?.instructions,
       cwd,
-      modelProvider: 'openai_chatgpt_plan',
+      modelProvider: this.native ? 'openai' : 'openai_chatgpt_plan',
       approvalPolicy,
       approvalsReviewer: 'user',
-      sandbox: options?.workspaceFree ? undefined : sandboxMode(options?.permissionMode),
-      permissions: options?.workspaceFree ? 'orpheus-conversation' : undefined,
+      sandbox: permissionProfile ? undefined : sandboxMode(options?.permissionMode),
+      permissions: permissionProfile,
       config: {
         'permissions.orpheus-conversation': {
-          filesystem: { ':minimal': 'read', [conversationDirectory]: 'read' },
+          filesystem: { ':minimal': 'read', [conversationDirectory]: 'read', ...denies },
           network: { enabled: false },
         },
+        ...this.protectedProfiles(),
       },
       // Advertise one delegation mechanism only, with an available handler.
       dynamicTools:
@@ -437,10 +595,10 @@ export class CodexAdapter implements ProviderAdapter {
         effort,
         approvalPolicy,
         approvalsReviewer: 'user',
-        sandboxPolicy: options?.workspaceFree
+        sandboxPolicy: permissionProfile
           ? undefined
           : sandboxPolicy(options?.permissionMode, networkAccess, cwd),
-        permissions: options?.workspaceFree ? 'orpheus-conversation' : undefined,
+        permissions: permissionProfile,
         cwd,
       };
       // Omitting additionalContext retains its current map; send changes as application context.
@@ -541,10 +699,12 @@ export class CodexAdapter implements ProviderAdapter {
   async resumeSession(threadRef: string): Promise<void> {
     await this.requireClient().request('thread/resume', {
       threadId: threadRef,
-      sandbox: 'read-only',
+      sandbox: this.protectedPaths.length ? undefined : 'read-only',
+      permissions: this.protectedPaths.length ? 'orpheus-account-read-offline' : undefined,
+      config: this.protectedPaths.length ? this.protectedProfiles() : undefined,
       approvalPolicy: 'on-request',
       approvalsReviewer: 'user',
-      modelProvider: 'openai_chatgpt_plan',
+      modelProvider: this.native ? 'openai' : 'openai_chatgpt_plan',
     });
     this.loadedThreads.add(threadRef);
   }
@@ -552,24 +712,42 @@ export class CodexAdapter implements ProviderAdapter {
     await this.requireClient().request('thread/compact/start', { threadId: threadRef });
   }
   async readQuota(): Promise<QuotaInfo | undefined> {
-    let result: { rateLimits: { primary: { usedPercent: number; resetsAt: number } | null } };
+    if (this.quotaReadInFlight) return this.quotaReadInFlight;
+    this.quotaNotifications = [];
+    const pending = (async () => {
+      try {
+        const result = await this.requireClient().request('account/rateLimits/read', {
+          excludeResetCreditDetails: true,
+        });
+        let info = quotaRead(result);
+        for (const notification of this.quotaNotifications ?? [])
+          info = quotaUpdate(info, notification);
+        this.quota = info;
+        this.log(
+          `[quota] account/rateLimits/read returned ${info?.buckets.length ?? 0} usage bucket(s)`,
+        );
+        return hasQuotaData(info) ? info : undefined;
+      } catch (error) {
+        this.log(
+          `[quota] account/rateLimits/read request failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      }
+    })();
+    this.quotaReadInFlight = pending;
     try {
-      result = await this.requireClient().request<{
-        rateLimits: { primary: { usedPercent: number; resetsAt: number } | null };
-      }>('account/rateLimits/read', {});
-    } catch (error) {
-      this.log(
-        `[quota] account/rateLimits/read request failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw error;
+      return await pending;
+    } finally {
+      this.quotaReadInFlight = undefined;
+      this.quotaNotifications = undefined;
     }
-    const primary = result.rateLimits.primary;
-    this.log(
-      `[quota] account/rateLimits/read responded: rateLimits keys=${Object.keys(result.rateLimits).join(',')}, primary=${primary ? 'present' : 'absent'}`,
-    );
-    return primary
-      ? { usedPercent: primary.usedPercent, resetsAt: primary.resetsAt, raw: result }
-      : undefined;
+  }
+
+  onQuotaUpdated(listener: (quota: QuotaInfo | undefined) => void): () => void {
+    this.quotaListeners.add(listener);
+    return () => {
+      this.quotaListeners.delete(listener);
+    };
   }
   private async handleApproval(request: ServerRequest): Promise<void> {
     const client = this.requireClient();

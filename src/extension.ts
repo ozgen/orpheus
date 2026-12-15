@@ -63,6 +63,20 @@ export function activate(context: vscode.ExtensionContext): void {
         (call) => chatViewProvider.handleAgentToolCall(accountId, call),
         (message) => output.appendLine(message),
         () => codexAdapters.mcpReadyFor(accountId),
+        async () => {
+          if (
+            !codexAdapters.nativeAuthenticationPending &&
+            !(await accounts.list()).some((account) => account.authenticationMethod === 'native')
+          )
+            return true;
+          return (
+            (await vscode.window.showWarningMessage(
+              'Full access runs agent commands without a sandbox. Commands can read or change stored native Codex credentials, including credentials for other accounts.',
+              { modal: true },
+              'Continue with full access',
+            )) === 'Continue with full access'
+          );
+        },
       );
       const config = vscode.workspace.getConfiguration('orpheus');
       adapter.connectionTimeoutMs = config.get<number>('connectionTimeoutSeconds', 0) * 1000;
@@ -87,6 +101,14 @@ export function activate(context: vscode.ExtensionContext): void {
     () => vscode.workspace.getConfiguration('orpheus').get<boolean>('mcpDelegationEnabled', false),
     bridgeScriptPath,
     (message) => output.appendLine(message),
+    () => {
+      void managementProvider?.refresh().catch((error: unknown) => {
+        output.appendLine(
+          `[quota] usage display refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    },
+    accounts,
   );
   orchestration = new Orchestration(
     agents,
@@ -165,11 +187,61 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
         throw new Error('Could not open the sign-in browser');
     },
+    chooseAuthenticationMethod: async () => {
+      const selected = await vscode.window.showQuickPick(
+        [
+          {
+            label: 'Sign in with ChatGPT (SIWC)',
+            description: 'Existing ChatGPT plan integration',
+            method: 'siwc' as const,
+          },
+          {
+            label: 'Native Codex',
+            description: 'Codex-managed sign-in with account usage information',
+            method: 'native' as const,
+          },
+        ],
+        { placeHolder: 'Choose how to authenticate this Codex account' },
+      );
+      return selected?.method;
+    },
+    nativeSignIn: async (
+      accountId: string,
+      identity?: import('./accounts/accounts.types.ts').NativeCodexIdentity,
+    ) =>
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: 'Orpheus: sign in to native Codex in your browser',
+          cancellable: true,
+        },
+        async (_progress, cancellation) => {
+          const abort = new AbortController();
+          const listener = cancellation.onCancellationRequested(() => abort.abort());
+          try {
+            return await codexAdapters.signInNative(
+              accountId,
+              async (url) => {
+                if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
+                  throw new Error('Could not open the sign-in browser');
+              },
+              identity,
+              abort.signal,
+            );
+          } finally {
+            listener.dispose();
+          }
+        },
+      ),
   });
 
   const disconnectAccountFlow = async (accountId: string): Promise<void> => {
-    codexAdapters.disconnect(accountId);
-    await credentials.delete(accountId);
+    const account = await accounts.get(accountId);
+    if (account?.authenticationMethod === 'native') await codexAdapters.logoutNative(accountId);
+    else {
+      await codexAdapters.shutdown(accountId);
+      await credentials.delete(accountId);
+    }
     await accounts.remove(accountId);
     chatViewProvider.rejectApprovalsForAccount(accountId);
   };
@@ -234,9 +306,13 @@ export function activate(context: vscode.ExtensionContext): void {
       if (signInPending) return;
       signInPending = true;
       try {
+        const deps = buildSignInDeps();
+        const method = await deps.chooseAuthenticationMethod();
+        if (!method) return;
         const account = await performSignIn(
-          { ...buildSignInDeps(), accounts, credentials, codexAdapters },
-          'ChatGPT Account',
+          { ...deps, accounts, credentials, codexAdapters },
+          method === 'native' ? 'Native Codex Account' : 'ChatGPT Account',
+          method,
         );
         void vscode.window.showInformationMessage(`Orpheus: signed in as ${account.label}`);
         await chatViewProvider.refresh();
@@ -259,7 +335,8 @@ export function activate(context: vscode.ExtensionContext): void {
         { placeHolder: 'Select an account to disconnect' },
       );
       if (!picked) return;
-      await disconnectAccountFlow(picked.accountId);
+      await codexAdapters.shutdown(picked.accountId);
+      chatViewProvider.rejectApprovalsForAccount(picked.accountId);
       await chatViewProvider.refresh();
       await managementProvider.refresh();
     }),
