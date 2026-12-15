@@ -2,6 +2,45 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Found and fixed: exhausted-quota accounts had no chat-side signal at all; T069 cross-account consent fixture gap closed; tasks.md reconciled: 2026-12-15
+
+### Real bug found and fixed: chat had zero quota-exhaustion awareness
+
+Asked to verify that an exhausted account shows a clear chat banner rather than silently accepting prompts with no response. Grepped every reference to `'exhausted'` in the tree: it existed only in `codexAdapterRegistry.ts` (the `quotaFor()` status computation) and the Accounts-page rendering (`media/management.js`) — never in `chatViewProvider.ts` or `media/chat.js`. `submitPrompt` sends a prompt with no quota check at all, by design (FR-012: quota is informational, never blocking/scheduling/retrying) — but nothing told the chat view itself that the account was out of quota, so a real exhaustion would be indistinguishable from the provider just taking a long time, with no indication anything was wrong until (if) the provider eventually returns an error.
+
+**Fix**: `ChatViewProvider.buildBaseState()`'s existing per-agent `warnings` computation (already used for `collaborationWarning`, rendered in the same `#error`/`warning` banner `media/chat.js` already displays) now also checks `codexAdapters.quotaFor(agent.accountId).status === 'exhausted'` — a pure cached-state read, no RPC, matching the existing "rendering performs no quota RPC" rule — and appends `"Quota limit exhausted for <account label>. Requests may fail or return no response until it resets."` Purely additive and informational: does not block `submitPrompt`, does not retry, does not switch accounts — consistent with FR-012. Because `buildBaseState()` is re-run on every streamed state update, the banner stays visible for the whole duration of a hung/silent turn, not just before submission.
+
+Not changed, and why: `codexAdapter.ts`'s `inactivityTimeoutMs`/`requestTimeoutMs` default to `0` (no deadline) — per T058, this is an intentional default, not a bug, and adding automatic quota-based cancellation or retry would be exactly the "automatic handover/adaptive routing" explicitly out of scope for this pass. The banner is the correct, minimal fix: it makes an exhausted account visible to the user instead of adding new blocking/scheduling behavior.
+
+New test: `tests/unit/ui/chatViewProvider.test.ts` — "host surfaces a chat banner when the account quota is exhausted" (a connected account with `quotaFor` returning `'exhausted'` produces the expected `warning` text in the posted state).
+
+### T069: cross-account consent fixture coverage added (closes the one concrete non-interactive gap found)
+
+Audited every "comparison with dynamic tools" and "cross-account consent" angle left open in T069 against the actual code, not by guessing:
+
+- `delegate_task` (MCP, `orpheusMcpTools.ts`) and `delegate_to_agent` (dynamic tool, `chatViewProvider.ts`'s `handleAgentToolCall`) both call the exact same `Orchestration.delegate()` — not two parallel implementations that could drift. This means "comparison with dynamic tools" is satisfied by construction (shared code, not shared-looking code), and a dedicated side-by-side test would only assert the same function returns the same thing twice. No test added for this; nothing to fix.
+- Cancellation (existing test, `orpheusMcpTools.test.ts:235`), missing/unknown/ambiguous/cross-account-**identity** rejection (existing tests, same file and `threadIdentity.test.ts`), and calling-task-inactive/argument-validation error paths were already covered.
+- **Gap found**: no test exercised MCP's `delegate_task` triggering cross-account delegation **consent** (the `requestDelegationApproval` hook; `evaluateDelegationDecision` always forces `'ask'` when `fromAgent.accountId !== toAgent.accountId`, regardless of the receiving agent's own `delegationAuthorization`). The existing coverage for this hook was all on the dynamic-tool/manual path (`chatViewProvider.test.ts`'s T042 Account-layer test); MCP's path resolves caller identity differently (`resolveThreadIdentity`) before reaching the same `delegate()` call, so a bug there specifically would not have been caught by the dynamic-tool test.
+- **Added**: `tests/unit/providers-mcp/orpheusMcpTools.test.ts` — "delegate_task across accounts requires delegation consent...": two agents on different accounts, a `requestDelegationApproval` hook that records the call and denies; asserts the hook fires with the correct `(fromAgent, toAgent)` pair and the denial surfaces through the MCP result as the existing `"was denied"` error, not a bypass.
+- Also checked whether native-authenticated accounts need their own MCP fixture coverage for T074's "native chat/MCP delegation" item: `ensureConnected()` starts the MCP server host identically regardless of `authenticationMethod` (only `codexHome`'s path differs); the existing MCP fixture suite already exercises that exact, auth-method-independent code path. No native-specific MCP test added — it would not exercise any code the existing suite doesn't already cover.
+
+**Still open, genuinely requires the maintainer's own session** (fixtures cannot close these — see "F5 verification needed" below): T069's "live" cancellation/error/cross-account acceptance against a real model-initiated call; T072's real Accounts-card values/refresh/notifications on screen; T074's two distinct simultaneous native identities (the maintainer has only one account) and native chat/MCP delegation under live inference.
+
+### tasks.md reconciled
+
+No checkbox changes for T069/T072/T074 — all three are explicitly scoped as **live** acceptance, which fixture work cannot satisfy by definition, so none of them can honestly move to `[x]` from this pass. Their prose already accurately describes the current state; no edit was needed there either. (T070/T071/T073 and the rest of Phase 6 were already `[x]` and remain correct on inspection.)
+
+### F5 verification needed (precise steps, maintainer-only)
+
+1. **Exhausted-quota chat banner (new behavior to confirm)**: with an account whose Accounts-page card already shows "Limit exhausted" (or by waiting for a real 5-hour/7-day window to hit 0% remaining), open the chat view for an agent on that account. Expect the same banner area that already shows connection/collaboration warnings to now also read "Quota limit exhausted for `<account label>`. Requests may fail or return no response until it resets." It must appear without sending anything, and must not block the composer or the Send button.
+2. **T069 live MCP**: with `orpheus.mcpDelegationEnabled` on and the account reconnected (a fresh connect, not just a new chat — see the 2026-12-14 entries above for why), open `View ▸ Output ▸ Orpheus`, then from the model call `delegate_task` to a teammate on a **different** account and confirm an approval prompt naming both accounts appears (cross-account consent, now with an explicit test backing the plumbing); cancel the calling agent mid-delegation and confirm the child aborts; compare the same scenario against the dynamic `delegate_to_agent` tool (same account, no MCP) and confirm identical approval/cancel/result behavior.
+3. **T072 live quota**: open the Accounts page for a connected account, click Refresh, and confirm the displayed percentages/reset times match ChatGPT's own usage page; reload the Extension Development Host and confirm the same values survive; let a window pass its reset time and confirm the card marks it stale rather than quietly showing the old value as current.
+4. **T074 two native accounts**: sign in to a second, genuinely different ChatGPT account as a second native Codex account; confirm both show connected simultaneously, each retains its own quota/model catalog, and a forced refresh/reauthentication on one never touches the other's stored credentials or connection.
+
+### Verification
+
+`npm run typecheck`, `npm run lint`, `npm run format:check` all pass. `npm run compile` passes. `npm test`: **308 passed, 1 gated live-provider test skipped, 309 total** (two new tests added this pass; no existing test was modified). No live model inference or real network call was made. No commit, stash, reset, or push was made.
+
 ## Optional native Codex accounts implemented; live acceptance partly open: 2026-12-15
 
 This approved implementation supersedes the proof-of-concept-only restriction below. **Add Codex account** and the existing sign-in command offer SIWC or native Codex. Existing records without an authentication method remain SIWC and retain their credentials. Both methods reuse the pinned `0.177.4` adapter, model catalog, authorization, delegation and session paths.

@@ -287,7 +287,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const warning = this.codexAdapters.resolve(agent.accountId) as {
         collaborationWarning?: string;
       };
-      return warning.collaborationWarning ? [warning.collaborationWarning] : [];
+      const messages = warning.collaborationWarning ? [warning.collaborationWarning] : [];
+      if (this.codexAdapters.quotaFor(agent.accountId).status === 'exhausted') {
+        const account = accounts.find((a) => a.id === agent.accountId);
+        messages.push(
+          `Quota limit exhausted for ${account?.label ?? 'this account'}. Requests may fail or return no response until it resets.`,
+        );
+      }
+      return messages;
     });
     const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => ({
       fsPath: f.uri.fsPath,

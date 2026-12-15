@@ -134,7 +134,7 @@ implementation below; historical milestone prose does not close live checks.
 - [ ] T067 [US1] Run the content-presentation F5 checklist: narrow headers, real clipboard, selection/keyboard/streaming, proposed/applied provenance and native Git add/update/delete/rename comparisons with existing staged and unstaged changes.
 
 - [x] T068 Implement experimental account-isolated MCP discovery/delegation, token-authenticated local transport and process cleanup, reusing existing orchestration and permission checks. Model-initiated discovery and a successful `delegate_task` are now observed in F5 logs. Dynamic tools remain the default.
-- [ ] T069 Complete live MCP acceptance: cancellation, error paths, cross-account consent and comparison with dynamic tools. Authentication reload/reauthentication/removal and account isolation acceptance remain under T026/T035/T045; successful refresh logging alone does not close them.
+- [ ] T069 Complete live MCP acceptance: cancellation, error paths, cross-account consent and comparison with dynamic tools. Cancellation, error-path and cross-account-identity-rejection fixtures already existed; a cross-account delegation-**consent** fixture gap was found and closed (2026-12-15, `orpheusMcpTools.test.ts`). `delegate_task` and the dynamic `delegate_to_agent` tool call the identical `Orchestration.delegate()`, so "comparison with dynamic tools" is satisfied by shared code, not a separate test. Live, model-initiated acceptance remains open — fixtures cannot close it. Authentication reload/reauthentication/removal and account isolation acceptance remain under T026/T035/T045; successful refresh logging alone does not close them.
 
 ## Account quota monitoring (FR-012)
 

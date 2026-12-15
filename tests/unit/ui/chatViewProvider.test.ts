@@ -784,3 +784,60 @@ test('handleAgentToolCall (agent-initiated delegation) applies the same restart-
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('host surfaces a chat banner when the account quota is exhausted', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-quota-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'account',
+      label: 'Account',
+      provider: 'codex',
+      credentialHandle: {},
+    });
+    await agents.create({ id: 'coder', alias: 'coder', provider: 'codex', accountId: 'account' });
+    const states: ChatRenderState[] = [];
+    const registry = {
+      isConnected: () => true,
+      resolve: () => ({}),
+      quotaFor: () => ({ status: 'exhausted', refreshing: false }),
+    } as unknown as CodexAdapterRegistry;
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => {
+        throw new Error('not used');
+      },
+      async () => [],
+    );
+    const { ChatViewProvider } = await loadHostModule<
+      typeof import('../../../src/ui/chatViewProvider.ts')
+    >(entry, {
+      workspace: { isTrusted: true, workspaceFolders: [] },
+    });
+    const provider = new ChatViewProvider(
+      {} as never,
+      accounts,
+      agents,
+      sessions,
+      orchestration,
+      registry,
+      { get: (_key: string, fallback: unknown) => fallback, update: async () => {} } as never,
+    );
+    const host = provider as unknown as { view: unknown };
+    host.view = {
+      webview: {
+        postMessage: (message: HostMessage) => {
+          if (message.type === 'state') states.push(message.state);
+        },
+      },
+    };
+    await provider.refresh();
+    assert.match(states.at(-1)?.warning ?? '', /Quota limit exhausted for Account/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

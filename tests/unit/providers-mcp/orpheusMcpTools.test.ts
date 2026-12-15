@@ -280,6 +280,79 @@ test('cancelling the calling agent aborts a delegate_task call started through t
   }
 });
 
+test('delegate_task across accounts requires delegation consent, exactly as the dynamic-tool path does — denial surfaces as the existing error, not a silent bypass', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
+  try {
+    const storage = new FileStorage(dir);
+    const accounts = new AccountStore(storage);
+    const agents = new AgentStore(storage, accounts);
+    const sessions = new SessionStore(storage);
+    await accounts.create({
+      id: 'acc-1',
+      provider: 'codex',
+      label: 'Primary',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'acc-2',
+      provider: 'codex',
+      label: 'Secondary',
+      credentialHandle: {},
+    });
+    await agents.create({ id: 'agent-1', alias: 'coder', accountId: 'acc-1', provider: 'codex' });
+    await agents.create({
+      id: 'agent-2',
+      alias: 'reviewer',
+      accountId: 'acc-2',
+      provider: 'codex',
+      delegationAuthorization: 'allow',
+    });
+    await sessions.create('session-1');
+    await sessions.setThreadRef('session-1', 'agent-1', 'thread-caller');
+    await sessions.setThreadRef('session-1', 'agent-2', 'thread-receiver');
+    const adapter = createFakeCodexAdapter();
+    const approvalCalls: { from: string; to: string }[] = [];
+    const listAvailableTeammates = async (excludingAgentId: string) =>
+      (await agents.list())
+        .filter((a) => a.id !== excludingAgentId)
+        .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      listAvailableTeammates,
+      async (fromAgent, toAgent) => {
+        approvalCalls.push({ from: fromAgent.alias, to: toAgent.alias });
+        return false;
+      },
+    );
+    const deps: McpToolDeps = {
+      agents,
+      sessions,
+      orchestration,
+      listAvailableTeammates,
+      refresh: async () => {},
+    };
+    let outcome: Awaited<ReturnType<typeof handleOrpheusMcpToolCall>> | undefined;
+    adapter.streamResponse = async function* () {
+      outcome = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'delegate_task', {
+        alias: 'reviewer',
+        task: 'review this',
+      });
+      yield { type: 'done' };
+    };
+    for await (const _event of orchestration.handlePrompt('session-1', 'coder', 'go')) {
+      // drain
+    }
+    assert.equal(approvalCalls.length, 1);
+    assert.deepEqual(approvalCalls[0], { from: 'coder', to: 'reviewer' });
+    assert.equal(outcome!.isError, true);
+    assert.match(textOf(outcome!), /was denied/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('an unknown tool name is rejected', async () => {
   const { dir, deps } = await setup();
   try {
