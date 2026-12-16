@@ -174,7 +174,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 command: process.execPath,
                 args: [bridgeScriptPath, ipcPath],
                 env: { ELECTRON_RUN_AS_NODE: '1', ORPHEUS_MCP_TOKEN: token },
-                tools: ['list_teammates', 'delegate_task'],
+                tools: ['list_teammates', 'delegate_task', 'propose_plan', 'get_plan'],
               },
             },
             isReady: () => host.isConnected?.() ?? false,

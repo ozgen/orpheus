@@ -1,10 +1,11 @@
 import type { PromptOptions } from '../providers/provider.contract.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
-import type { SessionTask } from '../sessions/sessions.types.ts';
+import type { SessionTask, CollaborationPlan } from '../sessions/sessions.types.ts';
 import type { SessionHistoryEntry } from '../sessions/sessions.types.ts';
 import type { PendingApproval } from './approvalRegistry.ts';
 import type { SessionSummary } from './historyState.ts';
+import type { PlanPreview, PlanTaskInput } from '../orchestration/orchestration.ts';
 
 export interface AccountSummary {
   id: string;
@@ -47,6 +48,10 @@ export interface ChatRenderState {
   error?: string;
   warning?: string;
   pendingApprovals: PendingApproval[];
+  plans?: CollaborationPlan[];
+  // Fetched on demand when a pending plan card is opened.
+  planPreview?: PlanPreview | { error: string };
+  planPreviewToken?: number;
   view: 'chat' | 'history';
   // Fetched on demand while viewing history.
   sessions?: SessionSummary[];
@@ -109,4 +114,23 @@ export type WebviewMessage =
   | { type: 'renameSession'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
   | { type: 'selectWorkspace' }
-  | { type: 'showContextUsageDetail'; agentAlias: string };
+  | { type: 'showContextUsageDetail'; agentAlias: string }
+  | { type: 'previewPlan'; sessionId: string; planId: string; token: number }
+  | {
+      type: 'decidePlan';
+      sessionId: string;
+      planId: string;
+      revision: number;
+      decision: 'approved' | 'rejected';
+      reason?: string;
+    }
+  | {
+      type: 'editPlan';
+      sessionId: string;
+      planId: string;
+      revision: number;
+      objective?: string;
+      tasks: PlanTaskInput[];
+    }
+  | { type: 'dismissPlan'; sessionId: string; planId: string; dismissed: boolean }
+  | { type: 'cancelPlan'; sessionId: string; planId: string; revision: number };

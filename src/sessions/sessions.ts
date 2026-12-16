@@ -1,6 +1,8 @@
 import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
 import type {
+  CollaborationPlan,
+  PlanTask,
   Session,
   SessionHistoryEntry,
   SessionTask,
@@ -374,6 +376,88 @@ export class SessionStore {
     } finally {
       release?.();
     }
+  }
+
+  async proposePlan(sessionId: string, plan: CollaborationPlan): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.plans ??= [];
+      session.plans.push(plan);
+    });
+  }
+
+  async getPlan(sessionId: string, planId: string): Promise<CollaborationPlan | undefined> {
+    const session = await this.requireSession(sessionId);
+    return session.plans?.find((plan) => plan.id === planId);
+  }
+
+  async updatePlan(
+    sessionId: string,
+    planId: string,
+    expectedRevision: number,
+    objective: string | undefined,
+    tasks: PlanTask[],
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      if (plan.status !== 'pending') throw new Error('Only a pending plan can be edited');
+      if (plan.revision !== expectedRevision)
+        throw new Error('Plan was changed since you loaded it — refresh and try again');
+      if (objective !== undefined) plan.objective = objective;
+      plan.tasks = tasks;
+      plan.revision += 1;
+    });
+  }
+
+  async decidePlan(
+    sessionId: string,
+    planId: string,
+    expectedRevision: number,
+    decision: 'approved' | 'rejected',
+    reason?: string,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      if (plan.status !== 'pending') throw new Error('Plan already decided');
+      if (plan.revision !== expectedRevision)
+        throw new Error('Plan was changed since you loaded it — refresh and try again');
+      plan.status = decision;
+      plan.decidedAt = new Date().toISOString();
+      plan.decisionReason = reason;
+      plan.revision += 1;
+    });
+  }
+
+  // User-only; no MCP/agent path reaches this. Doesn't touch grants or tasks.
+  async cancelPlan(
+    sessionId: string,
+    planId: string,
+    expectedRevision: number,
+    reason?: string,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      if (plan.status !== 'approved') throw new Error('Only an approved plan can be cancelled');
+      if (plan.revision !== expectedRevision)
+        throw new Error('Plan was changed since you loaded it — refresh and try again');
+      plan.status = 'cancelled';
+      plan.cancelledAt = new Date().toISOString();
+      plan.cancellationReason = reason;
+      plan.revision += 1;
+    });
+  }
+
+  // UI visibility only; never touches revision/status/authority.
+  async setPlanDismissed(sessionId: string, planId: string, dismissed: boolean): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      if (dismissed && plan.status === 'pending')
+        throw new Error('A pending plan cannot be dismissed; decide it first');
+      plan.dismissed = dismissed;
+    });
   }
 
   async setWorkspacePath(id: string, path: string | null | undefined): Promise<void> {

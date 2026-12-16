@@ -46,6 +46,7 @@ export function renderChatHtml({
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>
+      <div id="plan-panel" hidden></div>
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>

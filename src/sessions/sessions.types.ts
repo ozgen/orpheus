@@ -39,6 +39,33 @@ export interface Session {
   nextQueueOrder?: number;
   /** agentId -> last known context usage for that agent's own thread */
   contextUsage?: Record<string, StoredContextUsage>;
+  plans?: CollaborationPlan[];
+}
+
+// Structural/informational only: no execution path reads dependsOn or the assignee yet.
+export interface PlanTask {
+  id: string; // local to the plan, e.g. "t1"; referenced by other tasks' dependsOn
+  description: string;
+  acceptanceCriteria: string;
+  suggestedAssigneeAgentId?: string; // resolved from alias at propose/edit time; a suggestion only
+  suggestedAssigneeAlias?: string; // display snapshot, never re-resolved for authority
+  dependsOn?: string[]; // ids of other PlanTask entries in the same plan
+}
+
+export interface CollaborationPlan {
+  id: string;
+  objective: string;
+  proposedByAgentId: string;
+  proposedByAlias?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  tasks: PlanTask[];
+  createdAt: string;
+  revision: number; // bumped on every edit/decision; callers must pass the last-seen value
+  decidedAt?: string;
+  decisionReason?: string;
+  dismissed?: boolean; // UI visibility only; a pending plan cannot be dismissed
+  cancelledAt?: string; // kept separate from decidedAt/decisionReason, which stay as approved
+  cancellationReason?: string;
 }
 
 // Preserved on retry so recovery data is not overwritten.

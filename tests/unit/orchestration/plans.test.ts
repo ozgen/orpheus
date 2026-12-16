@@ -1,0 +1,323 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FileStorage } from '../../../src/storage/storage.ts';
+import { AccountStore } from '../../../src/accounts/accounts.ts';
+import { AgentStore } from '../../../src/agents/agents.ts';
+import { SessionStore } from '../../../src/sessions/sessions.ts';
+import { Orchestration } from '../../../src/orchestration/orchestration.ts';
+import { createFakeCodexAdapter } from './fakes/fakeCodexAdapter.ts';
+
+async function setup(reviewerOverrides: Record<string, unknown> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-plan-test-'));
+  const storage = new FileStorage(dir);
+  const accounts = new AccountStore(storage);
+  const agents = new AgentStore(storage, accounts);
+  const sessions = new SessionStore(storage);
+  await accounts.create({ id: 'acc-1', provider: 'codex', label: 'Primary', credentialHandle: {} });
+  await agents.create({ id: 'agent-1', alias: 'architect', accountId: 'acc-1', provider: 'codex' });
+  await agents.create({
+    id: 'agent-2',
+    alias: 'coder',
+    accountId: 'acc-1',
+    provider: 'codex',
+    ...reviewerOverrides,
+  });
+  await sessions.create('session-1');
+  return { dir, accounts, agents, sessions };
+}
+
+function orchestrationFor(
+  agents: AgentStore,
+  sessions: SessionStore,
+  hooks: { delegationEnabled?: () => boolean } = {},
+): Orchestration {
+  const adapter = createFakeCodexAdapter();
+  return new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+    async () => false,
+    hooks,
+  );
+}
+
+const basicTasks = [
+  { id: 't1', description: 'Implement the feature', acceptanceCriteria: 'Tests pass' },
+];
+
+test('proposePlan resolves a suggested assignee alias to an immutable agent id, never the alias itself', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    assert.equal(plan.status, 'pending');
+    assert.equal(plan.revision, 1);
+    assert.equal(plan.proposedByAgentId, 'agent-1');
+    assert.equal(plan.tasks[0].suggestedAssigneeAgentId, 'agent-2');
+    assert.equal(plan.tasks[0].suggestedAssigneeAlias, 'coder');
+    // Renaming the agent's alias must not retroactively change what was persisted.
+    await agents.update({
+      id: 'agent-2',
+      alias: 'renamed-coder',
+      accountId: 'acc-1',
+      provider: 'codex',
+    });
+    const stored = await sessions.getPlan('session-1', plan.id);
+    assert.equal(stored?.tasks[0].suggestedAssigneeAgentId, 'agent-2');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('proposePlan rejects an unknown assignee alias rather than inventing an assignment', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    await assert.rejects(
+      () =>
+        orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+          { ...basicTasks[0], suggestedAssigneeAlias: 'ghost' },
+        ]),
+      /Unknown agent alias/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('proposePlan validates plan structure: duplicate ids, empty fields, self-dependency, unknown dependency, cycles', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const propose = (tasks: Parameters<typeof orchestration.proposePlan>[3]) =>
+      orchestration.proposePlan('session-1', 'architect', 'Ship it', tasks);
+
+    await assert.rejects(
+      () =>
+        propose([
+          { id: 't1', description: 'a', acceptanceCriteria: 'x' },
+          { id: 't1', description: 'b', acceptanceCriteria: 'y' },
+        ]),
+      /Duplicate plan task id/,
+    );
+    await assert.rejects(
+      () => propose([{ id: 't1', description: '', acceptanceCriteria: 'x' }]),
+      /requires a non-empty description/,
+    );
+    await assert.rejects(
+      () => propose([{ id: 't1', description: 'a', acceptanceCriteria: 'x', dependsOn: ['t1'] }]),
+      /cannot depend on itself/,
+    );
+    await assert.rejects(
+      () =>
+        propose([{ id: 't1', description: 'a', acceptanceCriteria: 'x', dependsOn: ['missing'] }]),
+      /depends on unknown task/,
+    );
+    await assert.rejects(
+      () =>
+        propose([
+          { id: 't1', description: 'a', acceptanceCriteria: 'x', dependsOn: ['t2'] },
+          { id: 't2', description: 'b', acceptanceCriteria: 'y', dependsOn: ['t1'] },
+        ]),
+      /dependency cycle/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('plan proposal, editing and approval are blocked when delegation is disabled, but rejection is always allowed', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const disabled = orchestrationFor(agents, sessions, { delegationEnabled: () => false });
+    await assert.rejects(
+      () => disabled.proposePlan('session-1', 'architect', 'Ship it', basicTasks),
+      /delegation is disabled/,
+    );
+
+    const enabled = orchestrationFor(agents, sessions);
+    const plan = await enabled.proposePlan('session-1', 'architect', 'Ship it', basicTasks);
+
+    await assert.rejects(
+      () => disabled.updatePlanTasks('session-1', plan.id, plan.revision, undefined, basicTasks),
+      /delegation is disabled/,
+    );
+    await assert.rejects(
+      () => disabled.decidePlan('session-1', plan.id, plan.revision, 'approved'),
+      /delegation is disabled/,
+    );
+    // Rejection must remain available even when delegation is disabled, so a stale
+    // pending plan is never stuck.
+    await disabled.decidePlan('session-1', plan.id, plan.revision, 'rejected');
+    assert.equal((await sessions.getPlan('session-1', plan.id))?.status, 'rejected');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('decidePlan revalidates assignments before approving and blocks on a removed assignee agent', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await agents.remove('agent-2');
+
+    await assert.rejects(
+      () => orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved'),
+      /no longer a configured agent/,
+    );
+    // The failed approval must not have mutated the plan.
+    assert.equal((await sessions.getPlan('session-1', plan.id))?.status, 'pending');
+    // Rejection does not revalidate assignments and must still succeed.
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'rejected');
+    assert.equal((await sessions.getPlan('session-1', plan.id))?.status, 'rejected');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('approving a plan never creates a task, starts a turn, or marks the agent active', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+
+    const session = await sessions.get('session-1');
+    assert.equal((session?.tasks ?? []).length, 0);
+    assert.equal(orchestration.isActive('session-1', 'agent-2'), false);
+    assert.equal((await sessions.getPlan('session-1', plan.id))?.status, 'approved');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewPlan accurately distinguishes unassigned, self, unknown, and authorization-pending assignees', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { id: 't1', description: 'Implement', acceptanceCriteria: 'x' },
+      {
+        id: 't2',
+        description: 'Self task',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'architect',
+      },
+      { id: 't3', description: 'Review', acceptanceCriteria: 'x', suggestedAssigneeAlias: 'coder' },
+    ]);
+
+    const preview = await orchestration.previewPlan('session-1', plan.id);
+    assert.ok(!('error' in preview));
+    if ('error' in preview) return;
+    assert.equal(preview.assignees['t1'].status, 'unassigned');
+    assert.equal(preview.assignees['t2'].status, 'self');
+    // No matching grant exists yet; the receiving agent's policy is unset ("ask").
+    assert.equal(preview.assignees['t3'].status, 'requiresAuthorization');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewPlan reports an assignee whose agent was removed after proposal as unknownAgent', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await agents.remove('agent-2');
+    const preview = await orchestration.previewPlan('session-1', plan.id);
+    assert.ok(!('error' in preview));
+    if ('error' in preview) return;
+    assert.equal(preview.assignees['t1'].status, 'unknownAgent');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('previewPlan reports a receiving agent that denies delegation as unavailable', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'deny' });
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    const preview = await orchestration.previewPlan('session-1', plan.id);
+    assert.ok(!('error' in preview));
+    if ('error' in preview) return;
+    assert.equal(preview.assignees['t1'].status, 'unavailable');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('updatePlanTasks rejects a stale revision and re-validates edited structure', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', basicTasks);
+
+    await assert.rejects(
+      () =>
+        orchestration.updatePlanTasks(
+          'session-1',
+          plan.id,
+          plan.revision + 1,
+          undefined,
+          basicTasks,
+        ),
+      /changed since you loaded it/,
+    );
+    await assert.rejects(
+      () =>
+        orchestration.updatePlanTasks('session-1', plan.id, plan.revision, undefined, [
+          { ...basicTasks[0], suggestedAssigneeAlias: 'ghost' },
+        ]),
+      /Unknown agent alias/,
+    );
+    await orchestration.updatePlanTasks('session-1', plan.id, plan.revision, 'Ship it, revised', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    const updated = await sessions.getPlan('session-1', plan.id);
+    assert.equal(updated?.objective, 'Ship it, revised');
+    assert.equal(updated?.tasks[0].suggestedAssigneeAgentId, 'agent-2');
+    assert.equal(updated?.revision, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cancelled plan can never be approved or rejected again through Orchestration.decidePlan', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const orchestration = orchestrationFor(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', basicTasks);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    const approved = await sessions.getPlan('session-1', plan.id);
+    await sessions.cancelPlan('session-1', plan.id, approved!.revision, 'Objective changed');
+
+    await assert.rejects(
+      () => orchestration.decidePlan('session-1', plan.id, approved!.revision + 1, 'approved'),
+      /Plan already decided/,
+    );
+    await assert.rejects(
+      () => orchestration.decidePlan('session-1', plan.id, approved!.revision + 1, 'rejected'),
+      /Plan already decided/,
+    );
+    const cancelled = await sessions.getPlan('session-1', plan.id);
+    assert.equal(cancelled?.status, 'cancelled');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -369,3 +369,119 @@ test('an unknown tool name is rejected', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('propose_plan is read/write (never readOnly) and get_plan is read-only', () => {
+  const propose = ORPHEUS_MCP_TOOLS.find((t) => t.name === 'propose_plan');
+  const get = ORPHEUS_MCP_TOOLS.find((t) => t.name === 'get_plan');
+  assert.equal(propose?.annotations.readOnlyHint, false);
+  assert.equal(get?.annotations.readOnlyHint, true);
+});
+
+test('propose_plan persists a plan scoped to the caller session and returns its id', async () => {
+  const { dir, deps } = await setup();
+  try {
+    const result = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'propose_plan', {
+      objective: 'Ship the feature',
+      tasks: [
+        {
+          id: 't1',
+          description: 'Implement',
+          acceptanceCriteria: 'Tests pass',
+          suggestedAssigneeAlias: 'reviewer',
+        },
+      ],
+    });
+    assert.equal(result.isError, undefined);
+    const parsed = JSON.parse(textOf(result));
+    assert.equal(parsed.status, 'pending');
+    assert.equal(parsed.taskCount, 1);
+    assert.match(parsed.note, /does not start execution or grant delegation authorization/);
+    const stored = await deps.sessions.getPlan('session-1', parsed.planId);
+    assert.equal(stored?.objective, 'Ship the feature');
+    assert.equal(stored?.tasks[0].suggestedAssigneeAgentId, 'agent-2');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('propose_plan rejects malformed task input without creating a plan', async () => {
+  const { dir, deps, sessions } = await setup();
+  try {
+    const result = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'propose_plan', {
+      objective: 'Ship it',
+      tasks: [{ id: 't1', description: 'Implement' /* missing acceptanceCriteria */ }],
+    });
+    assert.equal(result.isError, true);
+    assert.equal(((await sessions.get('session-1'))?.plans ?? []).length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('get_plan returns the current status and is scoped to the calling session only', async () => {
+  const { dir, deps, sessions } = await setup();
+  try {
+    await sessions.create('other-session');
+    await sessions.setThreadRef('other-session', 'agent-9', 'thread-other');
+    await sessions.proposePlan('other-session', {
+      id: 'foreign-plan',
+      objective: 'Not yours',
+      proposedByAgentId: 'agent-9',
+      status: 'pending',
+      tasks: [{ id: 't1', description: 'x', acceptanceCriteria: 'y' }],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    });
+
+    const proposeResult = await handleOrpheusMcpToolCall(
+      deps,
+      'acc-1',
+      'thread-caller',
+      'propose_plan',
+      { objective: 'Ship it', tasks: [{ id: 't1', description: 'a', acceptanceCriteria: 'b' }] },
+    );
+    const { planId } = JSON.parse(textOf(proposeResult));
+
+    const ownPlan = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'get_plan', {
+      planId,
+    });
+    assert.equal(ownPlan.isError, undefined);
+    assert.equal(JSON.parse(textOf(ownPlan)).status, 'pending');
+
+    const foreign = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'get_plan', {
+      planId: 'foreign-plan',
+    });
+    assert.equal(foreign.isError, true);
+    assert.match(textOf(foreign), /not found/i);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('get_plan reports a cancelled plan correctly, including the cancellation note and reason', async () => {
+  const { dir, deps, sessions } = await setup();
+  try {
+    const proposeResult = await handleOrpheusMcpToolCall(
+      deps,
+      'acc-1',
+      'thread-caller',
+      'propose_plan',
+      { objective: 'Ship it', tasks: [{ id: 't1', description: 'a', acceptanceCriteria: 'b' }] },
+    );
+    const { planId } = JSON.parse(textOf(proposeResult));
+    await sessions.decidePlan('session-1', planId, 1, 'approved');
+    await sessions.cancelPlan('session-1', planId, 2, 'Objective changed');
+
+    const result = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'get_plan', {
+      planId,
+    });
+    assert.equal(result.isError, undefined);
+    const parsed = JSON.parse(textOf(result));
+    assert.equal(parsed.status, 'cancelled');
+    assert.equal(parsed.cancellationReason, 'Objective changed');
+    assert.ok(parsed.cancelledAt);
+    assert.match(parsed.note, /can no longer be approved or executed/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

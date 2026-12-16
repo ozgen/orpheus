@@ -173,8 +173,12 @@ export class CopilotAdapter implements ProviderAdapter {
         [
           'list_teammates',
           'delegate_task',
+          'propose_plan',
+          'get_plan',
           'orpheus-list_teammates',
           'orpheus-delegate_task',
+          'orpheus-propose_plan',
+          'orpheus-get_plan',
         ].includes(request.toolName) &&
         !request.managedApprovalRequired
       ) {

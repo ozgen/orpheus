@@ -81,7 +81,12 @@ test('a correctly authenticated connection can list tools and call one', async (
     const { client, socket } = await connectAuthenticatedClient(ipcPath, token);
     try {
       const tools = await client.listTools();
-      assert.deepEqual(tools.tools.map((t) => t.name).sort(), ['delegate_task', 'list_teammates']);
+      assert.deepEqual(tools.tools.map((t) => t.name).sort(), [
+        'delegate_task',
+        'get_plan',
+        'list_teammates',
+        'propose_plan',
+      ]);
       const result = await client.callTool({
         name: 'list_teammates',
         arguments: {},

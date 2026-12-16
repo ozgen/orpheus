@@ -394,6 +394,73 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'showContextUsageDetail':
         await this.showContextUsageDetail(message.agentAlias);
         return;
+      case 'previewPlan': {
+        if (message.sessionId !== this.sessionId) {
+          await this.postState({
+            planPreview: { error: 'The active conversation changed; reopen this plan.' },
+            planPreviewToken: message.token,
+          });
+          return;
+        }
+        const preview = await this.orchestration.previewPlan(message.sessionId, message.planId);
+        await this.postState({ planPreview: preview, planPreviewToken: message.token });
+        return;
+      }
+      case 'decidePlan':
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        await this.orchestration.decidePlan(
+          message.sessionId,
+          message.planId,
+          message.revision,
+          message.decision,
+          message.reason,
+        );
+        await this.postState();
+        return;
+      case 'editPlan':
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        await this.orchestration.updatePlanTasks(
+          message.sessionId,
+          message.planId,
+          message.revision,
+          message.objective,
+          message.tasks,
+        );
+        await this.postState();
+        return;
+      case 'dismissPlan':
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        await this.sessions.setPlanDismissed(message.sessionId, message.planId, message.dismissed);
+        await this.postState();
+        return;
+      case 'cancelPlan': {
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        const choice = await vscode.window.showWarningMessage(
+          'Cancel this approved collaboration plan?',
+          {
+            modal: true,
+            detail:
+              'The plan, its tasks and history are kept and can still be reviewed. This does not cancel any task already delegated by hand, and does not revoke any delegation authorization.',
+          },
+          'Cancel plan',
+        );
+        if (choice !== 'Cancel plan') return;
+        await this.sessions.cancelPlan(message.sessionId, message.planId, message.revision);
+        await this.postState();
+        return;
+      }
     }
   }
 
@@ -513,6 +580,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       activeAlias: composerAgent?.alias,
       history: session?.history ?? [],
       tasks: session?.tasks,
+      plans: session?.plans,
       queuePaused: session?.queuePaused,
       defaultSubmitMode:
         vscode.workspace

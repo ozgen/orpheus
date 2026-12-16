@@ -15,7 +15,12 @@ import { sep } from 'node:path';
 import type { AgentStore } from '../agents/agents.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { SessionStore } from '../sessions/sessions.ts';
-import type { Session, SessionTask } from '../sessions/sessions.types.ts';
+import type {
+  CollaborationPlan,
+  PlanTask,
+  Session,
+  SessionTask,
+} from '../sessions/sessions.types.ts';
 import type { ProviderAdapter, StreamEvent } from '../providers/provider.contract.ts';
 import {
   buildAgentIntroduction,
@@ -48,6 +53,31 @@ export interface DelegationPreview {
   permissionCeiling: EffectivePermissions;
   // Informational only; the connection is attempted at submission.
   providerConnected: boolean;
+}
+
+// Model/UI-supplied task shape: assignee is a convenience alias, resolved and
+// persisted as an immutable agent id by resolvePlanTasks before anything is stored.
+export interface PlanTaskInput {
+  id: string;
+  description: string;
+  acceptanceCriteria: string;
+  suggestedAssigneeAlias?: string;
+  dependsOn?: string[];
+}
+
+export interface PlanTaskAssigneeStatus {
+  agentId?: string;
+  alias?: string;
+  displayName?: string;
+  status:
+    'unassigned' | 'unknownAgent' | 'self' | 'eligible' | 'requiresAuthorization' | 'unavailable';
+  reason?: string;
+}
+
+export interface PlanPreview {
+  plan: CollaborationPlan;
+  // Keyed by PlanTask.id.
+  assignees: Record<string, PlanTaskAssigneeStatus>;
 }
 
 export interface ExecutionHooks {
@@ -352,6 +382,217 @@ export class Orchestration {
         permissionCeiling,
         providerConnected: this.connectionHint(toAgent),
       };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  // Validates task structure and resolves each assignee alias to an immutable agent id.
+  private async resolvePlanTasks(tasks: PlanTaskInput[]): Promise<PlanTask[]> {
+    if (!tasks.length) throw new Error('A plan must include at least one task');
+    const ids = new Set<string>();
+    for (const task of tasks) {
+      if (!task.id?.trim()) throw new Error('Every plan task requires a non-empty id');
+      if (!task.description?.trim())
+        throw new Error(`Task "${task.id}" requires a non-empty description`);
+      if (!task.acceptanceCriteria?.trim())
+        throw new Error(`Task "${task.id}" requires non-empty acceptance criteria`);
+      if (ids.has(task.id)) throw new Error(`Duplicate plan task id: "${task.id}"`);
+      ids.add(task.id);
+    }
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    for (const task of tasks) {
+      if (task.dependsOn?.includes(task.id))
+        throw new Error(`Task "${task.id}" cannot depend on itself`);
+      for (const dependency of task.dependsOn ?? [])
+        if (!ids.has(dependency))
+          throw new Error(`Task "${task.id}" depends on unknown task "${dependency}"`);
+    }
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const visit = (id: string): void => {
+      if (visited.has(id)) return;
+      if (visiting.has(id))
+        throw new Error(`Plan tasks contain a dependency cycle involving "${id}"`);
+      visiting.add(id);
+      for (const dependency of byId.get(id)?.dependsOn ?? []) visit(dependency);
+      visiting.delete(id);
+      visited.add(id);
+    };
+    for (const task of tasks) visit(task.id);
+
+    const resolved: PlanTask[] = [];
+    for (const task of tasks) {
+      let suggestedAssigneeAgentId: string | undefined;
+      let suggestedAssigneeAlias: string | undefined;
+      if (task.suggestedAssigneeAlias?.trim()) {
+        const assignee = await this.agents.resolve(task.suggestedAssigneeAlias);
+        suggestedAssigneeAgentId = assignee.id;
+        suggestedAssigneeAlias = assignee.alias;
+      }
+      resolved.push({
+        id: task.id,
+        description: task.description,
+        acceptanceCriteria: task.acceptanceCriteria,
+        suggestedAssigneeAgentId,
+        suggestedAssigneeAlias,
+        dependsOn: task.dependsOn,
+      });
+    }
+    return resolved;
+  }
+
+  // No fixed "coordinator" role. Approving records a decision only; it dispatches nothing.
+  async proposePlan(
+    sessionId: string,
+    fromAlias: string,
+    objective: string,
+    tasks: PlanTaskInput[],
+  ): Promise<CollaborationPlan> {
+    if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+      throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+    if (!objective.trim()) throw new Error('A plan requires a non-empty objective');
+    const fromAgent = await this.agents.resolve(fromAlias);
+    await this.agents.validateBinding(fromAgent);
+    const session = await this.sessions.get(sessionId);
+    if (!session) throw new Error('Plan session no longer exists');
+    const resolvedTasks = await this.resolvePlanTasks(tasks);
+    const plan: CollaborationPlan = {
+      id: randomUUID(),
+      objective,
+      proposedByAgentId: fromAgent.id,
+      proposedByAlias: fromAgent.alias,
+      status: 'pending',
+      tasks: resolvedTasks,
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    };
+    await this.sessions.proposePlan(sessionId, plan);
+    return plan;
+  }
+
+  // User-only: reachable from the chat webview, never from an MCP tool or agent.
+  async updatePlanTasks(
+    sessionId: string,
+    planId: string,
+    expectedRevision: number,
+    objective: string | undefined,
+    tasks: PlanTaskInput[],
+  ): Promise<void> {
+    if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+      throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+    if (objective !== undefined && !objective.trim())
+      throw new Error('A plan requires a non-empty objective');
+    const resolvedTasks = await this.resolvePlanTasks(tasks);
+    await this.sessions.updatePlan(sessionId, planId, expectedRevision, objective, resolvedTasks);
+  }
+
+  // User-only. Rejection is always allowed; approval revalidates assignments.
+  async decidePlan(
+    sessionId: string,
+    planId: string,
+    expectedRevision: number,
+    decision: 'approved' | 'rejected',
+    reason?: string,
+  ): Promise<void> {
+    if (decision === 'approved') {
+      if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+        throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+      const session = await this.sessions.get(sessionId);
+      if (!session) throw new Error('Plan session no longer exists');
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      const inputs: PlanTaskInput[] = [];
+      for (const task of plan.tasks) {
+        let suggestedAssigneeAlias: string | undefined;
+        if (task.suggestedAssigneeAgentId) {
+          const assignee = await this.agents.get(task.suggestedAssigneeAgentId);
+          if (!assignee)
+            throw new Error(
+              `Cannot approve: the suggested assignee for task "${task.id}" is no longer a configured agent`,
+            );
+          suggestedAssigneeAlias = assignee.alias;
+        }
+        inputs.push({
+          id: task.id,
+          description: task.description,
+          acceptanceCriteria: task.acceptanceCriteria,
+          suggestedAssigneeAlias,
+          dependsOn: task.dependsOn,
+        });
+      }
+      await this.resolvePlanTasks(inputs);
+    }
+    await this.sessions.decidePlan(sessionId, planId, expectedRevision, decision, reason);
+  }
+
+  // Informational only; classifies each assignee by reusing previewDelegation.
+  async previewPlan(sessionId: string, planId: string): Promise<PlanPreview | { error: string }> {
+    try {
+      const session = await this.sessions.get(sessionId);
+      if (!session) return { error: 'Plan session no longer exists' };
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) return { error: 'Plan no longer exists' };
+      const proposer = await this.agents.get(plan.proposedByAgentId);
+      const assignees: Record<string, PlanTaskAssigneeStatus> = {};
+      for (const task of plan.tasks) {
+        if (!task.suggestedAssigneeAgentId) {
+          assignees[task.id] = { status: 'unassigned' };
+          continue;
+        }
+        const assignee = await this.agents.get(task.suggestedAssigneeAgentId);
+        if (!assignee) {
+          assignees[task.id] = {
+            status: 'unknownAgent',
+            reason: 'This agent is no longer configured',
+          };
+          continue;
+        }
+        const base = {
+          agentId: assignee.id,
+          alias: assignee.alias,
+          displayName: assignee.displayName,
+        };
+        if (!proposer) {
+          assignees[task.id] = {
+            ...base,
+            status: 'unknownAgent',
+            reason: 'The proposing agent no longer exists',
+          };
+          continue;
+        }
+        if (assignee.id === proposer.id) {
+          assignees[task.id] = { ...base, status: 'self' };
+          continue;
+        }
+        const preview = await this.previewDelegation(sessionId, proposer.alias, assignee.alias);
+        if ('error' in preview) {
+          assignees[task.id] = { ...base, status: 'unavailable', reason: preview.error };
+        } else if (preview.decision === 'deny') {
+          assignees[task.id] = {
+            ...base,
+            status: 'unavailable',
+            reason: 'This agent does not accept delegated tasks',
+          };
+        } else if (preview.decision === 'ask') {
+          assignees[task.id] = {
+            ...base,
+            status: 'requiresAuthorization',
+            reason: preview.providerConnected
+              ? 'No matching authorization yet; manual approval will be requested when delegated'
+              : 'No matching authorization yet, and the provider is not currently connected',
+          };
+        } else {
+          assignees[task.id] = {
+            ...base,
+            status: 'eligible',
+            reason: preview.providerConnected
+              ? undefined
+              : 'Authorized, but the provider is not currently connected',
+          };
+        }
+      }
+      return { plan, assignees };
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     }

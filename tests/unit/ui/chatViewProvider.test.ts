@@ -1296,3 +1296,221 @@ test('composer model pickers use the selected provider catalog and retain reason
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+async function seedPlan(sessions: SessionStore, sessionId: string, id = 'plan-1') {
+  const plan = {
+    id,
+    objective: 'Ship it',
+    proposedByAgentId: 'coder',
+    proposedByAlias: 'coder',
+    status: 'pending' as const,
+    tasks: [{ id: 't1', description: 'Implement', acceptanceCriteria: 'Tests pass' }],
+    createdAt: new Date().toISOString(),
+    revision: 1,
+  };
+  await sessions.proposePlan(sessionId, plan);
+  return plan;
+}
+
+test('plans propose/preview/edit/approve/reject flow through Orchestration and are reflected in posted state', async () => {
+  const { dir, host, sessions, states } = await setup();
+  try {
+    await sessions.create('default');
+    const plan = await seedPlan(sessions, 'default');
+
+    await host.handleMessage({
+      type: 'previewPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      token: 1,
+    });
+    const previewState = states.at(-1);
+    assert.equal(previewState?.planPreviewToken, 1);
+    assert.ok(previewState?.planPreview && !('error' in previewState.planPreview));
+
+    await host.handleMessage({
+      type: 'editPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: plan.revision,
+      objective: 'Ship it, revised',
+      tasks: [{ id: 't1', description: 'Implement well', acceptanceCriteria: 'Tests pass' }],
+    });
+    const edited = states.at(-1)?.plans?.find((p) => p.id === plan.id);
+    assert.equal(edited?.objective, 'Ship it, revised');
+    assert.equal(edited?.revision, 2);
+
+    await assert.rejects(
+      host.handleMessage({
+        type: 'decidePlan',
+        sessionId: 'default',
+        planId: plan.id,
+        revision: 1,
+        decision: 'approved',
+      }),
+      /changed since you loaded it/,
+    );
+
+    await host.handleMessage({
+      type: 'decidePlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: 2,
+      decision: 'approved',
+    });
+    const approved = states.at(-1)?.plans?.find((p) => p.id === plan.id);
+    assert.equal(approved?.status, 'approved');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('plan messages for a conversation other than the active one are refused without mutating state', async () => {
+  const { dir, host, sessions, states } = await setup();
+  try {
+    await sessions.create('default');
+    await sessions.create('other');
+    const plan = await seedPlan(sessions, 'other');
+
+    await host.handleMessage({
+      type: 'previewPlan',
+      sessionId: 'other',
+      planId: plan.id,
+      token: 7,
+    });
+    assert.equal(states.at(-1)?.planPreviewToken, 7);
+    assert.ok(states.at(-1)?.planPreview && 'error' in states.at(-1)!.planPreview!);
+
+    await host.handleMessage({
+      type: 'decidePlan',
+      sessionId: 'other',
+      planId: plan.id,
+      revision: plan.revision,
+      decision: 'approved',
+    });
+    assert.match(states.at(-1)?.error ?? '', /active conversation changed/);
+    assert.equal((await sessions.getPlan('other', plan.id))?.status, 'pending');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('dismissPlan toggles visibility for a decided plan and is refused for the wrong conversation', async () => {
+  const { dir, host, sessions, states } = await setup();
+  try {
+    await sessions.create('default');
+    const plan = await seedPlan(sessions, 'default');
+    await host.handleMessage({
+      type: 'decidePlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: plan.revision,
+      decision: 'approved',
+    });
+
+    await host.handleMessage({
+      type: 'dismissPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      dismissed: true,
+    });
+    assert.equal(states.at(-1)?.plans?.find((p) => p.id === plan.id)?.dismissed, true);
+
+    await host.handleMessage({
+      type: 'dismissPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      dismissed: false,
+    });
+    assert.equal(states.at(-1)?.plans?.find((p) => p.id === plan.id)?.dismissed, false);
+
+    await sessions.create('other');
+    const otherPlan = await seedPlan(sessions, 'other', 'plan-2');
+    await host.handleMessage({
+      type: 'decidePlan',
+      sessionId: 'other',
+      planId: otherPlan.id,
+      revision: otherPlan.revision,
+      decision: 'rejected',
+    });
+    await host.handleMessage({
+      type: 'dismissPlan',
+      sessionId: 'other',
+      planId: otherPlan.id,
+      dismissed: true,
+    });
+    assert.match(states.at(-1)?.error ?? '', /active conversation changed/);
+    assert.equal((await sessions.getPlan('other', otherPlan.id))?.dismissed, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('cancelPlan requires native confirmation, cancels only an approved plan, and refuses the wrong conversation', async () => {
+  const { dir, host, sessions, states, warnings, setWarningChoice } = await setup();
+  try {
+    await sessions.create('default');
+    const plan = await seedPlan(sessions, 'default');
+    await host.handleMessage({
+      type: 'decidePlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: plan.revision,
+      decision: 'approved',
+    });
+    const approved = states.at(-1)!.plans!.find((p) => p.id === plan.id)!;
+
+    // Declining the native confirmation leaves the plan approved.
+    setWarningChoice('Cancel');
+    await host.handleMessage({
+      type: 'cancelPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: approved.revision,
+    });
+    assert.ok(warnings.at(-1)?.message.includes('Cancel this approved collaboration plan'));
+    assert.equal((await sessions.getPlan('default', plan.id))?.status, 'approved');
+
+    // Confirming cancels it.
+    setWarningChoice('Cancel plan');
+    await host.handleMessage({
+      type: 'cancelPlan',
+      sessionId: 'default',
+      planId: plan.id,
+      revision: approved.revision,
+    });
+    const cancelled = states.at(-1)?.plans?.find((p) => p.id === plan.id);
+    assert.equal(cancelled?.status, 'cancelled');
+
+    // A cancelled plan cannot be cancelled again.
+    await assert.rejects(
+      host.handleMessage({
+        type: 'cancelPlan',
+        sessionId: 'default',
+        planId: plan.id,
+        revision: cancelled!.revision,
+      }),
+      /Only an approved plan can be cancelled/,
+    );
+
+    // Wrong conversation is refused without ever showing the native confirmation.
+    // 'other' is not the active conversation, so approve it directly through the
+    // store (mirroring seedPlan's own bypass) rather than through the host, which
+    // would itself refuse a decidePlan for a non-active session.
+    await sessions.create('other');
+    const otherPlan = await seedPlan(sessions, 'other', 'plan-2');
+    await sessions.decidePlan('other', otherPlan.id, otherPlan.revision, 'approved');
+    const warningCountBefore = warnings.length;
+    await host.handleMessage({
+      type: 'cancelPlan',
+      sessionId: 'other',
+      planId: otherPlan.id,
+      revision: 2,
+    });
+    assert.equal(warnings.length, warningCountBefore);
+    assert.match(states.at(-1)?.error ?? '', /active conversation changed/);
+    assert.equal((await sessions.getPlan('other', otherPlan.id))?.status, 'approved');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

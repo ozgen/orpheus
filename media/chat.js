@@ -284,6 +284,12 @@
   const rowCache = new Map();
   const partCache = new Map();
   const approvalCache = new Map();
+  const planRows = new Map();
+  const planEditors = new Map();
+  const planLastStatus = new Map();
+  let planDismissedRow;
+  let planSignature;
+  let planPreviewRequestToken = 0;
   const expanded = new Map();
   const activityGroups = new Map();
   let renderedSession;
@@ -406,6 +412,343 @@
     card.appendChild(actions);
     approvalCache.set(approval.requestId, card);
     return card;
+  }
+  function assigneeLabel(assignee) {
+    switch (assignee?.status) {
+      case 'eligible':
+        return 'ready to delegate';
+      case 'requiresAuthorization':
+        return 'will ask for approval';
+      case 'unavailable':
+        return 'unavailable';
+      case 'unknownAgent':
+        return 'no longer configured';
+      case 'self':
+        return 'proposer';
+      default:
+        return '';
+    }
+  }
+  function buildPlanEditor(plan, sessionId) {
+    const form = document.createElement('div');
+    form.className = 'plan-editor';
+    const revision = plan.revision;
+    const objectiveInput = document.createElement('textarea');
+    objectiveInput.className = 'plan-objective-input';
+    objectiveInput.setAttribute('aria-label', 'Plan objective');
+    objectiveInput.value = plan.objective;
+    form.appendChild(objectiveInput);
+    const datalistId = 'plan-alias-options-' + plan.id;
+    const datalist = document.createElement('datalist');
+    datalist.id = datalistId;
+    for (const a of currentState.agents || []) {
+      const option = document.createElement('option');
+      option.value = a.alias;
+      datalist.appendChild(option);
+    }
+    form.appendChild(datalist);
+    const taskRows = plan.tasks.map((task) => {
+      const row = document.createElement('div');
+      row.className = 'plan-task-editor';
+      const description = document.createElement('textarea');
+      description.value = task.description;
+      description.placeholder = 'Description';
+      description.setAttribute('aria-label', `Task ${task.id} description`);
+      const criteria = document.createElement('textarea');
+      criteria.value = task.acceptanceCriteria;
+      criteria.placeholder = 'Acceptance criteria';
+      criteria.setAttribute('aria-label', `Task ${task.id} acceptance criteria`);
+      const assignee = document.createElement('input');
+      assignee.value = task.suggestedAssigneeAlias || '';
+      assignee.placeholder = 'Suggested assignee alias (optional)';
+      assignee.setAttribute('list', datalistId);
+      assignee.setAttribute('aria-label', `Task ${task.id} suggested assignee`);
+      const dependsOn = document.createElement('input');
+      dependsOn.value = (task.dependsOn || []).join(', ');
+      dependsOn.placeholder = 'Depends on (comma-separated task ids)';
+      dependsOn.setAttribute('aria-label', `Task ${task.id} dependencies`);
+      row.append(description, criteria, assignee, dependsOn);
+      return { id: task.id, description, criteria, assignee, dependsOn, row };
+    });
+    for (const t of taskRows) form.appendChild(t.row);
+    const actions = document.createElement('div');
+    actions.className = 'plan-actions';
+    const cancel = document.createElement('button');
+    cancel.className = 'quiet';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', () => {
+      planEditors.delete(plan.id);
+      planSignature = undefined;
+      render();
+    });
+    const save = document.createElement('button');
+    save.className = 'approval-option';
+    save.textContent = 'Save changes';
+    save.addEventListener('click', () => {
+      save.disabled = true;
+      cancel.disabled = true;
+      const tasks = taskRows.map((t) => ({
+        id: t.id,
+        description: t.description.value,
+        acceptanceCriteria: t.criteria.value,
+        suggestedAssigneeAlias: t.assignee.value.trim() || undefined,
+        dependsOn: t.dependsOn.value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      }));
+      vscode.postMessage({
+        type: 'editPlan',
+        sessionId,
+        planId: plan.id,
+        revision,
+        objective: objectiveInput.value,
+        tasks,
+      });
+      planEditors.delete(plan.id);
+      planSignature = undefined;
+    });
+    actions.append(cancel, save);
+    form.appendChild(actions);
+    return form;
+  }
+  function planAssigneeSummary(plan) {
+    const aliases = [...new Set(plan.tasks.map((t) => t.suggestedAssigneeAlias).filter(Boolean))];
+    return aliases.length ? aliases.map((a) => '@' + a).join(', ') : 'Unassigned';
+  }
+  function renderPlanTaskList(plan, preview) {
+    const list = document.createElement('ol');
+    list.className = 'plan-tasks';
+    for (const task of plan.tasks) {
+      const item = document.createElement('li');
+      item.className = 'plan-task';
+      const description = document.createElement('div');
+      description.className = 'plan-task-description';
+      description.textContent = task.description;
+      item.appendChild(description);
+      const criteria = document.createElement('div');
+      criteria.className = 'plan-task-criteria';
+      criteria.textContent = 'Acceptance: ' + task.acceptanceCriteria;
+      item.appendChild(criteria);
+      const meta = document.createElement('div');
+      meta.className = 'plan-task-meta';
+      const assignee = preview?.assignees?.[task.id];
+      const assigneeSpan = document.createElement('span');
+      assigneeSpan.className = 'plan-task-assignee';
+      assigneeSpan.textContent = task.suggestedAssigneeAlias
+        ? `@${task.suggestedAssigneeAlias}` + (assignee ? ` · ${assigneeLabel(assignee)}` : '')
+        : 'Unassigned';
+      meta.appendChild(assigneeSpan);
+      if (task.dependsOn?.length) {
+        const depends = document.createElement('span');
+        depends.className = 'plan-task-depends';
+        depends.textContent = 'Depends on: ' + task.dependsOn.join(', ');
+        meta.appendChild(depends);
+      }
+      // Reserved slot for a future per-task execution-progress indicator; unused this pass.
+      item.appendChild(meta);
+      if (assignee?.reason) {
+        const reason = document.createElement('div');
+        reason.className = 'plan-task-reason';
+        reason.textContent = assignee.reason;
+        item.appendChild(reason);
+      }
+      list.appendChild(item);
+    }
+    return list;
+  }
+  const PLAN_STATUS_LABEL = {
+    pending: 'Pending',
+    approved: 'Approved',
+    rejected: 'Rejected',
+    cancelled: 'Cancelled',
+  };
+  function renderPlan(plan, sessionId) {
+    const isNew = !planRows.has(plan.id);
+    const previousStatus = planLastStatus.get(plan.id);
+    planLastStatus.set(plan.id, plan.status);
+    const row = planRows.get(plan.id) || document.createElement('details');
+    planRows.set(plan.id, row);
+    if (isNew) row.open = plan.status === 'pending';
+    // Collapse once on any status transition; never re-force it after that.
+    else if (previousStatus !== undefined && previousStatus !== plan.status) row.open = false;
+    row.className = 'plan-card plan-' + plan.status;
+    row.replaceChildren();
+
+    const summary = document.createElement('summary');
+    summary.className = 'plan-summary';
+    summary.setAttribute('aria-label', 'Collaboration plan: ' + plan.objective);
+    const line = document.createElement('div');
+    line.className = 'plan-summary-line';
+    const badge = document.createElement('span');
+    badge.className = 'plan-badge plan-badge-' + plan.status;
+    badge.textContent = PLAN_STATUS_LABEL[plan.status] || plan.status;
+    const objective = document.createElement('span');
+    objective.className = 'plan-objective';
+    objective.textContent = plan.objective;
+    line.append(badge, objective);
+    const meta = document.createElement('div');
+    meta.className = 'plan-summary-meta';
+    meta.textContent =
+      `${plan.tasks.length} task${plan.tasks.length === 1 ? '' : 's'} · ` +
+      planAssigneeSummary(plan);
+    summary.append(line, meta);
+    row.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.className = 'plan-body';
+
+    const editor = planEditors.get(plan.id);
+    if (editor && plan.status === 'pending') {
+      body.appendChild(editor);
+      row.appendChild(body);
+      return row;
+    }
+
+    const preview =
+      plan.status === 'pending' &&
+      currentState.planPreview &&
+      !currentState.planPreview.error &&
+      currentState.planPreview.plan?.id === plan.id
+        ? currentState.planPreview
+        : undefined;
+    body.appendChild(renderPlanTaskList(plan, preview));
+
+    if (plan.status === 'pending') {
+      if (!preview) {
+        planPreviewRequestToken += 1;
+        vscode.postMessage({
+          type: 'previewPlan',
+          sessionId,
+          planId: plan.id,
+          token: planPreviewRequestToken,
+        });
+      }
+      const actions = document.createElement('div');
+      actions.className = 'plan-actions';
+      const edit = document.createElement('button');
+      edit.className = 'quiet';
+      edit.textContent = 'Edit';
+      edit.addEventListener('click', () => {
+        planEditors.set(plan.id, buildPlanEditor(plan, sessionId));
+        planSignature = undefined;
+        render();
+      });
+      const reject = document.createElement('button');
+      reject.className = 'approval-option quiet';
+      reject.textContent = 'Reject';
+      const approve = document.createElement('button');
+      approve.className = 'approval-option';
+      approve.textContent = 'Approve';
+      const decide = (decision) => {
+        edit.disabled = reject.disabled = approve.disabled = true;
+        vscode.postMessage({
+          type: 'decidePlan',
+          sessionId,
+          planId: plan.id,
+          revision: plan.revision,
+          decision,
+        });
+      };
+      reject.addEventListener('click', () => decide('rejected'));
+      approve.addEventListener('click', () => decide('approved'));
+      actions.append(edit, reject, approve);
+      body.appendChild(actions);
+    } else {
+      const note = document.createElement('div');
+      note.className = 'plan-status-note';
+      note.textContent =
+        plan.status === 'approved'
+          ? 'Approved — this does not start execution or grant delegation authorization.'
+          : plan.status === 'cancelled'
+            ? 'Cancelled' +
+              (plan.cancellationReason ? `: ${plan.cancellationReason}` : '') +
+              '. It can no longer be approved or executed.'
+            : plan.decisionReason
+              ? `Rejected: ${plan.decisionReason}`
+              : 'Rejected.';
+      body.appendChild(note);
+      const actions = document.createElement('div');
+      actions.className = 'plan-actions';
+      if (plan.status === 'approved') {
+        const cancel = document.createElement('button');
+        cancel.className = 'quiet';
+        cancel.textContent = 'Cancel plan';
+        cancel.addEventListener('click', () => {
+          cancel.disabled = true;
+          vscode.postMessage({
+            type: 'cancelPlan',
+            sessionId,
+            planId: plan.id,
+            revision: plan.revision,
+          });
+        });
+        actions.appendChild(cancel);
+      }
+      const dismiss = document.createElement('button');
+      dismiss.className = 'quiet';
+      dismiss.textContent = 'Dismiss';
+      dismiss.addEventListener('click', () => {
+        dismiss.disabled = true;
+        vscode.postMessage({ type: 'dismissPlan', sessionId, planId: plan.id, dismissed: true });
+      });
+      actions.appendChild(dismiss);
+      body.appendChild(actions);
+    }
+    row.appendChild(body);
+    return row;
+  }
+  function renderDismissedPlans(dismissed, sessionId) {
+    const row = planDismissedRow || document.createElement('details');
+    planDismissedRow = row;
+    row.className = 'plan-dismissed';
+    row.replaceChildren();
+    const summary = document.createElement('summary');
+    summary.textContent = `${dismissed.length} dismissed plan${dismissed.length === 1 ? '' : 's'}`;
+    row.appendChild(summary);
+    const list = document.createElement('div');
+    list.className = 'plan-dismissed-list';
+    for (const plan of dismissed) {
+      const item = document.createElement('div');
+      item.className = 'plan-dismissed-item';
+      const label = document.createElement('span');
+      label.textContent = `${PLAN_STATUS_LABEL[plan.status] || plan.status} · ${plan.objective}`;
+      const reopen = document.createElement('button');
+      reopen.className = 'quiet';
+      reopen.textContent = 'Reopen';
+      reopen.addEventListener('click', () => {
+        reopen.disabled = true;
+        vscode.postMessage({ type: 'dismissPlan', sessionId, planId: plan.id, dismissed: false });
+      });
+      item.append(label, reopen);
+      list.appendChild(item);
+    }
+    row.appendChild(list);
+    return row;
+  }
+  function renderPlans() {
+    const container = byId('plan-panel');
+    const sessionId = currentState.sessionId;
+    const allPlans = (currentState.plans || []).filter(Boolean);
+    const visible = allPlans.filter((p) => !p.dismissed);
+    const dismissed = allPlans.filter((p) => p.dismissed);
+    for (const id of [...planEditors.keys()])
+      if (!visible.some((p) => p.id === id && p.status === 'pending')) planEditors.delete(id);
+    const signature = JSON.stringify([
+      sessionId,
+      [...planEditors.keys()],
+      currentState.planPreviewToken,
+      visible.map((p) => [p.id, p.status, p.revision, p.objective, p.tasks]),
+      dismissed.map((p) => [p.id, p.status, p.objective]),
+    ]);
+    if (signature === planSignature) return;
+    planSignature = signature;
+    container.hidden = allPlans.length === 0;
+    const children = visible.map((plan) => renderPlan(plan, sessionId));
+    if (dismissed.length) children.push(renderDismissedPlans(dismissed, sessionId));
+    reconcile(container, children);
+    for (const id of [...planRows.keys()])
+      if (!visible.some((p) => p.id === id)) planRows.delete(id);
   }
   function renderFileChanges(part, taskId) {
     const group = document.createElement('div');
@@ -909,6 +1252,7 @@
     renderAgents();
     notifyComposerSelection();
     renderSelection();
+    renderPlans();
     renderQueue();
     if (
       !submitModeChosen &&
@@ -1509,7 +1853,16 @@
       return;
     }
     if (event.data?.type === 'state') {
-      currentState = event.data.state;
+      const incoming = event.data.state;
+      // Ignore responses to superseded plan-preview requests.
+      if (
+        incoming.planPreviewToken !== undefined &&
+        incoming.planPreviewToken !== planPreviewRequestToken
+      ) {
+        incoming.planPreview = currentState.planPreview;
+        incoming.planPreviewToken = currentState.planPreviewToken;
+      }
+      currentState = incoming;
       if (currentState.error) pendingPrompt = undefined;
       render();
     }

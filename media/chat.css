@@ -997,6 +997,179 @@ button[data-copy-state='copied'] {
   font-size: 11px;
 }
 
+#plan-panel {
+  flex: 0 0 auto;
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.plan-card {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 2px solid var(--vscode-focusBorder);
+  background: transparent;
+}
+.plan-card.plan-rejected,
+.plan-card.plan-cancelled {
+  border-left-color: var(--vscode-panel-border);
+}
+.plan-card.plan-approved,
+.plan-card.plan-rejected,
+.plan-card.plan-cancelled {
+  opacity: 0.85;
+}
+/* Collapsed compact header stays visible; the browser hides everything else. */
+.plan-summary {
+  cursor: pointer;
+  padding: 4px 0;
+  list-style: revert;
+}
+.plan-summary-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.plan-badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+}
+.plan-badge-approved {
+  background: var(--vscode-testing-iconPassed, var(--vscode-badge-background));
+}
+.plan-badge-rejected,
+.plan-badge-cancelled {
+  background: var(--vscode-panel-border);
+}
+.plan-objective {
+  font-weight: 600;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.plan-summary-meta {
+  margin-top: 2px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.plan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 8px;
+}
+.plan-status-note {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.plan-tasks {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.plan-task {
+  overflow-wrap: anywhere;
+}
+.plan-task-description {
+  font-weight: 500;
+}
+.plan-task-criteria {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.plan-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.plan-task-reason {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  font-style: italic;
+}
+.plan-actions {
+  display: flex;
+  gap: 5px;
+}
+.plan-actions button {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.plan-dismissed {
+  margin: 0;
+  padding: 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+.plan-dismissed > summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.plan-dismissed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 4px 10px;
+}
+.plan-dismissed-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.plan-dismissed-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-dismissed-item button {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.plan-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.plan-editor textarea,
+.plan-editor input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  padding: 4px 6px;
+}
+.plan-objective-input {
+  font-weight: 600;
+  min-height: 40px;
+}
+.plan-task-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--vscode-panel-border);
+}
+
 #prompt-queue {
   margin-bottom: 4px;
   color: var(--vscode-descriptionForeground);

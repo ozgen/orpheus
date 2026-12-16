@@ -354,3 +354,166 @@ test('Run now claims only the selected paused item atomically and excludes steer
     assert.equal(await store.claimNextQueuedTask('queue', 'agent', 'held'), undefined);
   });
 });
+
+test('collaboration plans persist, require matching revision to edit/decide, and survive a simulated restart', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('session-1');
+    const plan = {
+      id: 'plan-1',
+      objective: 'Ship the feature',
+      proposedByAgentId: 'agent-1',
+      proposedByAlias: 'architect',
+      status: 'pending' as const,
+      tasks: [
+        { id: 't1', description: 'Implement', acceptanceCriteria: 'Tests pass' },
+        { id: 't2', description: 'Review', acceptanceCriteria: 'No defects', dependsOn: ['t1'] },
+      ],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    };
+    await store.proposePlan('session-1', plan);
+    assert.deepEqual(
+      (await store.getPlan('session-1', 'plan-1'))?.tasks.map((t) => t.id),
+      ['t1', 't2'],
+    );
+
+    await assert.rejects(
+      () => store.updatePlan('session-1', 'plan-1', 2, undefined, plan.tasks),
+      /changed since you loaded it/,
+    );
+    await store.updatePlan('session-1', 'plan-1', 1, 'Ship the feature, revised', plan.tasks);
+    const edited = await store.getPlan('session-1', 'plan-1');
+    assert.equal(edited?.objective, 'Ship the feature, revised');
+    assert.equal(edited?.revision, 2);
+
+    await assert.rejects(
+      () => store.decidePlan('session-1', 'plan-1', 1, 'approved'),
+      /changed since you loaded it/,
+    );
+    await store.decidePlan('session-1', 'plan-1', 2, 'approved');
+    assert.equal((await store.getPlan('session-1', 'plan-1'))?.status, 'approved');
+
+    await assert.rejects(
+      () => store.updatePlan('session-1', 'plan-1', 3, undefined, plan.tasks),
+      /Only a pending plan can be edited/,
+    );
+    await assert.rejects(
+      () => store.decidePlan('session-1', 'plan-1', 3, 'rejected'),
+      /Plan already decided/,
+    );
+
+    // Reopen storage to simulate an editor restart.
+    const reopened = new SessionStore(storage);
+    const restored = await reopened.getPlan('session-1', 'plan-1');
+    assert.equal(restored?.status, 'approved');
+    assert.equal(restored?.objective, 'Ship the feature, revised');
+    assert.equal(restored?.revision, 3);
+  });
+});
+
+test('setPlanDismissed hides a decided plan without touching its persisted content, and refuses to dismiss a pending plan', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('session-1');
+    const plan = {
+      id: 'plan-1',
+      objective: 'Ship the feature',
+      proposedByAgentId: 'agent-1',
+      status: 'pending' as const,
+      tasks: [{ id: 't1', description: 'Implement', acceptanceCriteria: 'Tests pass' }],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    };
+    await store.proposePlan('session-1', plan);
+
+    await assert.rejects(
+      () => store.setPlanDismissed('session-1', 'plan-1', true),
+      /cannot be dismissed/,
+    );
+
+    await store.decidePlan('session-1', 'plan-1', 1, 'approved');
+    await store.setPlanDismissed('session-1', 'plan-1', true);
+    let stored = await store.getPlan('session-1', 'plan-1');
+    assert.equal(stored?.dismissed, true);
+    assert.equal(stored?.status, 'approved');
+    assert.equal(stored?.revision, 2, 'dismissal does not consume a revision');
+
+    await store.setPlanDismissed('session-1', 'plan-1', false);
+    stored = await store.getPlan('session-1', 'plan-1');
+    assert.equal(stored?.dismissed, false);
+    assert.equal(stored?.objective, 'Ship the feature');
+  });
+});
+
+test('cancelPlan only transitions an approved plan, preserves the original decision, and rejects invalid transitions', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('session-1');
+    const plan = {
+      id: 'plan-1',
+      objective: 'Ship the feature',
+      proposedByAgentId: 'agent-1',
+      status: 'pending' as const,
+      tasks: [{ id: 't1', description: 'Implement', acceptanceCriteria: 'Tests pass' }],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    };
+    await store.proposePlan('session-1', plan);
+
+    // A pending plan cannot be cancelled; it must be decided first.
+    await assert.rejects(
+      () => store.cancelPlan('session-1', 'plan-1', 1),
+      /Only an approved plan can be cancelled/,
+    );
+
+    await store.decidePlan('session-1', 'plan-1', 1, 'approved');
+    const approved = await store.getPlan('session-1', 'plan-1');
+    assert.equal(approved?.revision, 2);
+
+    // Stale revision is rejected before anything is mutated.
+    await assert.rejects(
+      () => store.cancelPlan('session-1', 'plan-1', 1, 'No longer needed'),
+      /changed since you loaded it/,
+    );
+
+    await store.cancelPlan('session-1', 'plan-1', 2, 'No longer needed');
+    const cancelled = await store.getPlan('session-1', 'plan-1');
+    assert.equal(cancelled?.status, 'cancelled');
+    assert.equal(cancelled?.cancellationReason, 'No longer needed');
+    assert.ok(cancelled?.cancelledAt);
+    // The original approval decision is preserved, not overwritten by cancellation.
+    assert.equal(cancelled?.decidedAt, approved?.decidedAt);
+    assert.equal(cancelled?.decisionReason, approved?.decisionReason);
+    assert.equal(cancelled?.revision, 3);
+
+    // A cancelled plan cannot be approved, rejected, edited, or cancelled again.
+    await assert.rejects(
+      () => store.decidePlan('session-1', 'plan-1', 3, 'approved'),
+      /Plan already decided/,
+    );
+    await assert.rejects(
+      () => store.updatePlan('session-1', 'plan-1', 3, undefined, plan.tasks),
+      /Only a pending plan can be edited/,
+    );
+    await assert.rejects(
+      () => store.cancelPlan('session-1', 'plan-1', 3),
+      /Only an approved plan can be cancelled/,
+    );
+
+    // A rejected (never-approved) plan cannot be cancelled either.
+    const second = { ...plan, id: 'plan-2', revision: 1 };
+    await store.proposePlan('session-1', second);
+    await store.decidePlan('session-1', 'plan-2', 1, 'rejected');
+    await assert.rejects(
+      () => store.cancelPlan('session-1', 'plan-2', 2),
+      /Only an approved plan can be cancelled/,
+    );
+
+    // Cancellation survives a simulated restart.
+    const reopened = new SessionStore(storage);
+    const restored = await reopened.getPlan('session-1', 'plan-1');
+    assert.equal(restored?.status, 'cancelled');
+    assert.equal(restored?.cancellationReason, 'No longer needed');
+  });
+});
