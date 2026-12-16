@@ -1,6 +1,7 @@
 import { SteeringRejectedError } from '../provider.contract.ts';
 import { codexActivity } from './codexActivity.ts';
-import { hasQuotaData, quotaRead, quotaUpdate } from './codexQuota.ts';
+import { quotaRead, quotaUpdate } from './codexQuota.ts';
+import { hasQuotaData } from '../provider.contract.ts';
 import {
   nativeApprovalOptions,
   nativeApprovalResponse,
@@ -19,6 +20,7 @@ import type {
   StreamEvent,
   SubmitPromptResult,
   PromptOptions,
+  ModelInfo,
 } from '../provider.contract.ts';
 import type {
   CodexAuthenticationMethod,
@@ -141,6 +143,7 @@ export class CodexAdapter implements ProviderAdapter {
     requestCompaction: true,
     readQuota: true,
     resolvePermissionRequest: true,
+    listModels: true,
   };
   requestTimeoutMs = 0;
   connectionTimeoutMs = 0;
@@ -542,7 +545,7 @@ export class CodexAdapter implements ProviderAdapter {
       throw new Error(
         'This runtime cannot enforce workspace-free permissions. Select a workspace to continue ordinary chat.',
       );
-    const catalog = options ? await this.listModels() : undefined;
+    const catalog = options ? await this.fetchModelCatalog() : undefined;
     const selectedModel = catalog?.find((model) =>
       options?.model ? model.model === options.model : model.isDefault,
     );
@@ -952,7 +955,7 @@ export class CodexAdapter implements ProviderAdapter {
       nativeApprovalResponse(request.method, request.params, decision),
     );
   }
-  async listModels(): Promise<CodexModel[]> {
+  private async fetchModelCatalog(): Promise<CodexModel[]> {
     const models: CodexModel[] = [];
     let cursor: string | null = null;
     do {
@@ -962,6 +965,22 @@ export class CodexAdapter implements ProviderAdapter {
       cursor = result.nextCursor;
     } while (cursor);
     return models;
+  }
+  /** Full native catalog, for internal use (e.g. a management UI that wants Codex-specific fields). */
+  async listCodexModels(): Promise<CodexModel[]> {
+    return this.fetchModelCatalog();
+  }
+  async listModels(): Promise<ModelInfo[]> {
+    const models = await this.fetchModelCatalog();
+    return models.map((model) => ({
+      id: model.model,
+      displayName: model.displayName,
+      isDefault: model.isDefault,
+      reasoningEfforts: model.supportedReasoningEfforts.map((r) => ({
+        effort: r.reasoningEffort,
+        description: r.description,
+      })),
+    }));
   }
   async readAccount(): Promise<unknown> {
     return this.requireClient().request('account/read', {});

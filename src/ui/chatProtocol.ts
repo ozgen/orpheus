@@ -1,5 +1,6 @@
 import type { PromptOptions } from '../providers/provider.contract.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
+import type { ProviderId } from '../accounts/accounts.types.ts';
 import type { SessionTask } from '../sessions/sessions.types.ts';
 import type { SessionHistoryEntry } from '../sessions/sessions.types.ts';
 import type { PendingApproval } from './approvalRegistry.ts';
@@ -17,7 +18,7 @@ export interface AgentSummary {
   id: string;
   alias: string;
   accountId: string;
-  provider: 'codex';
+  provider: ProviderId;
   permissionMode?: PromptOptions['permissionMode'];
   permissionsOverridden?: boolean;
   networkAccess?: boolean;

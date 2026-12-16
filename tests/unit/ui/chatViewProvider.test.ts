@@ -15,6 +15,7 @@ import type { HostMessage } from '../../../src/ui/chatProtocol.ts';
 import type { WebviewMessage } from '../../../src/ui/chatProtocol.ts';
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 import type { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
+import type { CopilotAdapterRegistry } from '../../../src/providers/copilot/copilotAdapterRegistry.ts';
 import type { ProviderAvailabilityCheck } from '../../../src/orchestration/orchestration.ts';
 import { nativeApprovalOptions } from '../../../src/providers/codex/codexApprovals.ts';
 import type { PendingApproval } from '../../../src/ui/approvalRegistry.ts';
@@ -147,6 +148,7 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
     sessions,
     orchestration,
     registry,
+    {} as unknown as CopilotAdapterRegistry,
     {
       get: (_key: string, fallback: unknown) => fallback,
       update: async () => {},
@@ -844,6 +846,7 @@ test('host surfaces a chat banner when the account quota is exhausted', async ()
       sessions,
       orchestration,
       registry,
+      {} as unknown as CopilotAdapterRegistry,
       { get: (_key: string, fallback: unknown) => fallback, update: async () => {} } as never,
     );
     const host = provider as unknown as { view: unknown };
@@ -1262,15 +1265,13 @@ test('composer model pickers use the selected provider catalog and retain reason
   try {
     registry.ensureConnected = async () =>
       ({
+        capabilities: { listModels: true },
         listModels: async () => [
           {
-            model: 'catalog-model',
+            id: 'catalog-model',
             displayName: 'Catalog model',
             isDefault: true,
-            defaultReasoningEffort: 'supported',
-            supportedReasoningEfforts: [
-              { reasoningEffort: 'supported', description: 'Provider level' },
-            ],
+            reasoningEfforts: [{ effort: 'supported', description: 'Provider level' }],
           },
         ],
       }) as never;

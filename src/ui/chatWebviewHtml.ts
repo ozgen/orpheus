@@ -42,7 +42,7 @@ export function renderChatHtml({
   <section id="welcome">
     <h2>Your agents.<br>Your accounts. Your rules.</h2>
     <p>Start a conversation with your engineering team.</p>
-    <button id="sign-in">Sign in with ChatGPT</button>
+    <button id="sign-in">Sign in</button>
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>

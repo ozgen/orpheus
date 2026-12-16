@@ -7,6 +7,21 @@ export interface ProviderCapabilities {
   requestCompaction: boolean;
   readQuota: boolean;
   resolvePermissionRequest: boolean;
+  listModels?: boolean;
+}
+
+// Minimal, shared model/reasoning-effort shape every provider maps its own
+// catalog down to. Fields a provider doesn't report stay absent, never guessed.
+export interface ModelReasoningEffort {
+  effort: string;
+  description?: string;
+}
+
+export interface ModelInfo {
+  id: string;
+  displayName?: string;
+  isDefault?: boolean;
+  reasoningEfforts?: ModelReasoningEffort[];
 }
 
 export interface PromptOptions {
@@ -104,11 +119,43 @@ export interface QuotaState {
   error?: string;
 }
 
+// Shared across providers: true only once a QuotaInfo carries an actual reported
+// figure, never merely because the object exists.
+export function hasQuotaData(info: QuotaInfo | undefined): boolean {
+  return (
+    info?.ordinaryUsageAllowed !== undefined ||
+    !!info?.buckets.some(
+      (entry) =>
+        entry.primary ||
+        entry.secondary ||
+        entry.credits ||
+        entry.individualLimit ||
+        entry.spendControlReached !== undefined ||
+        entry.rateLimitReachedType,
+    )
+  );
+}
+
 // Active context size for one provider thread; never account-scoped or cumulative.
 export interface ContextUsage {
   totalTokens: number;
   modelContextWindow: number | null;
   observedAt: number;
+}
+
+// Minimal shape shared by every per-provider adapter registry (CodexAdapterRegistry,
+// CopilotAdapterRegistry), used for provider-agnostic dispatch (registryFor()) in the
+// composition root and UI layers. Provider-specific extras (e.g. Codex's native sign-in,
+// MCP-vs-dynamicTools mechanism) stay on the concrete registry type, accessed directly.
+export interface AdapterRegistry {
+  ensureConnected(accountId: string): Promise<ProviderAdapter>;
+  isConnected(accountId: string): boolean;
+  resolve(accountId: string): ProviderAdapter;
+  quotaFor(accountId: string): QuotaState;
+  refreshQuota(accountId: string): Promise<void>;
+  disconnect(accountId: string): void;
+  shutdown(accountId: string): Promise<void>;
+  disposeAll(): void;
 }
 
 export interface ProviderAdapter {
@@ -126,6 +173,7 @@ export interface ProviderAdapter {
   resumeSession?(threadRef: string): Promise<void>;
   requestCompaction?(threadRef: string): Promise<void>;
   readQuota?(): Promise<QuotaInfo | undefined>;
+  listModels?(): Promise<ModelInfo[]>;
   onQuotaUpdated?(listener: (quota: QuotaInfo | undefined) => void): () => void;
   onContextUsageUpdated?(listener: (threadId: string, usage: ContextUsage) => void): () => void;
   resolvePermissionRequest?(requestId: string, decision: 'approve' | 'deny'): Promise<void>;

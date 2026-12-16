@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { quotaRead, quotaUpdate, hasQuotaData } from '../../../src/providers/codex/codexQuota.ts';
+import { quotaRead, quotaUpdate } from '../../../src/providers/codex/codexQuota.ts';
+import { hasQuotaData } from '../../../src/providers/provider.contract.ts';
 
 const primary = { usedPercent: 25, windowDurationMins: 300, resetsAt: 1900000000 };
 const secondary = { usedPercent: 12, windowDurationMins: 10080, resetsAt: 1900600000 };

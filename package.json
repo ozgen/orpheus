@@ -42,7 +42,7 @@
     "commands": [
       {
         "command": "orpheus.signIn",
-        "title": "Orpheus: Sign in with ChatGPT"
+        "title": "Orpheus: Sign In"
       },
       {
         "command": "orpheus.disconnectAccount",
@@ -119,7 +119,7 @@
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "description": "Experimental: use an Orpheus-managed local MCP server for agent discovery and task delegation instead of Codex's experimental dynamic tools. Off by default; only needed for manual verification before this becomes the default mechanism."
+          "description": "Experimental: use an Orpheus-managed local MCP server for agent discovery and task delegation instead of a provider's own experimental dynamic tools, where supported. Off by default; only needed for manual verification before this becomes the default mechanism."
         },
         "orpheus.executionTimeoutSeconds": {
           "type": "number",
@@ -173,6 +173,8 @@
     "package": "npm run compile && vsce package"
   },
   "dependencies": {
+    "@github/copilot": "1.0.127",
+    "@microsoft/copilot-sdk": "2.0.14",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@openai/codex": "0.177.4",
     "jose": "6.3.1",
@@ -193,7 +195,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Orpheus runs a local Codex agent and requires a trusted workspace."
+      "description": "Orpheus runs local AI provider agents (Codex, Copilot) and requires a trusted workspace."
     },
     "virtualWorkspaces": false
   }

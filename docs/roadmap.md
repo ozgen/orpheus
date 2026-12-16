@@ -21,7 +21,7 @@ Claude is explicitly **not** in this MVP (resolved FR-008): offering claude.ai l
 ## Phase 2: Later improvements (explicitly not MVP)
 
 - Claude provider adapter, API-key-only (per resolved FR-008), unlocking a cross-provider delegation story that reuses the same `permissions`/`context` machinery built for Phase 1's same-provider delegation.
-- Copilot provider adapter via its SDK, pending the still-unretrieved GitHub ToS text (`docs/security.md`): planning continues now, shipping waits on that review.
+- Copilot provider adapter via its SDK — **recommended next provider after Codex** (2026-12-16 evaluation, `docs/provider-capabilities.md` §4a): no ToS blocker found for individual-subscriber use, entitlement-based billing, MIT-licensed SDK, native steering/queueing matching Orpheus's existing provider contract.
 - Automatic/adaptive delegation and routing (vs. manual delegation only in MVP).
 - Extend multiple-account support to later providers (Copilot SDK's `account.list`/`setActive`; Claude via per-process isolation). Optional isolated native Codex accounts are now part of the approved foundation increment (FR-013); live acceptance remains open.
 - Equal-agent collaboration, parallel execution, dynamic primary-agent handover workflows from the product brief's orchestration list.
@@ -44,6 +44,5 @@ UI framework (VS Code webview), persistence technology (flat JSON/JSONL), proces
 ## Decisions still open
 
 - Whether Orpheus can register as a fourth VS Code Agent Host harness.
-- The GitHub ToS text needed before a Copilot adapter ships.
 - Whether to trim `@openai/codex-darwin-arm64`'s bundled voice/ripgrep/code-mode-host assets from the packaged `.vsix` (currently ~139 MB) or move to per-platform `vsce package --target` builds: flagged, not yet decided.
 - When to run the real-provider test tier (live SIWC sign-in, `thread/start`/`turn/start` against a real account): requires the user's own interactive involvement; not yet scheduled.

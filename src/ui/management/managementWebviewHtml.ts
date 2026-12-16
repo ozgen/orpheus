@@ -53,13 +53,13 @@ export function renderManagementHtml({
         <select id="agent-reasoningEffort"><option value="">Provider default</option></select>
       </label>
       <label>Custom instructions <textarea id="agent-instructions"></textarea></label>
-      <label>Permission mode
+      <label id="agent-permissionMode-field">Permission mode
         <select id="agent-permissionMode">
           <option value="">Read-only (default)</option>
           <option value="workspaceWrite">Workspace write</option>
         </select>
       </label>
-      <label>Approval policy
+      <label id="agent-approvalPolicy-field">Approval policy
         <select id="agent-approvalPolicy">
           <option value="">Ask before escalation (default)</option>
           <option value="untrusted">Ask for untrusted commands</option>
@@ -92,7 +92,7 @@ export function renderManagementHtml({
       <p>No accounts connected yet.</p>
     </div>
     <div id="accounts-list"></div>
-    <button id="account-new">Add Codex account</button>
+    <button id="account-new">Add account</button>
   </section>
 
   <section id="section-delegation" data-section="delegation" hidden>

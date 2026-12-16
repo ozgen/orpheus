@@ -10,8 +10,11 @@ import { AgentStore } from './agents/agents.ts';
 import { SessionStore } from './sessions/sessions.ts';
 import { Orchestration } from './orchestration/orchestration.ts';
 import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts';
-import type { CodexAuthenticationMethod } from './accounts/accounts.types.ts';
+import type { CodexAuthenticationMethod, ProviderId } from './accounts/accounts.types.ts';
 import { performSignIn } from './providers/codex/signInFlow.ts';
+import { CopilotAdapterRegistry } from './providers/copilot/copilotAdapterRegistry.ts';
+import { performCopilotSignIn } from './providers/copilot/signInFlow.ts';
+import type { AdapterRegistry, ProviderAdapter } from './providers/provider.contract.ts';
 import { ChatViewProvider } from './ui/chatViewProvider.ts';
 import { ManagementPanelProvider } from './ui/management/managementPanelProvider.ts';
 import type { ManagementSection } from './ui/management/managementProtocol.ts';
@@ -132,10 +135,34 @@ export function activate(context: vscode.ExtensionContext): void {
       })();
     },
   );
+  const copilotAdapters = new CopilotAdapterRegistry(
+    vscode.Uri.joinPath(context.globalStorageUri, 'copilot').fsPath,
+    undefined,
+    (message) => output.appendLine(message),
+    () => {
+      void managementProvider?.refresh().catch((error: unknown) => {
+        output.appendLine(
+          `[quota] copilot usage display refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    },
+  );
+
+  const registryFor = (provider: ProviderId): AdapterRegistry =>
+    provider === 'copilot' ? copilotAdapters : codexAdapters;
+
+  // Orchestration's AdapterResolver is synchronous (the adapter must already be
+  // connected); an account is only ever live in exactly one of the two registries.
+  const resolveConnectedAdapter = (accountId: string): ProviderAdapter => {
+    if (codexAdapters.isConnected(accountId)) return codexAdapters.resolve(accountId);
+    if (copilotAdapters.isConnected(accountId)) return copilotAdapters.resolve(accountId);
+    throw new Error(`Account ${accountId} is not connected — call ensureConnected() first`);
+  };
+
   orchestration = new Orchestration(
     agents,
     sessions,
-    (accountId) => codexAdapters.resolve(accountId),
+    resolveConnectedAdapter,
     listAvailableTeammates,
     (fromAgent, toAgent, taskDescription, sessionId, signal) =>
       chatViewProvider.requestDelegationApproval(
@@ -152,14 +179,18 @@ export function activate(context: vscode.ExtensionContext): void {
         chatViewProvider.assertExecutionAllowed();
         const cwd = await chatViewProvider.prepareWorkspace(sessionId);
         signal.throwIfAborted();
-        const adapter = await codexAdapters.ensureConnected(agent.accountId);
-        adapter.requestTimeoutMs =
-          vscode.workspace
-            .getConfiguration('orpheus')
-            .get<number>('protocolRequestTimeoutSeconds', 0) * 1000;
-        adapter.inactivityTimeoutMs =
-          vscode.workspace.getConfiguration('orpheus').get<number>('inactivityTimeoutSeconds', 0) *
-          1000;
+        const adapter = await registryFor(agent.provider).ensureConnected(agent.accountId);
+        if (agent.provider === 'codex') {
+          const codexAdapter = adapter as CodexAdapter;
+          codexAdapter.requestTimeoutMs =
+            vscode.workspace
+              .getConfiguration('orpheus')
+              .get<number>('protocolRequestTimeoutSeconds', 0) * 1000;
+          codexAdapter.inactivityTimeoutMs =
+            vscode.workspace
+              .getConfiguration('orpheus')
+              .get<number>('inactivityTimeoutSeconds', 0) * 1000;
+        }
         chatViewProvider.assertExecutionAllowed();
         await chatViewProvider.refresh();
         // Refresh an open Management panel when a chat turn changes connection state.
@@ -179,19 +210,19 @@ export function activate(context: vscode.ExtensionContext): void {
       },
       delegationEnabled: () =>
         vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true),
-      ensureConnected: (agent) => codexAdapters.ensureConnected(agent.accountId),
+      ensureConnected: (agent) => registryFor(agent.provider).ensureConnected(agent.accountId),
     },
     // Attempt a lazy connection; an uncached adapter does not mean the provider is unavailable.
     async (agent) => {
       try {
-        await codexAdapters.ensureConnected(agent.accountId);
+        await registryFor(agent.provider).ensureConnected(agent.accountId);
         return { available: true };
       } catch (error) {
         return { available: false, reason: error instanceof Error ? error.message : String(error) };
       }
     },
     // Display hint only; never gates delegation.
-    (agent) => codexAdapters.isConnected(agent.accountId),
+    (agent) => registryFor(agent.provider).isConnected(agent.accountId),
   );
 
   chatViewProvider = new ChatViewProvider(
@@ -201,6 +232,7 @@ export function activate(context: vscode.ExtensionContext): void {
     sessions,
     orchestration,
     codexAdapters,
+    copilotAdapters,
     context.workspaceState,
     ready,
     () => managementProvider.refresh(),
@@ -245,10 +277,61 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
   });
 
+  // One shared provider picker for both the command-palette sign-in flow and the
+  // management panel's "Add account" button.
+  const chooseProvider = async (): Promise<ProviderId | undefined> => {
+    const picked = await vscode.window.showQuickPick(
+      [
+        { label: 'ChatGPT (Codex)', provider: 'codex' as const },
+        { label: 'GitHub (Copilot)', provider: 'copilot' as const },
+      ],
+      { placeHolder: 'Select a provider to sign in to' },
+    );
+    return picked?.provider;
+  };
+
+  const signInCopilot = async (
+    labelHint: string,
+  ): Promise<import('./accounts/accounts.types.ts').Account> =>
+    vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Orpheus: sign in to GitHub Copilot',
+        cancellable: true,
+      },
+      async (progress, cancellation) => {
+        const abort = new AbortController();
+        const listener = cancellation.onCancellationRequested(() => abort.abort());
+        try {
+          return await performCopilotSignIn(
+            {
+              accounts,
+              copilotAdapters,
+              signal: abort.signal,
+              onDeviceCode: (url, code) => {
+                progress.report({ message: `Visit ${url} and enter code ${code}` });
+                void vscode.env.clipboard.writeText(code);
+                void vscode.window.showInformationMessage(
+                  `Enter code ${code} at ${url} (copied to clipboard)`,
+                );
+                void vscode.env.openExternal(vscode.Uri.parse(url));
+              },
+            },
+            labelHint,
+          );
+        } finally {
+          listener.dispose();
+        }
+      },
+    );
+
   const disconnectAccountFlow = async (accountId: string): Promise<void> => {
     const account = await accounts.get(accountId);
-    if (account?.authenticationMethod === 'native') await codexAdapters.logoutNative(accountId);
-    else {
+    if (account?.provider === 'copilot') {
+      await copilotAdapters.removeAccount(accountId);
+    } else if (account?.authenticationMethod === 'native') {
+      await codexAdapters.logoutNative(accountId);
+    } else {
       await codexAdapters.shutdown(accountId);
       await credentials.delete(accountId);
     }
@@ -261,6 +344,9 @@ export function activate(context: vscode.ExtensionContext): void {
     accounts,
     agents,
     codexAdapters,
+    copilotAdapters,
+    chooseProvider,
+    signInCopilot,
     credentials,
     buildSignInDeps,
     disconnectAccount: disconnectAccountFlow,
@@ -298,6 +384,7 @@ export function activate(context: vscode.ExtensionContext): void {
       dispose: () => {
         orchestration.cancelAll();
         codexAdapters.disposeAll();
+        copilotAdapters.disposeAll();
         chatViewProvider.rejectAllApprovals();
         output.dispose();
       },
@@ -317,14 +404,22 @@ export function activate(context: vscode.ExtensionContext): void {
       if (signInPending) return;
       signInPending = true;
       try {
-        const deps = buildSignInDeps();
-        const method = await deps.chooseAuthenticationMethod();
-        if (!method) return;
-        const account = await performSignIn(
-          { ...deps, accounts, credentials, codexAdapters },
-          method === 'native' ? 'Native Codex Account' : 'ChatGPT Account',
-          method,
-        );
+        const provider = await chooseProvider();
+        if (!provider) return;
+        const account =
+          provider === 'copilot'
+            ? await signInCopilot('GitHub Account')
+            : await (async () => {
+                const deps = buildSignInDeps();
+                const method = await deps.chooseAuthenticationMethod();
+                if (!method) return undefined;
+                return performSignIn(
+                  { ...deps, accounts, credentials, codexAdapters },
+                  method === 'native' ? 'Native Codex Account' : 'ChatGPT Account',
+                  method,
+                );
+              })();
+        if (!account) return;
         void vscode.window.showInformationMessage(`Orpheus: signed in as ${account.label}`);
         await chatViewProvider.refresh();
         await managementProvider.refresh();
@@ -346,7 +441,8 @@ export function activate(context: vscode.ExtensionContext): void {
         { placeHolder: 'Select an account to disconnect' },
       );
       if (!picked) return;
-      await codexAdapters.shutdown(picked.accountId);
+      const account = all.find((a) => a.id === picked.accountId);
+      await registryFor(account?.provider ?? 'codex').shutdown(picked.accountId);
       chatViewProvider.rejectApprovalsForAccount(picked.accountId);
       await chatViewProvider.refresh();
       await managementProvider.refresh();

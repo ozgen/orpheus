@@ -8,8 +8,8 @@ import { refreshTokens } from './codexAuth.ts';
 import { CodexAdapter } from './codexAdapter.ts';
 import type { CodexAccountHandle } from './codexAdapter.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
+import { hasQuotaData } from '../provider.contract.ts';
 import type { ProviderAdapter, QuotaState, ContextUsage } from '../provider.contract.ts';
-import { hasQuotaData } from './codexQuota.ts';
 import type { McpServerHost } from '../mcp/mcpServerHost.ts';
 
 // Temporarily disabled (not removed): custom permission profiles reproduce

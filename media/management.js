@@ -88,6 +88,14 @@
     }
   }
 
+  function providerOf(accountId) {
+    return currentState.accounts.find((a) => a.id === accountId)?.provider;
+  }
+
+  function providerLabel(provider) {
+    return provider === 'copilot' ? 'GitHub Copilot' : 'Codex';
+  }
+
   function populateAccountOptions(agent) {
     const select = byId('agent-accountId');
     const previous = select.value;
@@ -95,7 +103,7 @@
     for (const account of currentState.accounts) {
       const option = document.createElement('option');
       option.value = account.id;
-      option.textContent = account.label;
+      option.textContent = `${account.label} (${providerLabel(account.provider)})`;
       select.appendChild(option);
     }
     // Keep a removed account visible so editing cannot silently substitute another account.
@@ -114,21 +122,30 @@
     const modelSelect = byId('agent-model');
     modelSelect.replaceChildren(new Option('Provider default', ''));
     for (const model of models) {
-      modelSelect.appendChild(new Option(model.displayName, model.model));
+      modelSelect.appendChild(new Option(model.displayName ?? model.id, model.id));
     }
     modelSelect.value = selectedModel || '';
 
     const effortSelect = byId('agent-reasoningEffort');
     effortSelect.replaceChildren(new Option('Provider default', ''));
-    const current = models.find((m) => m.model === selectedModel);
-    for (const option of current?.supportedReasoningEfforts || []) {
-      effortSelect.appendChild(new Option(option.reasoningEffort, option.reasoningEffort));
+    const current = models.find((m) => m.id === selectedModel);
+    for (const option of current?.reasoningEfforts || []) {
+      effortSelect.appendChild(new Option(option.effort, option.effort));
     }
     effortSelect.value = selectedEffort || '';
 
     if (!currentState.modelsByAccount[accountId] && accountId) {
       vscode.postMessage({ type: 'loadModels', accountId });
     }
+  }
+
+  // Permission mode / approval policy are Codex-only capabilities today (enforced
+  // host-side by ChatViewProvider.configurePermissions); hide them for other providers
+  // rather than show controls that silently do nothing.
+  function updateCapabilityFieldsVisibility(accountId) {
+    const isCodex = providerOf(accountId) === 'codex';
+    byId('agent-permissionMode-field').hidden = !isCodex;
+    byId('agent-approvalPolicy-field').hidden = !isCodex;
   }
 
   function openAgentForm(agent) {
@@ -146,6 +163,7 @@
     populateAccountOptions(agent);
     byId('agent-accountId').value = agent?.accountId || currentState.accounts[0]?.id || '';
     populateModelOptions(byId('agent-accountId').value, agent?.model, agent?.reasoningEffort);
+    updateCapabilityFieldsVisibility(byId('agent-accountId').value);
     byId('agent-duplicate').hidden = !agent;
     byId('agent-delete').hidden = !agent;
     byId('agent-form-error').hidden = true;
@@ -158,6 +176,7 @@
   });
   byId('agent-accountId').addEventListener('change', (event) => {
     populateModelOptions(event.target.value, undefined, undefined);
+    updateCapabilityFieldsVisibility(event.target.value);
   });
   byId('agent-duplicate').addEventListener('click', () => {
     if (editingId) vscode.postMessage({ type: 'duplicateAgent', id: editingId });
@@ -190,7 +209,7 @@
       displayName: byId('agent-displayName').value.trim() || undefined,
       role: byId('agent-role').value.trim() || undefined,
       accountId,
-      provider: 'codex',
+      provider: providerOf(accountId),
       instructions: byId('agent-instructions').value.trim() || undefined,
       model: byId('agent-model').value || undefined,
       reasoningEffort: byId('agent-reasoningEffort').value || undefined,
@@ -361,7 +380,11 @@
       subtitle.className = 'subtitle';
       subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
       subtitle.textContent +=
-        account.authenticationMethod === 'native' ? ' · Native Codex' : ' · SIWC';
+        account.provider === 'copilot'
+          ? ' · GitHub Copilot'
+          : account.authenticationMethod === 'native'
+            ? ' · Native Codex'
+            : ' · SIWC';
       meta.append(title, subtitle);
       if (account.authenticationMethod === 'native') {
         const note = document.createElement('span');
@@ -392,7 +415,10 @@
       const reauthBtn = document.createElement('button');
       reauthBtn.className = 'secondary';
       reauthBtn.textContent = 'Reauthenticate';
-      reauthBtn.disabled = account.authenticationMethod === 'native';
+      // No reauthentication flow exists yet for non-Codex providers; remove and
+      // re-add the account instead.
+      reauthBtn.disabled =
+        account.provider !== 'codex' || account.authenticationMethod === 'native';
       reauthBtn.addEventListener('click', () =>
         vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
       );

@@ -18,12 +18,15 @@ import type { AgentStore } from '../agents/agents.ts';
 import type { SessionStore } from '../sessions/sessions.ts';
 import type { Orchestration } from '../orchestration/orchestration.ts';
 import type { CodexAdapterRegistry } from '../providers/codex/codexAdapterRegistry.ts';
+import type { CopilotAdapterRegistry } from '../providers/copilot/copilotAdapterRegistry.ts';
 import type {
   CodexApproval,
   DynamicToolCall,
   DynamicToolCallOutcome,
 } from '../providers/codex/codexAdapter.ts';
+import type { AdapterRegistry } from '../providers/provider.contract.ts';
 import type { Agent } from '../agents/agents.types.ts';
+import type { ProviderId } from '../accounts/accounts.types.ts';
 import { findGitRoot, describeWorkspace } from '../workspace/workspaceContext.ts';
 import { renderChatHtml } from './chatWebviewHtml.ts';
 import { applyStreamEvent } from './chatState.ts';
@@ -59,6 +62,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly sessions: SessionStore;
   private readonly orchestration: Orchestration;
   private readonly codexAdapters: CodexAdapterRegistry;
+  private readonly copilotAdapters: CopilotAdapterRegistry;
   private readonly ready: Promise<void>;
   private readonly onAgentChange: () => Promise<void>;
 
@@ -85,6 +89,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     sessions: SessionStore,
     orchestration: Orchestration,
     codexAdapters: CodexAdapterRegistry,
+    copilotAdapters: CopilotAdapterRegistry,
     workspaceState: vscode.Memento,
     ready: Promise<void> = Promise.resolve(),
     onAgentChange: () => Promise<void> = async () => {},
@@ -100,6 +105,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.sessions = sessions;
     this.orchestration = orchestration;
     this.codexAdapters = codexAdapters;
+    this.copilotAdapters = copilotAdapters;
+  }
+
+  private registryFor(provider: ProviderId): AdapterRegistry {
+    return provider === 'copilot' ? this.copilotAdapters : this.codexAdapters;
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -418,12 +428,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.sessions.get(this.sessionId),
     ]);
     const warnings = agents.flatMap((agent) => {
-      if (!this.codexAdapters.isConnected(agent.accountId)) return [];
-      const warning = this.codexAdapters.resolve(agent.accountId) as {
-        collaborationWarning?: string;
-      };
-      const messages = warning.collaborationWarning ? [warning.collaborationWarning] : [];
-      if (this.codexAdapters.quotaFor(agent.accountId).status === 'exhausted') {
+      const registry = this.registryFor(agent.provider);
+      if (!registry.isConnected(agent.accountId)) return [];
+      // collaborationWarning (experimental-API fallback) is Codex-specific; no
+      // equivalent concept exists for Copilot yet.
+      const warning =
+        agent.provider === 'codex'
+          ? (this.codexAdapters.resolve(agent.accountId) as { collaborationWarning?: string })
+          : undefined;
+      const messages = warning?.collaborationWarning ? [warning.collaborationWarning] : [];
+      if (registry.quotaFor(agent.accountId).status === 'exhausted') {
         const account = accounts.find((a) => a.id === agent.accountId);
         messages.push(
           `Quota limit exhausted for ${account?.label ?? 'this account'}. Requests may fail or return no response until it resets.`,
@@ -456,7 +470,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       accounts: accounts.map((a) => ({
         id: a.id,
         label: a.label,
-        connected: this.codexAdapters.isConnected(a.id),
+        connected: this.registryFor(a.provider).isConnected(a.id),
       })),
       agents: agents
         .filter((a) => accounts.some((account) => account.id === a.accountId))
@@ -464,7 +478,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           id: a.id,
           alias: a.alias,
           accountId: a.accountId,
-          provider: 'codex' as const,
+          provider: a.provider,
           model: a.model,
           reasoningEffort: a.reasoningEffort,
           ...effectiveAgentPermissions(a, session?.agentPermissions?.[a.id], workspaceFree),
@@ -763,7 +777,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const session = await this.sessions.get(sessionId);
         const paused = session?.queuePaused?.[agent.id];
         this.log(
-          `[dispatch] session=${sessionId} agent=${agent.id} paused=${!!paused} active=${this.orchestration.isActive(sessionId, agent.id)} connected=${this.codexAdapters.isConnected(agent.accountId)}`,
+          `[dispatch] session=${sessionId} agent=${agent.id} paused=${!!paused} active=${this.orchestration.isActive(sessionId, agent.id)} connected=${this.registryFor(agent.provider).isConnected(agent.accountId)}`,
         );
         if (paused) {
           await this.postState({
@@ -1135,16 +1149,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (this.orchestration.isAliasActive(this.sessionId, alias) || this.busy) return;
     try {
       const agent = await this.agents.resolve(alias);
-      const adapter = await this.codexAdapters.ensureConnected(agent.accountId);
+      const adapter = await this.registryFor(agent.provider).ensureConnected(agent.accountId);
+      if (!adapter.capabilities.listModels || !adapter.listModels) {
+        await this.postError('This provider does not report a model catalog.');
+        return;
+      }
       const models = await adapter.listModels();
       if (control === 'model') {
         const picked = await vscode.window.showQuickPick(
           [
             { label: 'Provider default', model: undefined as string | undefined },
             ...models.map((model) => ({
-              label: model.displayName,
-              description: model.model,
-              model: model.model,
+              label: model.displayName ?? model.id,
+              description: model.id,
+              model: model.id,
             })),
           ],
           {
@@ -1156,9 +1174,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           await this.agents.updateModel(agent.id, picked.model, undefined);
       } else {
         const model = models.find((model) =>
-          agent.model ? model.model === agent.model : model.isDefault,
+          agent.model ? model.id === agent.model : model.isDefault,
         );
-        if (!model) {
+        if (!model?.reasoningEfforts?.length) {
           await this.postError(
             'The provider did not report reasoning options for this model. Select an available model first.',
           );
@@ -1167,10 +1185,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const picked = await vscode.window.showQuickPick(
           [
             { label: 'Provider default', effort: undefined as string | undefined },
-            ...model.supportedReasoningEfforts.map((option) => ({
-              label: option.reasoningEffort,
+            ...model.reasoningEfforts.map((option) => ({
+              label: option.effort,
               description: option.description,
-              effort: option.reasoningEffort,
+              effort: option.effort,
             })),
           ],
           { placeHolder: 'Select reasoning effort' },

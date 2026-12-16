@@ -3,10 +3,10 @@ import type {
   DelegationAuthorization,
   PermissionMode,
 } from '../../agents/agents.types.ts';
-import type { CodexModel } from '../../providers/codex/codexAdapter.ts';
 import type { DelegationPreview } from '../../orchestration/orchestration.ts';
-import type { QuotaState } from '../../providers/provider.contract.ts';
+import type { ModelInfo, QuotaState } from '../../providers/provider.contract.ts';
 import type { CodexAuthenticationMethod } from '../../accounts/accounts.types.ts';
+import type { ProviderId } from '../../accounts/accounts.types.ts';
 
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
@@ -21,7 +21,7 @@ export interface AgentDetail {
   displayName?: string;
   role?: string;
   accountId: string;
-  provider: 'codex';
+  provider: ProviderId;
   instructions?: string;
   model?: string;
   reasoningEffort?: string;
@@ -36,7 +36,7 @@ export interface AgentDetail {
 export interface AccountDetail {
   id: string;
   label: string;
-  provider: 'codex';
+  provider: ProviderId;
   connected: boolean;
   agentCount: number;
   authenticationMethod?: CodexAuthenticationMethod;
@@ -70,7 +70,7 @@ export interface AccountMechanismStatus {
 export interface ManagementRenderState {
   accounts: AccountDetail[];
   agents: AgentDetail[];
-  modelsByAccount: Record<string, CodexModel[]>;
+  modelsByAccount: Record<string, ModelInfo[]>;
   error?: string;
   delegationContext?: DelegationContext;
   delegationPreview?: DelegationPreview | { error: string };

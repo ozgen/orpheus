@@ -1,3 +1,4 @@
+import { hasQuotaData } from '../provider.contract.ts';
 import type { QuotaBucket, QuotaInfo, QuotaWindow } from '../provider.contract.ts';
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -113,19 +114,4 @@ export function quotaUpdate(
     observedAt: reportedUsage ? observedAt : previous!.observedAt,
     raw: value,
   };
-}
-
-export function hasQuotaData(info: QuotaInfo | undefined): boolean {
-  return (
-    info?.ordinaryUsageAllowed !== undefined ||
-    !!info?.buckets.some(
-      (entry) =>
-        entry.primary ||
-        entry.secondary ||
-        entry.credits ||
-        entry.individualLimit ||
-        entry.spendControlReached !== undefined ||
-        entry.rateLimitReachedType,
-    )
-  );
 }

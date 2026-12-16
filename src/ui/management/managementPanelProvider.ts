@@ -4,7 +4,7 @@ import type { AccountStore } from '../../accounts/accounts.ts';
 import type { AgentStore } from '../../agents/agents.ts';
 import type { Agent } from '../../agents/agents.types.ts';
 import type { CodexAdapterRegistry } from '../../providers/codex/codexAdapterRegistry.ts';
-import type { CodexModel } from '../../providers/codex/codexAdapter.ts';
+import type { CopilotAdapterRegistry } from '../../providers/copilot/copilotAdapterRegistry.ts';
 import { performSignIn, performReauthentication } from '../../providers/codex/signInFlow.ts';
 import type { SignInFlowDeps } from '../../providers/codex/signInFlow.ts';
 import { renderManagementHtml } from './managementWebviewHtml.ts';
@@ -18,16 +18,22 @@ import type {
   OrpheusSettingsValues,
 } from './managementProtocol.ts';
 import type { DelegationPreview } from '../../orchestration/orchestration.ts';
+import type { AdapterRegistry, ModelInfo } from '../../providers/provider.contract.ts';
+import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
   extensionUri: vscode.Uri;
   accounts: AccountStore;
   agents: AgentStore;
   codexAdapters: CodexAdapterRegistry;
+  copilotAdapters: CopilotAdapterRegistry;
   buildSignInDeps: () => Omit<SignInFlowDeps, 'accounts' | 'credentials' | 'codexAdapters'>;
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
   onChange: () => Promise<void>;
+  // Provider choice for a new account; Codex's own auth-method choice stays within buildSignInDeps.
+  chooseProvider: () => Promise<ProviderId | undefined>;
+  signInCopilot: (labelHint: string) => Promise<Account>;
   /** Clears any stale provider thread reference left over from the agent's previous account. */
   clearAgentThreadRefs: (agentId: string) => Promise<void>;
   log?: (message: string) => void;
@@ -54,10 +60,14 @@ export interface ManagementPanelDeps {
 export class ManagementPanelProvider {
   private readonly deps: ManagementPanelDeps;
   private panel: vscode.WebviewPanel | undefined;
-  private readonly modelsByAccount = new Map<string, CodexModel[]>();
+  private readonly modelsByAccount = new Map<string, ModelInfo[]>();
 
   constructor(deps: ManagementPanelDeps) {
     this.deps = deps;
+  }
+
+  private registryFor(provider: ProviderId): AdapterRegistry {
+    return provider === 'copilot' ? this.deps.copilotAdapters : this.deps.codexAdapters;
   }
 
   show(section?: ManagementSection): void {
@@ -114,7 +124,7 @@ export class ManagementPanelProvider {
         const pending = Promise.all(
           accounts
             .filter((account) => !message.accountId || account.id === message.accountId)
-            .map((account) => this.deps.codexAdapters.refreshQuota(account.id)),
+            .map((account) => this.registryFor(account.provider).refreshQuota(account.id)),
         );
         await this.postState();
         await pending;
@@ -153,6 +163,13 @@ export class ManagementPanelProvider {
         return;
       }
       case 'createAccount': {
+        const provider = await this.deps.chooseProvider();
+        if (!provider) return;
+        if (provider === 'copilot') {
+          await this.deps.signInCopilot('GitHub Account');
+          await this.afterChange();
+          return;
+        }
         const deps = this.deps.buildSignInDeps();
         const method = deps.chooseAuthenticationMethod
           ? await deps.chooseAuthenticationMethod()
@@ -209,16 +226,20 @@ export class ManagementPanelProvider {
         await this.afterChange();
         return;
       }
-      case 'stopAccountProvider':
-        if (!(await this.deps.accounts.get(message.id))) return;
-        await this.deps.codexAdapters.shutdown(message.id);
+      case 'stopAccountProvider': {
+        const account = await this.deps.accounts.get(message.id);
+        if (!account) return;
+        await this.registryFor(account.provider).shutdown(message.id);
         await this.afterChange();
         return;
-      case 'connectAccount':
-        if (!(await this.deps.accounts.get(message.id))) return;
-        await this.deps.codexAdapters.ensureConnected(message.id);
+      }
+      case 'connectAccount': {
+        const account = await this.deps.accounts.get(message.id);
+        if (!account) return;
+        await this.registryFor(account.provider).ensureConnected(message.id);
         await this.afterChange();
         return;
+      }
       case 'logoutAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (account?.authenticationMethod !== 'native') return;
@@ -321,8 +342,13 @@ export class ManagementPanelProvider {
 
   private async loadModels(accountId: string): Promise<void> {
     try {
-      const adapter = await this.deps.codexAdapters.ensureConnected(accountId);
-      this.modelsByAccount.set(accountId, await adapter.listModels());
+      const account = await this.deps.accounts.get(accountId);
+      if (!account) throw new Error('Unknown account');
+      const adapter = await this.registryFor(account.provider).ensureConnected(accountId);
+      this.modelsByAccount.set(
+        accountId,
+        adapter.capabilities.listModels && adapter.listModels ? await adapter.listModels() : [],
+      );
     } catch {
       this.modelsByAccount.set(accountId, []);
     }
@@ -341,8 +367,9 @@ export class ManagementPanelProvider {
     ]);
     const accountDetails = await Promise.all(
       accounts.map(async (account) => {
-        const connected = this.deps.codexAdapters.isConnected(account.id);
-        const state = this.deps.codexAdapters.quotaFor(account.id);
+        const registry = this.registryFor(account.provider);
+        const connected = registry.isConnected(account.id);
+        const state = registry.quotaFor(account.id);
         const info = state.info
           ? {
               buckets: state.info.buckets,
@@ -353,8 +380,9 @@ export class ManagementPanelProvider {
         return {
           id: account.id,
           label: account.label,
-          provider: 'codex' as const,
-          authenticationMethod: account.authenticationMethod ?? 'siwc',
+          provider: account.provider,
+          authenticationMethod:
+            account.provider === 'codex' ? (account.authenticationMethod ?? 'siwc') : undefined,
           connected,
           agentCount: agents.filter((a) => a.accountId === account.id).length,
           quota: { ...state, info },
@@ -367,7 +395,7 @@ export class ManagementPanelProvider {
         ? 'accountRemoved'
         : account.authenticationMethod === 'native'
           ? 'accountUnsupported'
-          : this.deps.codexAdapters.isConnected(agent.accountId)
+          : this.registryFor(agent.provider).isConnected(agent.accountId)
             ? 'active'
             : 'accountDisconnected';
       return {
@@ -376,7 +404,7 @@ export class ManagementPanelProvider {
         displayName: agent.displayName,
         role: agent.role,
         accountId: agent.accountId,
-        provider: 'codex',
+        provider: agent.provider,
         instructions: agent.instructions,
         model: agent.model,
         reasoningEffort: agent.reasoningEffort,
@@ -389,27 +417,31 @@ export class ManagementPanelProvider {
       };
     });
     const settingsValues = this.deps.readOrpheusSettings();
-    const accountMechanisms = accounts.map((account) => {
-      const connected = this.deps.codexAdapters.isConnected(account.id);
-      const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
-      const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
-        ? 'notConnected'
-        : mcpReady
+    // MCP-vs-dynamicTools is a Codex-specific delegation-mechanism choice; Copilot has
+    // no equivalent duality yet, so it has no entry here.
+    const accountMechanisms = accounts
+      .filter((account) => account.provider === 'codex')
+      .map((account) => {
+        const connected = this.deps.codexAdapters.isConnected(account.id);
+        const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
+        const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
+          ? 'notConnected'
+          : mcpReady
+            ? 'mcp'
+            : 'dynamicTools';
+        const configuredMechanism: 'mcp' | 'dynamicTools' = settingsValues.mcpDelegationEnabled
           ? 'mcp'
           : 'dynamicTools';
-      const configuredMechanism: 'mcp' | 'dynamicTools' = settingsValues.mcpDelegationEnabled
-        ? 'mcp'
-        : 'dynamicTools';
-      return {
-        accountId: account.id,
-        label: account.label,
-        connected,
-        configuredMechanism,
-        activeMechanism,
-        mcpFailureReason: this.deps.codexAdapters.mcpFailureReasonFor(account.id),
-        reconnectRequired: connected && activeMechanism !== configuredMechanism,
-      };
-    });
+        return {
+          accountId: account.id,
+          label: account.label,
+          connected,
+          configuredMechanism,
+          activeMechanism,
+          mcpFailureReason: this.deps.codexAdapters.mcpFailureReasonFor(account.id),
+          reconnectRequired: connected && activeMechanism !== configuredMechanism,
+        };
+      });
     return {
       accounts: accountDetails,
       agents: agentDetails,

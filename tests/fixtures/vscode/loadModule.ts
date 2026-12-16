@@ -24,6 +24,8 @@ export async function loadHostModule<T>(entry: string, vscode: unknown): Promise
     module,
     exports: module.exports,
     require: (id: string) => (id === 'vscode' ? vscode : nativeRequire(id)),
+    __filename: entry,
+    __dirname: entry.slice(0, entry.lastIndexOf('/')),
     console,
     TextEncoder,
     TextDecoder,
@@ -37,6 +39,8 @@ export async function loadHostModule<T>(entry: string, vscode: unknown): Promise
     AbortController,
     AbortSignal,
     process,
+    Buffer,
+    DOMException,
   });
   return module.exports as T;
 }
