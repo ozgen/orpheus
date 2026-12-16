@@ -379,6 +379,15 @@ rl.on('line', (line) => {
       });
       break;
     }
+    case 'turn/steer':
+      if ((req.params?.input as { text: string }[])?.[0]?.text === 'reject') {
+        send({ id: req.id, error: { code: -32600, message: 'Steering rejected' } });
+        break;
+      }
+      if ((req.params?.input as { text: string }[])?.[0]?.text === 'delayed')
+        setTimeout(() => send({ id: req.id, result: { turnId: req.params?.expectedTurnId } }), 30);
+      else send({ id: req.id, result: { turnId: req.params?.expectedTurnId } });
+      break;
     case 'turn/interrupt':
       if (!req.params?.turnId) {
         send({ id: req.id, error: { code: -32602, message: 'turnId is required' } });

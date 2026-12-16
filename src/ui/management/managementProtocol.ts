@@ -51,6 +51,7 @@ export interface DelegationContext {
 }
 
 export interface OrpheusSettingsValues {
+  defaultPromptSubmitMode?: 'queue' | 'steer';
   delegationEnabled: boolean;
   mcpDelegationEnabled: boolean;
 }
@@ -118,5 +119,5 @@ export type ManagementWebviewMessage =
   | {
       type: 'updateSetting';
       key: keyof OrpheusSettingsValues;
-      value: boolean;
+      value: boolean | 'queue' | 'steer';
     };

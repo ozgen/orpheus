@@ -1,5 +1,6 @@
 // Reject HTML string insertion to expose unsafe rendering in tests.
 export class TestNode {
+  style: Record<string, string> = {};
   tagName: string;
   childNodes: TestNode[] = [];
   parentElement: TestNode | null = null;

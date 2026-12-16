@@ -148,6 +148,16 @@
           "default": 0,
           "description": "Timeout while waiting for provider output with no activity. Zero disables this timeout. This is separate from task execution time.",
           "maximum": 2147483
+        },
+        "orpheus.defaultPromptSubmitMode": {
+          "type": "string",
+          "enum": [
+            "queue",
+            "steer"
+          ],
+          "default": "queue",
+          "scope": "application",
+          "description": "Default composer behavior: queue a follow-up or steer the active turn."
         }
       }
     }

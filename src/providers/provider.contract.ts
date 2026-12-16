@@ -1,4 +1,7 @@
+export class SteeringRejectedError extends Error {}
+
 export interface ProviderCapabilities {
+  steer?: boolean;
   cancel: boolean;
   resumeSession: boolean;
   requestCompaction: boolean;
@@ -117,6 +120,8 @@ export interface ProviderAdapter {
     options?: PromptOptions,
   ): Promise<SubmitPromptResult>;
   streamResponse(threadRef: string): AsyncIterable<StreamEvent>;
+  steer?(threadRef: string, text: string, expectedTurnId: string): Promise<{ accepted: true }>;
+  activeTurnId?(threadRef: string): string | undefined;
   cancel?(threadRef: string): Promise<void>;
   resumeSession?(threadRef: string): Promise<void>;
   requestCompaction?(threadRef: string): Promise<void>;

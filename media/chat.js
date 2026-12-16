@@ -32,6 +32,118 @@
     vscode.setState({ draft: promptEl.value, agent: agentSelect.value });
   }
 
+  function resizePrompt() {
+    promptEl.style.height = 'auto';
+    promptEl.style.height = Math.min(240, Math.max(84, promptEl.scrollHeight || 84)) + 'px';
+  }
+  resizePrompt();
+  let pendingPrompt;
+  let submitModeChosen = false;
+  byId('submit-mode').addEventListener('change', () => {
+    submitModeChosen = true;
+    renderExecutionControls();
+  });
+  function executionFor(alias) {
+    const agent = currentState.agents.find((a) => a.alias === alias);
+    if (!agent) return undefined;
+    if (currentState.agentExecution) return currentState.agentExecution[agent.id];
+    if (currentState.activeAgentId && currentState.activeAgentId !== agent.id) return undefined;
+    return currentState.activeTaskId
+      ? {
+          taskId: currentState.activeTaskId,
+          turnId: currentState.activeTurnId,
+          canSteer: currentState.canSteer,
+        }
+      : undefined;
+  }
+  function isWorking(alias) {
+    const agent = currentState.agents.find((a) => a.alias === alias);
+    return (
+      !!executionFor(alias) ||
+      (currentState.tasks || []).some(
+        (t) => t.agentId === agent?.id && ['running', 'dispatching'].includes(t.status),
+      ) ||
+      (!currentState.agentExecution &&
+        currentState.busy &&
+        (!currentState.activeAgentId || currentState.activeAgentId === agent?.id))
+    );
+  }
+  let executionControlsSignature;
+  function renderExecutionControls() {
+    const working = isWorking(agentSelect.value);
+    const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
+    const execution = executionFor(agentSelect.value);
+    const preferred = byId('submit-mode').value || 'queue';
+    const signature = JSON.stringify([
+      agent?.id,
+      working,
+      execution,
+      preferred,
+      currentState.queuePaused?.[agent?.id],
+    ]);
+    if (signature === executionControlsSignature) return;
+    executionControlsSignature = signature;
+    byId('submit-mode').hidden = !working;
+    byId('submit-mode').title =
+      'Queue runs later; Steer adds instructions to the current turn. Cmd/Ctrl+Shift+Enter uses the other mode.';
+    byId('stop').hidden = !working;
+    byId('stop').disabled = !execution?.taskId;
+    byId('agent-status').textContent = agent
+      ? '@' +
+        agent.alias +
+        ' · ' +
+        (working
+          ? 'Working'
+          : currentState.queuePaused?.[agent.id]
+            ? 'Queue paused · Resume or Run now'
+            : 'Available')
+      : '';
+    byId('stop').title = 'Stop @' + agentSelect.value;
+    const setAction = (button, mode, primary) => {
+      button.dataset.mode = mode;
+      button.textContent = '↑';
+      const description = !working
+        ? 'Send message'
+        : mode === 'steer'
+          ? 'Steer: add instructions to this agent’s active turn'
+          : 'Queue: run after this agent finishes';
+      button.title =
+        description + (primary ? ' (Enter; Cmd/Ctrl+Shift+Enter uses the other action)' : '');
+      button.setAttribute('aria-label', description);
+      button.disabled = !agent || (working && mode === 'steer' && !execution?.canSteer);
+    };
+    setAction(byId('send'), working ? preferred : 'queue', true);
+  }
+  let agentRosterSignature;
+  function renderAgents() {
+    if (document.activeElement === agentSelect) return;
+    const roster = JSON.stringify(currentState.agents.map((a) => [a.id, a.alias, a.provider]));
+    if (roster !== agentRosterSignature) {
+      const selected = agentSelect.value || saved.agent;
+      const options = currentState.agents.map((agent) => {
+        const existing = [...agentSelect.children].find(
+          (option) => option.dataset.agentId === agent.id,
+        );
+        const option = existing || document.createElement('option');
+        option.dataset.agentId = agent.id;
+        option.value = agent.alias;
+        return option;
+      });
+      reconcile(agentSelect, options);
+      const desired = currentState.agents.some((a) => a.alias === selected)
+        ? selected
+        : currentState.agents[0]?.alias || '';
+      if (agentSelect.value !== desired) agentSelect.value = desired;
+      agentRosterSignature = roster;
+    }
+    currentState.agents.forEach((agent, index) => {
+      const option = agentSelect.children[index];
+      const label = `@${agent.alias} · ${isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
+      if (option.textContent !== label) option.textContent = label;
+      const title = agent.provider === 'codex' ? 'Codex' : agent.provider;
+      if (option.title !== title) option.title = title;
+    });
+  }
   let lastSentComposerAlias;
   function notifyComposerSelection() {
     if (agentSelect.value && agentSelect.value !== lastSentComposerAlias) {
@@ -54,23 +166,44 @@
     const source = agent?.permissionsOverridden ? 'This conversation' : 'Agent defaults';
     return `${mode} · ${policy} · ${agent?.networkAccess ? 'Network enabled' : 'Network restricted'} · ${source}`;
   }
+  let selectionSignature;
+  let contextSignature;
   function renderSelection() {
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
-    byId('model').textContent = agent?.model || 'Default model';
-    byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
-    const permission = byId('permissions');
-    permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}. Change for this conversation only.`;
-    permission.setAttribute('aria-label', permission.title);
-    permission.dataset.mode = currentState.workspaceFree
-      ? 'conversation'
-      : agent?.permissionMode || 'readOnly';
-    byId('permission-label').textContent = currentState.workspaceFree
-      ? 'Chat only'
-      : { readOnly: 'Read-only', workspaceWrite: 'Workspace', dangerFullAccess: 'Full access' }[
-          agent?.permissionMode
-        ] || 'Read-only';
+    const signature = JSON.stringify([
+      currentState.sessionId,
+      agent,
+      currentState.workspaceFree,
+      isWorking(agentSelect.value),
+    ]);
+    if (signature !== selectionSignature) {
+      selectionSignature = signature;
+      byId('model').textContent = agent?.model || 'Default model';
+      byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
+      const permission = byId('permissions');
+      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}. Change for this conversation only.`;
+      permission.setAttribute('aria-label', permission.title);
+      permission.dataset.mode = currentState.workspaceFree
+        ? 'conversation'
+        : agent?.permissionMode || 'readOnly';
+      byId('permission-label').textContent = currentState.workspaceFree
+        ? 'Chat only'
+        : { readOnly: 'Read-only', workspaceWrite: 'Workspace', dangerFullAccess: 'Full access' }[
+            agent?.permissionMode
+          ] || 'Read-only';
+      const working = isWorking(agentSelect.value);
+      byId('compact-context').disabled = working;
+      for (const id of ['permissions', 'model', 'reasoning']) byId(id).disabled = working || !agent;
+      for (const id of ['model', 'reasoning'])
+        byId(id).title = working
+          ? 'Available after this turn finishes; changes apply to the next turn'
+          : 'Select ' + id + ' for the next turn';
+    }
     const usage =
       agent && currentState.contextUsage ? currentState.contextUsage[agent.id] : undefined;
+    const usageSignature = JSON.stringify([agent?.id, usage]);
+    if (usageSignature === contextSignature) return;
+    contextSignature = usageSignature;
     byId('context-bar').hidden = !usage;
     if (usage) {
       const pct =
@@ -80,9 +213,14 @@
       const contextBtn = byId('context-usage');
       contextBtn.textContent =
         pct != null ? `${pct}% context` : `${usage.totalTokens.toLocaleString()} tokens`;
+      contextBtn.style?.setProperty(
+        '--context-angle',
+        `${pct == null ? 0 : Math.max(0, Math.min(100, pct)) * 3.6}deg`,
+      );
+      contextBtn.dataset.known = String(pct != null);
       contextBtn.title = `${usage.totalTokens.toLocaleString()} tokens${usage.modelContextWindow != null ? ` of ${usage.modelContextWindow.toLocaleString()}` : ''}${pct != null ? ` (${pct}%)` : ''} — as of ${formatRelativeTime(usage.observedAt)}`;
     }
-    byId('compact-context').disabled = Boolean(currentState.busy);
+    if (usage) byId('context-usage').setAttribute('aria-label', byId('context-usage').title);
   }
   let nextClipboardRequest = 0;
   const clipboardScope = Date.now();
@@ -467,6 +605,24 @@
         document.createTextNode(approvals.length ? 'Waiting for approval ' : 'Working '),
       );
       if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
+      const stop = OrpheusMarkdown.iconButton(
+        'Stop @' +
+          (task.agentAlias ||
+            currentState.agents.find((a) => a.id === task.agentId)?.alias ||
+            'agent'),
+        'pause',
+      );
+      stop.addEventListener('click', () =>
+        vscode.postMessage({
+          type: 'cancel',
+          sessionId: currentState.sessionId,
+          agentId: task.agentId,
+          agentAlias:
+            task.agentAlias || currentState.agents.find((a) => a.id === task.agentId)?.alias,
+          taskId: task.id,
+        }),
+      );
+      progress.appendChild(stop);
       children.push(progress);
     } else if (
       task &&
@@ -591,7 +747,11 @@
       const row = messageRow(
         key,
         entry.role,
-        entry.role === 'user' ? 'You' : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
+        entry.role === 'user'
+          ? entry.steered || entry.queuedTaskId
+            ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
+            : 'You'
+          : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
       row.node.dataset.key = key;
       row.taskId = entry.taskId;
@@ -734,18 +894,15 @@
     historyListEl.hidden = !inHistoryView;
     if (inHistoryView) renderHistoryList();
 
-    const selected = agentSelect.value || saved.agent;
-    agentSelect.replaceChildren();
-    for (const agent of currentState.agents) {
-      const option = document.createElement('option');
-      option.value = agent.alias;
-      option.textContent = `@${agent.alias}`;
-      option.title = agent.provider === 'codex' ? 'Codex' : agent.provider;
-      agentSelect.appendChild(option);
-    }
-    if (currentState.agents.some((a) => a.alias === selected)) agentSelect.value = selected;
+    renderAgents();
     notifyComposerSelection();
     renderSelection();
+    renderQueue();
+    if (
+      !submitModeChosen &&
+      byId('submit-mode').value !== (currentState.defaultSubmitMode || 'queue')
+    )
+      byId('submit-mode').value = currentState.defaultSubmitMode || 'queue';
     const hasConversation =
       currentState.history.length > 0 ||
       currentState.busy ||
@@ -768,22 +925,57 @@
       : currentState.accounts.length
         ? 'Ready to connect'
         : 'Not signed in';
-    byId('send').hidden = Boolean(currentState.busy);
-    byId('stop').hidden = !currentState.busy;
-    byId('send').disabled = !currentState.agents.length;
-    for (const id of ['agent-select', 'permissions', 'model', 'reasoning'])
-      byId(id).disabled = Boolean(currentState.busy) || !currentState.agents.length;
+    renderExecutionControls();
+    agentSelect.disabled = !currentState.agents.length;
     byId('workspace-label').textContent = currentState.workspaceLabel || '';
     byId('change-workspace').disabled = Boolean(currentState.busy);
   }
-  byId('send').addEventListener('click', () => {
+  function submitComposer(mode) {
     const text = promptEl.value.trim();
-    if (!text || !agentSelect.value || currentState.busy) return;
-    vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text });
-    promptEl.value = '';
-    save();
+    if (!text || !agentSelect.value || pendingPrompt) return;
+    const intendedAlias = text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    const execution = executionFor(intendedAlias);
+    const submitMode =
+      mode === 'steer'
+        ? 'steer'
+        : isWorking(intendedAlias)
+          ? mode || byId('submit-mode').value
+          : 'queue';
+    if (text === '/compact') {
+      vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text });
+      return;
+    }
+    const requestId = 'prompt-' + Date.now();
+    pendingPrompt = {
+      requestId,
+      text: promptEl.value,
+      sessionId: currentState.sessionId,
+      agent: agentSelect.value,
+    };
+    vscode.postMessage({
+      type: 'submitPrompt',
+      requestId,
+      sessionId: currentState.sessionId,
+      agentId: currentState.agents.find(
+        (a) => a.alias === (text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value),
+      )?.id,
+      agentAlias: agentSelect.value,
+      text,
+      mode: submitMode,
+      taskId: submitMode === 'steer' ? execution?.taskId : undefined,
+      turnId: submitMode === 'steer' ? execution?.turnId : undefined,
+    });
+  }
+  byId('send').addEventListener('click', () => submitComposer(byId('send').dataset.mode));
+
+  agentSelect.addEventListener('blur', () => {
+    renderAgents();
+    notifyComposerSelection();
   });
+  window.addEventListener('resize', resizePrompt);
+
   promptEl.addEventListener('input', () => {
+    resizePrompt();
     save();
     updateMentions();
   });
@@ -791,7 +983,356 @@
     save();
     notifyComposerSelection();
     renderSelection();
+    renderExecutionControls();
+    renderQueue();
   });
+
+  let queueExpanded = false;
+  byId('queue-toggle').addEventListener('click', () => {
+    queueExpanded = !queueExpanded;
+    byId('queue-items').hidden = !queueExpanded;
+    byId('queue-toggle').setAttribute('aria-expanded', String(queueExpanded));
+    byId('queue-toggle').title = queueExpanded ? 'Hide queued prompts' : 'Show queued prompts';
+  });
+  let queueSignature;
+  let queueContext;
+  const queueRows = new Map();
+  const queueEditors = new Map();
+  let queueMove;
+  let queueDrag;
+  function renderQueue() {
+    const container = byId('prompt-queue');
+    const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
+    const sessionId = currentState.sessionId;
+    const context = sessionId + ':' + agent?.id;
+    if (queueContext !== context) {
+      queueMove = undefined;
+      queueRows.clear();
+      queueEditors.clear();
+      queueExpanded = false;
+      byId('queue-items').hidden = true;
+      byId('queue-toggle').setAttribute('aria-expanded', 'false');
+      queueContext = context;
+    }
+    const paused = currentState.queuePaused?.[agent?.id];
+    const tasks = (currentState.tasks || [])
+      .filter(
+        (t) =>
+          t.agentId === agent?.id &&
+          t.queueOrder !== undefined &&
+          !t.dismissed &&
+          !['completed', 'running', 'dispatching'].includes(t.status),
+      )
+      .sort((a, b) => a.queueOrder - b.queueOrder);
+    for (const task of tasks) {
+      const editor = queueEditors.get(task.id);
+      if (editor && task.status === 'queued' && editor.children[0].value === task.description) {
+        // Leave unchanged edits open until Save is acknowledged by state.
+        if (editor.dataset.saving === 'true') queueEditors.delete(task.id);
+      }
+    }
+    const signature = JSON.stringify([
+      sessionId,
+      agent?.id,
+      paused,
+      isWorking(agent?.alias),
+      executionFor(agent?.alias),
+      [...queueEditors.keys()],
+      tasks.map((t) => [t.id, t.description, t.status, t.queueOrder, t.steering, t.error]),
+    ]);
+    if (signature === queueSignature) return;
+    queueSignature = signature;
+    const children = [];
+    const pending = tasks.filter((t) => t.status === 'queued');
+    const recovery = tasks.filter((t) => t.status !== 'queued');
+    container.hidden = !tasks.length && !paused;
+    const action = (name, ids) =>
+      vscode.postMessage({ type: 'queueAction', sessionId, agentId: agent.id, action: name, ids });
+    const count = tasks.filter((t) => t.status === 'queued').length;
+    const attention = tasks.length - count;
+    byId('queue-count').textContent =
+      `Queue${paused ? ' paused' : ''} · ${count} pending${attention ? ` · ${attention} need attention` : ''}`;
+    const pause = OrpheusMarkdown.iconButton(
+      paused ? 'Resume queue' : 'Pause queue',
+      paused ? 'resume' : 'pause',
+    );
+    pause.addEventListener('click', () => action(paused ? 'resume' : 'pause'));
+    reconcile(byId('queue-pause'), [pause]);
+    for (const task of [...pending, ...recovery]) {
+      if (task === recovery[0]) {
+        const label = document.createElement('div');
+        label.className = 'queue-recovery-label';
+        label.textContent = 'Needs attention';
+        children.push(label);
+      }
+      const row = queueRows.get(task.id) || document.createElement('div');
+      queueRows.set(task.id, row);
+      row.replaceChildren();
+      row.className = task.status === 'queued' ? 'queued-prompt' : 'queued-prompt queue-recovery';
+      if (task.status !== 'queued') queueEditors.delete(task.id);
+      const editor = queueEditors.get(task.id);
+      if (task.steering?.state === 'pending') {
+        const notice = document.createElement('span');
+        notice.textContent = 'Steering… · ' + task.description;
+        notice.title = task.description;
+        row.appendChild(notice);
+        children.push(row);
+        continue;
+      }
+      if (editor) {
+        row.className += ' queue-editing';
+        row.appendChild(editor);
+        children.push(row);
+        continue;
+      }
+      const preview = document.createElement('span');
+      preview.textContent =
+        '@' +
+        (task.agentAlias || agent.alias) +
+        ' · ' +
+        (task.steering?.state === 'uncertain'
+          ? 'Steering unconfirmed · '
+          : task.status === 'queued'
+            ? ''
+            : task.status + ' · ') +
+        task.description;
+      preview.title = task.error ? task.description + '\n' + task.error : task.description;
+      row.appendChild(preview);
+      let menuBody;
+      const button = (label, run) => {
+        const icons = {
+          Edit: 'rename',
+          Remove: 'delete',
+          Retry: 'retry',
+          'Steer now': 'steer',
+          'Run now': 'resume',
+          'Move to front': 'up',
+          '↑': 'up',
+          '↓': 'down',
+        };
+        const names = { '↑': 'Move prompt up', '↓': 'Move prompt down' };
+        const b = OrpheusMarkdown.iconButton(
+          names[label] ||
+            (['Steer now', 'Run now', 'Move to front'].includes(label)
+              ? label
+              : label + ' queued prompt'),
+          icons[label],
+        );
+        b.addEventListener('click', () => {
+          run();
+          if (menuBody) menuBody.parentElement.open = false;
+        });
+        if (menuBody && ['Edit', '↑', '↓', 'Move to front'].includes(label))
+          menuBody.appendChild(b);
+        else row.appendChild(b);
+        return b;
+      };
+      if (task.status === 'queued') {
+        const grip = OrpheusMarkdown.iconButton(
+          `Reorder queued message ${pending.indexOf(task) + 1}: Space to pick up, arrows to move, Space to drop, Escape to cancel`,
+          'grip',
+        );
+        grip.className += ' queue-grip';
+        const pendingIds = () =>
+          currentState.sessionId === sessionId
+            ? (currentState.tasks || [])
+                .filter((t) => t.agentId === agent.id && t.status === 'queued' && !t.dismissed)
+                .sort((a, b) => a.queueOrder - b.queueOrder)
+                .map((t) => t.id)
+            : [];
+        const showOrder = (ids) =>
+          ids.forEach((id, index) => {
+            const node = queueRows.get(id);
+            const parent = byId('queue-items');
+            if (node && parent.children[index] !== node)
+              parent.insertBefore(node, parent.children[index] || null);
+          });
+        grip.disabled = pending.length < 2 || pending.some((t) => t.steering);
+        grip.draggable = !grip.disabled;
+        grip.addEventListener('dragstart', (event) => {
+          if (grip.disabled) return;
+          queueDrag = { context, id: task.id };
+          event.dataTransfer?.setData('text/plain', task.id);
+        });
+        grip.addEventListener('dragend', () => {
+          queueDrag = undefined;
+        });
+        row.ondragover = (event) => {
+          if (queueDrag?.context === context && !grip.disabled) event.preventDefault();
+        };
+        row.ondrop = (event) => {
+          if (queueDrag?.context !== context || grip.disabled) return;
+          event.preventDefault();
+          const ids = pendingIds(),
+            i = ids.indexOf(queueDrag.id),
+            j = ids.indexOf(task.id);
+          queueDrag = undefined;
+          if (i < 0 || j < 0 || i === j) return;
+          ids.splice(j, 0, ids.splice(i, 1)[0]);
+          action('reorder', ids);
+        };
+        grip.addEventListener('keydown', (event) => {
+          if (grip.disabled || ![' ', 'Escape', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+          event.preventDefault();
+          const ids = pendingIds();
+          if (!ids.includes(task.id)) return;
+          if (
+            queueMove &&
+            (queueMove.id !== task.id || JSON.stringify(ids) !== JSON.stringify(queueMove.original))
+          ) {
+            queueMove = undefined;
+            showOrder(ids);
+            return;
+          }
+          if (event.key === 'Escape') {
+            showOrder(ids);
+            queueMove = undefined;
+            grip.setAttribute('aria-pressed', 'false');
+            byId('queue-status').textContent = 'Reordering cancelled';
+            return;
+          }
+          if (event.key === ' ') {
+            if (!queueMove) queueMove = { id: task.id, original: ids, ids: [...ids] };
+            else {
+              action('reorder', queueMove.ids);
+              queueMove = undefined;
+            }
+          } else if (queueMove) {
+            const order = queueMove.ids,
+              i = order.indexOf(task.id),
+              j = i + (event.key === 'ArrowUp' ? -1 : 1);
+            if (j >= 0 && j < order.length) {
+              order.splice(j, 0, order.splice(i, 1)[0]);
+              showOrder(order);
+              grip.focus?.();
+            }
+          }
+          grip.setAttribute('aria-pressed', String(!!queueMove));
+          byId('queue-status').textContent = queueMove
+            ? `Position ${queueMove.ids.indexOf(task.id) + 1} of ${queueMove.ids.length}. Space to drop, Escape to cancel.`
+            : 'Queued message moved';
+        });
+        row.insertBefore(grip, preview);
+        const menu = document.createElement('details');
+        menu.className = 'queue-more';
+        const toggle = document.createElement('summary');
+        toggle.className = 'quiet icon-button';
+        toggle.title = 'Queued message actions';
+        toggle.setAttribute('aria-label', toggle.title);
+        OrpheusMarkdown.setButtonIcon(toggle, 'more');
+        menuBody = document.createElement('div');
+        menuBody.className = 'queue-menu';
+        menu.append(toggle, menuBody);
+        row.appendChild(menu);
+        const execution = executionFor(agent.alias);
+        const taskId = execution?.taskId,
+          turnId = execution?.turnId;
+        const steer = button('Steer now', () =>
+          vscode.postMessage({
+            type: 'queueAction',
+            sessionId,
+            agentId: agent.id,
+            action: 'steer',
+            ids: [task.id],
+            taskId,
+            turnId,
+          }),
+        );
+        steer.disabled = !execution?.canSteer || !taskId || !turnId;
+        steer.hidden = !isWorking(agent.alias);
+        steer.classList.add('queue-steer');
+        const steerLabel = document.createElement('span');
+        steerLabel.textContent = 'Steer now';
+        steer.appendChild(steerLabel);
+        const run = button('Run now', () => action('run', [task.id]));
+        run.hidden = isWorking(agent.alias);
+        run.disabled = isWorking(agent.alias);
+        const front = button('Move to front', () => {
+          const ids = (currentState.tasks || [])
+            .filter((t) => t.agentId === agent.id && t.status === 'queued' && !t.dismissed)
+            .sort((a, b) => a.queueOrder - b.queueOrder)
+            .map((t) => t.id);
+          action('reorder', [task.id, ...ids.filter((id) => id !== task.id)]);
+        });
+        front.disabled = pending[0]?.id === task.id || pending.some((t) => t.steering);
+        button('Edit', () => {
+          const box = document.createElement('div');
+          box.className = 'queue-editor';
+          const input = document.createElement('textarea');
+          input.rows = 3;
+          input.value = task.description;
+          input.setAttribute('aria-label', 'Edit queued prompt');
+          const controls = document.createElement('div');
+          controls.className = 'queue-editor-actions';
+          const cancel = document.createElement('button');
+          cancel.className = 'quiet';
+          cancel.textContent = 'Cancel';
+          cancel.addEventListener('click', () => {
+            queueEditors.delete(task.id);
+            queueSignature = undefined;
+            renderQueue();
+          });
+          const saveEdit = document.createElement('button');
+          saveEdit.className = 'quiet';
+          saveEdit.textContent = 'Save';
+          const update = () => {
+            saveEdit.disabled = !input.value.trim();
+          };
+          input.addEventListener('input', update);
+          saveEdit.addEventListener('click', () => {
+            if (!input.value.trim()) return;
+            const latest = currentState.tasks?.find(
+              (t) => t.id === task.id && t.agentId === agent.id,
+            );
+            if (currentState.sessionId !== sessionId || latest?.status !== 'queued') return;
+            box.dataset.saving = 'true';
+            vscode.postMessage({
+              type: 'queueAction',
+              sessionId,
+              agentId: agent.id,
+              action: 'edit',
+              ids: [task.id],
+              text: input.value,
+            });
+          });
+          controls.append(saveEdit, cancel);
+          box.append(input, controls);
+          queueEditors.set(task.id, box);
+          queueSignature = undefined;
+          renderQueue();
+          input.focus?.();
+        });
+        for (const [label, step] of [
+          ['↑', -1],
+          ['↓', 1],
+        ]) {
+          const index = pending.findIndex((t) => t.id === task.id);
+          const move = button(label, () => {
+            if (currentState.sessionId !== sessionId) return;
+            const ids = (currentState.tasks || [])
+              .filter((t) => t.agentId === agent.id && t.status === 'queued' && !t.dismissed)
+              .sort((a, b) => a.queueOrder - b.queueOrder)
+              .map((t) => t.id);
+            const i = ids.indexOf(task.id),
+              j = i + step;
+            if (i < 0 || j < 0 || j >= ids.length) return;
+            const moved = ids.splice(i, 1)[0];
+            ids.splice(j, 0, moved);
+            action('reorder', ids);
+          });
+          move.disabled = index + step < 0 || index + step >= pending.length;
+        }
+      } else if (['failed', 'interrupted', 'cancelled', 'timedOut'].includes(task.status))
+        button('Retry', () =>
+          vscode.postMessage({ type: 'retryTask', sessionId, taskId: task.id }),
+        );
+      if (!['dispatching', 'running'].includes(task.status))
+        button('Remove', () => action('remove', [task.id]));
+      if (menuBody) row.appendChild(menuBody.parentElement);
+      children.push(row);
+    }
+    reconcile(byId('queue-items'), children);
+  }
 
   let mentionStart = -1;
   let mentionIndex = 0;
@@ -858,6 +1399,19 @@
   }
 
   promptEl.addEventListener('keydown', (event) => {
+    if (
+      event.key === 'Enter' &&
+      (event.metaKey || event.ctrlKey) &&
+      event.shiftKey &&
+      !event.isComposing
+    ) {
+      event.preventDefault();
+      const mode = byId('submit-mode').value;
+      submitComposer(
+        isWorking(agentSelect.value) ? (mode === 'queue' ? 'steer' : 'queue') : 'queue',
+      );
+      return;
+    }
     if (!mentionsEl.hidden) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -903,7 +1457,13 @@
   );
 
   byId('stop').addEventListener('click', () =>
-    vscode.postMessage({ type: 'cancel', agentAlias: currentState.activeAlias }),
+    vscode.postMessage({
+      type: 'cancel',
+      sessionId: currentState.sessionId,
+      agentId: currentState.agents.find((a) => a.alias === agentSelect.value)?.id,
+      taskId: executionFor(agentSelect.value)?.taskId,
+      agentAlias: agentSelect.value,
+    }),
   );
 
   byId('change-workspace').addEventListener('click', () =>
@@ -918,12 +1478,27 @@
       vscode.postMessage({ type: 'configureModel', agentAlias: agentSelect.value, control }),
     );
   window.addEventListener('message', (event) => {
+    if (event.data?.type === 'promptAccepted') {
+      if (pendingPrompt?.requestId === event.data.requestId) {
+        if (
+          currentState.sessionId === pendingPrompt.sessionId &&
+          agentSelect.value === pendingPrompt.agent &&
+          promptEl.value === pendingPrompt.text
+        )
+          promptEl.value = '';
+        pendingPrompt = undefined;
+        save();
+        resizePrompt();
+      }
+      return;
+    }
     if (event.data?.type === 'clipboardResult') {
       clipboardResult(event.data);
       return;
     }
     if (event.data?.type === 'state') {
       currentState = event.data.state;
+      if (currentState.error) pendingPrompt = undefined;
       render();
     }
   });

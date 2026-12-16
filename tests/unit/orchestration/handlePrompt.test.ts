@@ -1,3 +1,4 @@
+import { SteeringRejectedError } from '../../../src/providers/provider.contract.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -405,15 +406,10 @@ test('each agent receives only its own session permission override, including af
       () => adapter,
       async () => [],
     );
-    for await (const _event of orchestration.handlePrompt('session-1', 'cox', 'first', '/repo')) {
+    for await (const _event of orchestration.handlePrompt('session-1', 'cox', 'first', dir)) {
       /* drain */
     }
-    for await (const _event of orchestration.handlePrompt(
-      'session-1',
-      'reviewer',
-      'second',
-      '/repo',
-    )) {
+    for await (const _event of orchestration.handlePrompt('session-1', 'reviewer', 'second', dir)) {
       /* drain */
     }
     assert.equal(adapter.calls[0].options?.permissionMode, 'workspaceWrite');
@@ -423,6 +419,298 @@ test('each agent receives only its own session permission override, including af
     assert.equal((await agents.get('agent-1'))?.permissionMode, undefined);
     assert.equal((await agents.get('agent-2'))?.permissionMode, undefined);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('queued execution preserves original task IDs and stops draining on failure', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+    await sessions.setQueuePaused('session-1', 'agent-1', true);
+    const first = await orchestration.enqueue('session-1', 'agent-1', 'first');
+    const second = await orchestration.enqueue('session-1', 'agent-1', 'second');
+    for await (const _ of orchestration.drainQueue('session-1', 'agent-1')) {
+      void _;
+    }
+    assert.equal((await sessions.getTask('session-1', first.id))?.status, 'queued');
+    await sessions.setQueuePaused('session-1', 'agent-1', false);
+    for await (const _ of orchestration.drainQueue('session-1', 'agent-1')) {
+      void _;
+    }
+    assert.equal((await sessions.getTask('session-1', first.id))?.status, 'completed');
+    assert.equal((await sessions.getTask('session-1', second.id))?.status, 'completed');
+    assert.equal((await sessions.get('session-1'))?.tasks?.length, 2);
+    const failed = await orchestration.enqueue('session-1', 'agent-1', 'fail');
+    const pending = await orchestration.enqueue('session-1', 'agent-1', 'pending');
+    adapter.submitPrompt = async () => {
+      throw new Error('Uncertain dispatch');
+    };
+    await assert.rejects(async () => {
+      for await (const _ of orchestration.drainQueue('session-1', 'agent-1')) {
+        void _;
+      }
+    }, /Uncertain dispatch/);
+    assert.equal((await sessions.getTask('session-1', failed.id))?.status, 'failed');
+    assert.equal((await sessions.getTask('session-1', pending.id))?.status, 'queued');
+    assert.equal((await sessions.get('session-1'))?.queuePaused?.['agent-1'], true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('steering is bound to the task identity and writes history only after acceptance', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    adapter.capabilities.steer = true;
+    adapter.steer = async () => ({ accepted: true });
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+    const running = orchestration.handlePrompt('session-1', 'cox', 'original');
+    await running.next();
+    const id = orchestration.activeTaskId('session-1', 'agent-1')!;
+    await assert.rejects(
+      () => orchestration.steer('session-1', 'agent-1', 'old-task', 'turn', 'wrong'),
+      /changed/,
+    );
+    await orchestration.steer('session-1', 'agent-1', id, 'turn', 'accepted');
+    assert.equal((await sessions.get('session-1'))?.history.at(-1)?.steered, true);
+    assert.equal(adapter.calls.length, 1);
+    adapter.steer = async () => {
+      throw new Error('Rejected steer');
+    };
+    await assert.rejects(
+      () => orchestration.steer('session-1', 'agent-1', id, 'turn', 'rejected'),
+      /Rejected/,
+    );
+    assert.deepEqual(
+      (await sessions.get('session-1'))?.history.map((h) => h.content),
+      ['original', 'accepted'],
+    );
+    for await (const event of running) void event;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('any queued prompt can steer the active turn; acceptance consumes it once with no duplicate history', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    adapter.capabilities.steer = true;
+    adapter.activeTurnId = () => 'turn';
+    let accept!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      accept = resolve;
+    });
+    const instructions: string[] = [];
+    adapter.steer = async (_thread, text) => {
+      instructions.push(text);
+      await gate;
+      return { accepted: true };
+    };
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+    const running = orchestration.handlePrompt('session-1', 'cox', 'original');
+    await running.next();
+    const activeId = orchestration.activeTaskId('session-1', 'agent-1')!;
+    const first = await orchestration.enqueue('session-1', 'agent-1', 'First follow-up');
+    const last = await orchestration.enqueue('session-1', 'agent-1', 'Promote last');
+    const promotion = orchestration.steerQueued('session-1', 'agent-1', last.id, activeId, 'turn');
+    for (let i = 0; i < 100 && !(await sessions.getTask('session-1', last.id))?.steering; i++)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.equal((await sessions.getTask('session-1', last.id))?.status, 'queued');
+    await assert.rejects(
+      () => orchestration.steerQueued('session-1', 'agent-1', last.id, activeId, 'turn'),
+      /eligible/,
+    );
+    assert.equal(await sessions.claimNextQueuedTask('session-1', 'agent-1'), undefined);
+    for await (const event of running) void event;
+    const normal = await sessions.claimNextQueuedTask('session-1', 'agent-1');
+    assert.equal(normal?.id, first.id);
+    await sessions.finishTask('session-1', {
+      ...normal!,
+      status: 'completed',
+      finishedAt: new Date().toISOString(),
+    });
+    assert.equal(await sessions.claimNextQueuedTask('session-1', 'agent-1'), undefined);
+    accept();
+    await promotion;
+    assert.deepEqual(instructions, ['Promote last']);
+    assert.equal((await sessions.getTask('session-1', last.id))?.status, 'completed');
+    const history = (await sessions.get('session-1'))!.history.filter(
+      (h) => h.content === 'Promote last',
+    );
+    assert.equal(history.length, 1);
+    assert.equal(history[0].taskId, activeId);
+    assert.equal(history[0].queuedTaskId, last.id);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejected steering preserves order; uncertain steering cannot execute without explicit recovery', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    adapter.capabilities.steer = true;
+    adapter.activeTurnId = () => 'turn';
+    adapter.steer = async () => {
+      throw new SteeringRejectedError('Provider rejected instruction');
+    };
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+    const running = orchestration.handlePrompt('session-1', 'cox', 'original');
+    await running.next();
+    const activeId = orchestration.activeTaskId('session-1', 'agent-1')!;
+    const prompt = await orchestration.enqueue('session-1', 'agent-1', 'Preserve me');
+    await assert.rejects(
+      () => orchestration.steerQueued('session-1', 'agent-1', prompt.id, activeId, 'turn'),
+      /rejected/,
+    );
+    let stored = (await sessions.getTask('session-1', prompt.id))!;
+    assert.equal(stored.status, 'queued');
+    assert.equal(stored.queueOrder, prompt.queueOrder);
+    assert.equal(stored.steering, undefined);
+    adapter.steer = async () => {
+      throw new Error('Connection lost after request');
+    };
+    await assert.rejects(
+      () => orchestration.steerQueued('session-1', 'agent-1', prompt.id, activeId, 'turn'),
+      /Connection lost/,
+    );
+    stored = (await sessions.getTask('session-1', prompt.id))!;
+    assert.equal(stored.status, 'interrupted');
+    assert.equal(stored.queueOrder, prompt.queueOrder);
+    assert.equal(stored.steering?.state, 'uncertain');
+    assert.equal(
+      (await sessions.get('session-1'))?.history.some((h) => h.content === 'Preserve me'),
+      false,
+    );
+    assert.equal(orchestration.activeTaskId('session-1', 'agent-1'), activeId);
+    for await (const event of running) void event;
+    assert.equal(await sessions.claimNextQueuedTask('session-1', 'agent-1'), undefined);
+    await sessions.manageQueue('session-1', 'agent-1', 'retry', [prompt.id]);
+    assert.equal((await sessions.claimNextQueuedTask('session-1', 'agent-1'))?.id, prompt.id);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('overlapping writers fail before provider submission; read-only work remains independent', async () => {
+  const { dir, agents, sessions } = await setupTwoAgentsOneAccount();
+  const adapter = createFakeCodexAdapter();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  adapter.streamResponse = async function* () {
+    yield { type: 'delta', text: 'working' };
+    await gate;
+    yield { type: 'done' };
+  };
+  const orchestration = new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+  );
+  const first = orchestration.handlePrompt('session-1', 'cox', 'writer', dir);
+  try {
+    await sessions.setAgentPermissions('session-1', 'agent-1', {
+      permissionMode: 'workspaceWrite',
+    });
+    await sessions.setAgentPermissions('session-1', 'agent-2', {
+      permissionMode: 'workspaceWrite',
+    });
+    await first.next();
+    const conflict = orchestration.handlePrompt('session-1', 'reviewer', 'conflict', dir);
+    await assert.rejects(() => conflict.next(), /write conflict.*cox/);
+    assert.equal(adapter.calls.length, 1);
+    await sessions.setAgentPermissions('session-1', 'agent-2', { permissionMode: 'readOnly' });
+    const read = orchestration.handlePrompt('session-1', 'reviewer', 'read', dir);
+    await read.next();
+    assert.equal(adapter.calls.length, 2);
+    release();
+    for await (const _event of read) {
+      /* drain */
+    }
+    for await (const _event of first) {
+      /* drain */
+    }
+  } finally {
+    release();
+    await first.return(undefined);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('writer reservation stays held until provider interruption is acknowledged', async () => {
+  const { dir, agents, sessions } = await setupTwoAgentsOneAccount();
+  const adapter = createFakeCodexAdapter();
+  let acknowledge!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    acknowledge = resolve;
+  });
+  adapter.cancel = () => pending;
+  adapter.streamResponse = async function* () {
+    yield { type: 'delta', text: 'working' };
+    await pending;
+    yield { type: 'done' };
+  };
+  const orchestration = new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+  );
+  const writer = orchestration.handlePrompt('session-1', 'cox', 'writer', dir);
+  let stopping: Promise<unknown> | undefined;
+  try {
+    for (const id of ['agent-1', 'agent-2'])
+      await sessions.setAgentPermissions('session-1', id, { permissionMode: 'workspaceWrite' });
+    await writer.next();
+    stopping = writer.next().catch(() => {});
+    await orchestration.cancel('session-1', 'cox');
+    await assert.rejects(
+      () => orchestration.handlePrompt('session-1', 'reviewer', 'conflict', dir).next(),
+      /write conflict/,
+    );
+    assert.equal(adapter.calls.length, 1);
+    acknowledge();
+    await stopping;
+    for await (const _event of orchestration.handlePrompt(
+      'session-1',
+      'reviewer',
+      'after stop',
+      dir,
+    )) {
+      /* drain */
+    }
+    assert.equal(adapter.calls.length, 2);
+  } finally {
+    acknowledge();
+    await stopping;
+    await writer.return(undefined);
     await rm(dir, { recursive: true, force: true });
   }
 });

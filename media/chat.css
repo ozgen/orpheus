@@ -773,6 +773,26 @@ footer {
     transition: opacity 0.1s;
   }
 }
+#composer-controls {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 0.8fr) 58px 26px 26px;
+}
+#composer-controls #submit-mode {
+  width: 58px;
+  padding: 3px 1px;
+  font-size: 10px;
+}
+#send {
+  grid-column: 6;
+  grid-row: 1;
+}
+#stop {
+  grid-column: 7;
+  grid-row: 1;
+  background: transparent;
+  color: var(--vscode-foreground);
+  border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, transparent));
+}
+
 @media (max-width: 360px) {
   #composer-controls {
     grid-template-columns: minmax(0, 1fr) auto 26px;
@@ -797,6 +817,31 @@ footer {
   #reasoning {
     grid-column: 2 / 4;
     grid-row: 2;
+  }
+  #composer-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 26px 26px;
+  }
+  #agent-select {
+    grid-column: 1;
+  }
+  #composer-controls #permissions {
+    grid-column: 2;
+    max-width: 100%;
+  }
+  #send {
+    grid-column: 3;
+  }
+  #stop {
+    grid-column: 4;
+  }
+  #reasoning {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  #composer-controls #submit-mode {
+    grid-column: 3 / 5;
+    grid-row: 2;
+    width: 100%;
   }
 }
 
@@ -950,4 +995,328 @@ button[data-copy-state='copied'] {
 .file-change-actions button {
   padding: 2px 5px;
   font-size: 11px;
+}
+
+#prompt-queue {
+  margin-bottom: 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+#queue-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  font-size: inherit;
+  min-width: 0;
+}
+#queue-items {
+  max-height: 140px;
+  overflow: auto;
+}
+.queued-prompt {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+}
+.queued-prompt > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queued-prompt .icon-button,
+#queue-pause .icon-button {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 22px;
+  padding: 2px;
+  color: var(--vscode-descriptionForeground);
+}
+.icon-pause::before {
+  content: 'Ⅱ';
+}
+.icon-resume::before {
+  content: '▷';
+}
+.icon-up::before {
+  content: '↑';
+}
+.icon-down::before {
+  content: '↓';
+}
+.icon-retry::before {
+  content: '↻';
+}
+#context-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+}
+#context-usage::before {
+  content: '';
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--vscode-input-background) 65%, transparent 70%),
+    conic-gradient(
+      var(--vscode-descriptionForeground) var(--context-angle, 0deg),
+      var(--vscode-widget-border, var(--vscode-descriptionForeground)) 0
+    );
+}
+#context-usage[data-known='false']::before {
+  opacity: 0.4;
+}
+
+#queue-toggle::before {
+  content: '▸';
+}
+#queue-toggle[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+
+.queue-recovery-label {
+  margin-top: 5px;
+  font-size: 10px;
+  color: var(--vscode-descriptionForeground);
+}
+.queue-recovery {
+  opacity: 0.8;
+}
+.queue-editor {
+  width: 100%;
+  min-width: 0;
+}
+.queue-editor textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 60px;
+  max-height: 180px;
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 3px;
+  padding: 4px;
+}
+.queue-editor textarea:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+.queue-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.queue-editor-actions button {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.icon-steer::before {
+  content: '↪';
+}
+
+.icon-more::before {
+  content: '⋯';
+}
+.icon-grip::before {
+  content: '⠿';
+}
+.queue-more {
+  flex: 0 0 20px;
+}
+.queue-more > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  cursor: pointer;
+}
+.queue-more > summary::-webkit-details-marker {
+  display: none;
+}
+.queue-more[open] {
+  flex-basis: 100%;
+}
+.queue-more[open] > summary {
+  margin-left: auto;
+}
+.queue-menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 2px 0;
+}
+.queued-prompt:has(.queue-more[open]) {
+  flex-wrap: wrap;
+}
+.queued-prompt .queue-grip {
+  flex-basis: 16px;
+  width: 16px;
+  opacity: 0.6;
+}
+.queued-prompt .queue-grip:focus-visible {
+  opacity: 1;
+}
+
+#prompt-queue {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  border: 0;
+}
+#composer #prompt {
+  min-height: 84px;
+  max-height: 240px;
+  resize: none;
+  overflow-y: auto;
+}
+#composer-controls {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+#composer-controls #agent-select {
+  width: auto;
+  flex: 1 1 100px;
+  max-width: 100%;
+}
+#composer-options {
+  position: static;
+  flex: 0 0 24px;
+}
+#composer-options summary {
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+  padding: 4px;
+}
+.composer-options-body {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  width: auto;
+  max-height: min(240px, 40vh);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  box-shadow: 0 3px 12px var(--vscode-widget-shadow);
+  border-radius: 6px;
+  z-index: 3;
+}
+#composer-controls .composer-options-body button.quiet {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  padding: 6px;
+}
+#composer-controls #submit-mode {
+  flex: 0 0 60px;
+  width: 60px;
+}
+#composer-controls #context-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 0;
+  gap: 2px;
+}
+#composer-controls #context-bar[hidden] {
+  display: none;
+}
+#composer-controls #context-usage {
+  width: 16px;
+  padding: 0;
+  font-size: 0;
+}
+#composer-controls #compact-context {
+  width: auto;
+  padding: 2px;
+  font-size: 10px;
+}
+#agent-status {
+  font-size: 10px;
+  color: var(--vscode-descriptionForeground);
+  flex: 1 1 auto;
+}
+#composer-controls #send,
+#composer-controls #stop {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+}
+.queue-grip[draggable='true'] {
+  cursor: grab;
+}
+
+#composer-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-left: auto;
+}
+
+#composer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#composer-controls > #agent-select,
+#composer-controls > #model,
+#composer-controls > #reasoning,
+#composer-controls > #permissions {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  padding: 3px 4px;
+}
+#composer-controls > #agent-select {
+  flex: 1 1 90px;
+}
+#composer-controls #context-bar {
+  margin-left: auto;
+}
+#composer-controls #submit-mode {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 110px;
+}
+#composer-controls #send {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  flex: 0 0 28px;
+  padding: 0;
+  border-radius: 50%;
+}
+.queued-prompt .queue-steer {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: auto;
+  gap: 3px;
+  padding: 2px 4px;
+  font-size: 10px;
 }

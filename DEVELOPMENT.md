@@ -2,6 +2,136 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Compact composer and discoverable promotion: 2026-12-16
+
+Native steering is confirmed by live F5 testing. The composer now uses a compact Queue/Steer selector during execution, one circular Send button and a separate Stop control. Agent, model, reasoning, permissions and context/Compact controls are directly accessible and wrap without clipped labels; the configuration gear menu is removed. Queue content remains outside the spacious, resizing composer.
+
+Model and reasoning actions reuse the selected account's actual `listModels()` catalog and supported reasoning efforts. Provider-default reasoning uses the catalog's default model without assigning a model default to the agent. Reselecting the same model preserves reasoning. Configuration remains disabled during that agent's active turn; tooltips explain that changes apply to the next turn. No catalog names or reasoning levels were hardcoded.
+
+Eligible queue rows now show a labelled Steer now action. The existing native promotion reservation, acceptance-only consumption, rejected-position retention and uncertain-outcome recovery are unchanged.
+
+Verification: 366 tests passed, 3 existing skips, using the full serial suite to avoid the known parallel 20ms timeout-test contention. Compilation, typecheck, lint, formatting and diff checks passed. Browser fixtures pass at 180–760px without overflow or runtime errors. F5 recheck: select model/reasoning on each account, retain selections during streaming/navigation, verify active-turn configuration is disabled, then promote a non-head queued prompt with Steer now and inspect one accepted history entry.
+
+## Streaming interaction corrections: 2026-12-16
+
+Streaming rebuilt every agent option on each state update and reset textarea height even when the draft was unchanged. Options now retain immutable agent identity, selection and focus; roster/status updates wait while the picker is focused. Configuration and submission controls update only when their inputs change. Textarea resizing runs on input, accepted submission and viewport resize. The separate redundant working-status row is now screen-reader-only.
+
+The configuration popover was positioned relative to the gear: browser reproduction measured its left edge at −24px in a 180px sidebar. It now anchors across the composer toolbar, stays inside the viewport and scrolls when necessary. Browser checks at 180–760px widths and 320/800px heights verify visible, clickable model controls. Fifty streamed updates preserve the open menu, focused picker, selected agent, option nodes and textarea size, with no picker/menu subtree mutations.
+
+Working agents show distinct Queue and Steer actions; Enter uses the configured default, and Cmd/Ctrl+Shift+Enter uses the other action. Idle agents show normal Send. Explicit Steer always requires the captured native task/turn, including after a completion race; missing or stale identities reject without queue/cancel fallback. Accepted steering is persisted as presentation metadata and labelled “You · Steered @agent” in history. Existing unlabelled history is not inferred or migrated. Running-agent configuration remains protected by host guards.
+
+Verification: the complete suite passed serially (`--test-concurrency=1`): 365 tests passed, 3 existing skips. The standard parallel run hit the existing 20ms execution-timeout test before its first delta; it remains unchanged. Compilation, typecheck, lint, formatting and diff checks passed. Browser checks cover 180–760px widths, 320/800px heights and 50 streamed updates with changing context telemetry.
+
+Live F5 verification: RPC `10` accepted the meaningful architecture-plus-security follow-up with matching requested/actual task and turn IDs on the existing persisted thread. History contains the original prompt plus one labelled steering instruction under that same task ID. The task completed, and its final response contains both “Architecture and component responsibilities” and “Security findings”. No separate task or provider turn was created for the steering instruction. Picker/menu interaction in the real F5 shell still requires user acceptance; browser checks do not substitute for it.
+
+F5 checks: keep the agent picker and configuration menu open during a long streamed response; switch to an idle agent and submit immediately. Verify menus at narrow widths, selected model/reasoning/permissions, and blocked configuration of a running agent. During read-only architecture analysis, send “Also analyze security vulnerabilities. Do not modify files.” with Steer; verify matching RPC/thread/turn IDs, one labelled history entry and both topics in the same response. Queue a separate follow-up to confirm it remains a later turn. Recheck rejection/draft preservation, Stop isolation and queue recovery.
+
+## F5 queue dispatch investigation: 2026-12-16
+
+Live persisted session inspection found paused agent queues with pending work. Recovery incorrectly paused agents for completed historical queue tasks, so a later idle submission could remain queued after reload. Recovery must pause pending or uncertain work only; existing pause flags remain respected because their original cause is unknown. A paused queue must explain how to Resume or Run now. Run now explicitly claims one selected pending task atomically and leaves the queue's pause state unchanged. It uses the existing turn/permissions/write-reservation path; competing claims and steering reservations remain excluded.
+
+The latest F5 logs contain normal turn starts but no steering RPCs. Add identity-bound host preflight and sanitized RPC request/response/failure diagnostics before claiming that live steering is fixed. A later live F5 attempt was accepted by the provider; see verification below.
+
+Run now is a one-shot normal turn under the original task ID. It leaves pause state and other queue positions unchanged; competing dispatches, claimed items and steering reservations are rejected. Move to front uses the existing pending-only reorder operation. The composer hides Queue/Steer for idle agents, and routes explicit mentions using that agent's execution snapshot. Agent options show Working/Available/Queue paused. Running responses have independent Stop controls.
+
+Paused submissions no longer create an empty queue worker: that transient worker could reject an immediate Run now as already dispatching. Completed native streams no longer advertise a steerable turn while buffered output finishes rendering. Steering traces record RPC IDs, actual thread/expected turn, redacted input shape, response turn or sanitized provider error. Host traces include session/agent/task routing before provider preflight. Existing account and credential flows are unchanged.
+
+Verification: 361 tests passed, with 3 existing skips. One repeated run hit the existing 20ms execution-timeout test before its first delta; the full suite passed on rerun without changing that test. Compilation, typecheck, lint, formatting and diff checks passed. Browser fixtures pass at 180–760px without overflow or runtime errors. Live F5 logs confirm explicit Resume dispatched the retained prompt, and the next eligible submission reached running state with `paused=false`, no conflicting active task and a connected provider. Live F5 steering RPC `13` was accepted: host requested/actual task and turn IDs matched, the request targeted the persisted agent thread, and the response returned the same turn ID. Persisted history has the original user message plus one steering message under the same task. Two different agents were simultaneously running on distinct persisted threads, with another same-agent prompt still queued. Model compliance with the correction, queued promotion, Run now, rejection and uncertain transport recovery still require live acceptance.
+
+F5 checks for this correction:
+
+1. Resume any previously paused queue explicitly. After an ordinary turn completes, reload with no pending work and submit a fresh prompt: it must start without Resume. Existing explicit pauses must remain visible and respected.
+2. Start a long read-only coder turn; send to idle rev, including by explicit mention. Both must execute independently. Queue/Steer must appear only for a working selected agent.
+3. Pause rev with two pending prompts. Run now on the second must execute it once as a separate turn, leaving the first queued and rev paused. While coder works, move a later coder prompt to the front and verify persisted order after completion/reload.
+4. Steer a long active turn from the composer and a queued prompt. Compare `[steer-route]` identities with correlated `[steer-rpc]` request/response. Verify an accepted instruction changes the same native turn without duplicate history. Reject/stale/uncertain steering must preserve drafts or recovery items. Native RPC acceptance is verified for a composer submission; queued promotion and the model's final response still need live acceptance.
+5. Stop one running response while another agent waits for approval. Verify the other response and approval remain usable; recheck writer conflict protection, recovery and narrow layouts.
+
+## Independent execution and composer corrections: 2026-12-16
+
+The host-wide queue worker serialized unrelated agents. Workers now use the existing session/immutable-agent scope and atomic task claims. An idle agent starts without waiting for another agent; same-agent follow-ups retain their persisted order. Streams render from each task's persisted response parts. Stop rejects only the target agent's approvals. Account-level quota state and provider thread ownership are unchanged.
+
+Confirmed steering defects: changing the composer agent did not refresh its task/turn snapshot, and turn readiness was not published until a stream event arrived. Selection now refreshes state; a turn-start hook publishes the native thread/turn identity before output. Both steering entry points retain the existing expected-turn check, promotion reservation and rejection/uncertainty recovery. Selecting Steer while idle starts an ordinary turn; a captured stale turn never falls back to queueing. The latest three F5 Orpheus logs contained no steering diagnostics. Sanitized steering logs now record thread/expected-turn IDs and acceptance/rejection without prompt content. Automated tests verify routing and failures; live steering effectiveness remains open.
+
+No existing repository-write lock was found. A small reservation in orchestration rejects unrelated overlapping writers before provider submission; read-only agents remain independent. Full access conflicts with any other writer because its scope is unrestricted. A delegated child may inherit its waiting ancestors' write access, but unrelated writers remain excluded. Writer cancellation waits for provider interruption acknowledgement. If interruption is unconfirmed, its reservation stays held: stop that account's provider and reload Orpheus before further writes. This protects Orpheus-managed turns; it does not isolate external editors or other extension processes.
+
+The queue is outside the composer border. Prompts show their intended agent and retain inline editing, reorder, preview, Pause/Resume and recovery. The input starts taller and grows to 240px. Model, reasoning and permissions are in a compact configuration menu; context usage, Compact, submission mode and separate Send/Stop remain available. Send and Stop stay together when the toolbar wraps.
+
+Verification: 355 tests passed, 3 existing skips. New coverage includes concurrent agents, same-agent queuing, cancellation and stream isolation, refreshed steering identities, rejection without duplicate history, writer exclusion/interruption and multiline composer layout. Browser fixtures pass at 180–760px with no horizontal overflow or runtime errors. No live model inference or F5 acceptance was performed in this increment.
+
+F5 acceptance:
+
+1. Start a long read-only @coder turn. Select idle @rev and submit; both must stream on separate threads. Queue two more coder prompts and verify only coder waits, in order.
+2. Pause coder, stop coder, then fail/retry a coder task. Rev must continue, including its approvals. Confirm prompts and independent pause states survive reload without automatic restart.
+3. Switch coder → rev → coder during execution. Steer from the composer and promote a later queued prompt. Confirm the selected thread/turn receives it, one history entry appears, and other queue positions are unchanged. Rejection must preserve the draft/item; lost acknowledgement must require explicit recovery.
+4. Run two workspace-write agents against the same repository. The second must report a write conflict before inference and remain recoverable. Retry after the first finishes. Recheck delegation, cross-account consent and permission ceilings.
+5. At narrow and wide widths, expand/edit/reorder the external queue while keeping a multiline composer draft. Check configuration menu, Queue/Steer shortcut, agent status, separate Send/Stop, context detail and explicit Compact.
+
+## Codex IDE UX reference applied: 2026-12-15
+
+Inspected the installed official Codex extension `26.1212.32238` webview queue component (`230253.e8769ae275.js`) before these changes. Confirmed compact one-line previews, quiet send/delete controls, the Queued message actions menu (Edit/Move up/Move down), drag affordances and Space/arrow/Space keyboard reordering with Escape cancellation. The [official IDE settings reference](https://learn.chatgpt.com/docs/ide/settings) confirms Cmd/Ctrl+Shift+Enter inverts Queue/Steer for a single follow-up. CLI-only Tab-to-queue was not adopted.
+
+Orpheus now follows those patterns with an overflow actions menu, drag/keyboard reorder grip, per-message mode inversion and inline editing. Context usage and the explicit Compact action sit in the composer toolbar alongside the Queue/Steer picker and distinct Send/Stop. Existing agent selection, scoped IDs, persistent Pause/Resume and uncertain-outcome recovery are retained for Orpheus's multi-agent model. Backend queue/steering/authorization semantics are unchanged. Inspection used packaged UI assets and public documentation, without accessing official-extension credentials or copying its implementation. Live inspection of an authenticated Codex conversation was not performed.
+
+F5 acceptance: expand the queue, open its actions menu, edit multiline text, reorder by menu/drag/Space+arrows, cancel a pickup with Escape, and confirm boundary actions stay disabled. During an active turn, use Cmd/Ctrl+Shift+Enter to invert one submission without changing the picker. Confirm Tab navigation, draft preservation, selected-agent steering, explicit recovery and toolbar usability at narrow widths.
+
+Verification: 350 tests passed, with 3 existing skips. Compilation, typecheck, lint, formatting and diff checks passed. Browser layout checks passed at 180–760px; live F5 acceptance remains open.
+
+## Promote queued prompts through native steering: 2026-12-15
+
+Pending prompts have a compact, accessible Steer now icon, enabled only for the selected agent's compatible active turn in the same session. Any queue position is eligible. The request captures immutable session/agent/queued-task/active-task/turn IDs and reuses native steering. A serialized per-item reservation prevents normal dispatch, duplicate promotion or edits while acceptance is pending, without pausing or cancelling the active turn or other prompts.
+
+Acceptance atomically marks the queued item complete and appends exactly one user-history entry associated with the active task and original queue ID. A confirmed provider rejection releases the reservation without changing queue position; normal queue draining remains available. Transport failures or late acknowledgements retain an interrupted, unconfirmed steering item for explicit Retry/Remove. It cannot automatically dispatch again. Reload converts unresolved reservations to uncertain recovery items. JSON-RPC rejection codes are preserved so definitive rejection can be distinguished from an uncertain transport outcome.
+
+Regression coverage verifies non-head selection, success-only history, duplicate promotion exclusion, concurrent normal claims, rejection/uncertainty, explicit recovery, crash recovery and UI identity/eligibility. Full suite: 348 passed, 3 existing skips. Compilation, typecheck, lint, formatting and diff checks passed; isolated browser checks passed at 180–760px. F5 acceptance remains open: steer a later queued item during a long SIWC turn; verify one history entry and unchanged other prompts; check idle/wrong-agent controls are disabled; reject steering or interrupt its connection and inspect retained position/recovery without automatic replay.
+
+## Queue ordering controls and inline editing: 2026-12-15
+
+Reorder controls now read the latest pending IDs when clicked and disable moves outside pending-only boundaries, including both arrows for a single item. The existing serialized store already persists explicit queue order and rejects stale/claimed/terminal items; no storage or dispatch changes were needed. Regression coverage confirms ordering survives reopening storage and is used by subsequent atomic claims.
+
+Queued prompts edit inline in a multiline textarea with Save/Cancel. Cancel leaves the persisted prompt unchanged; edits never touch the composer draft. Save uses the existing queue-edit mutation instead of a VS Code input dialog. Unrelated renders retain editor input; accepted state closes the editor, and claimed tasks cannot be edited or saved through stale controls. Failed/cancelled recovery rows are grouped separately under Needs attention, retaining Retry/Remove. The compact collapsible header, accessible icons, integrated Queue/Steer, separate Send/Stop, context ring and explicit Compact action remain.
+
+**Verification:** 344 passed, 3 existing skips; compilation, typecheck, lint, formatting and diff checks passed. Browser fixture checks exercised actual reorder and inline-edit controls, boundaries and independent drafts at 180–760px without overflow or browser errors. F5 recheck: pause a queue with three pending prompts, reorder and reload, verify dispatch order; test one-item boundaries; Save/Cancel multiline edits while retaining a composer draft; let an edited task be claimed and confirm stale Save cannot change it; inspect failed/cancelled recovery rows and narrow/wide layouts. Live F5 acceptance of these corrections remains open. No commit, stash, reset or push was made.
+
+## Queue and composer presentation refined: 2026-12-15
+
+The queue is a compact, collapsed-by-default section above the composer. Its header shows the pending count and an accessible Pause/Resume icon; running/dispatching tasks remain in the conversation timeline. Preview text truncates with full tooltips. Edit, Remove, Retry and reorder use the shared quiet icon buttons. Queue/Steer now lives inside composer controls, with Send and Stop in distinct columns. Context usage has a small circular indicator, retaining the actual displayed percentage/token details and the explicit Compact action. Queue, steering, persistence, recovery and authorization logic were not changed by this refinement.
+
+Browser fixture checks passed at 180/240/280/320/360/560/760px with no horizontal overflow, overlapping Send/Stop controls or browser errors. UI regression coverage verifies disclosure, count filtering, icon labels/tooltips, expansion preservation and unchanged action identity. F5 presentation acceptance: expand/collapse, inspect full previews, use keyboard queue icons and Pause/Resume, select Queue/Steer, check simultaneous Send/Stop and context details/Compact at narrow and wide sidebar widths.
+
+## Persistent prompt queue and native steering implemented: 2026-12-15
+
+The approved plan is implemented with the final safeguards in [prompt-queue-steering-plan.md](specs/001-orpheus-foundation/prompt-queue-steering-plan.md). Queued prompts are existing session tasks with persistent order independent of timestamps. Claims exclude any conflicting running/dispatching task for that session/agent; execution and retry use the same persistent reservation guard and original task identity. Host dispatch remains serialized. Failed/uncertain execution pauses the queue and preserves prompts/attempts; Retry requeues without silently resuming. Reload recovery marks abandoned execution interrupted and pauses queues. Closing the webview pauses pending dispatch; opening it never resumes automatically.
+
+Queue controls provide full-text previews, edit, remove, reorder, Pause and Resume. The composer remains usable during execution. Queue/Steer is selectable in the composer, Management Settings and `orpheus.defaultPromptSubmitMode` (Queue default). Drafts clear only after correlated acceptance and retain edits or changed contexts. Native steering sends `expectedTurnId`; stale task/turn identities or failed acknowledgements are rejected without queue/cancel fallback or false history. The generated response schema supplies only `turnId`, with no additional semantic docstring; updates are guarded against stream replacement/completion. `/compact` is intercepted before routing and cannot reset an active execution lock. Manual compaction and context telemetry are preserved. Native authentication remains disabled per T079; no authentication investigation or provider integration was reopened.
+
+**Verification:** 339 tests passed, 3 existing skips (2 native-auth-disabled tests, 1 gated live-provider). Regression coverage includes conflicting claims, ordering/recovery, task-ID reuse, uncertain failures, paused retries, steering acceptance/rejection and late responses, history, and switching conversations during a queued turn. Compilation, typecheck, lint, formatting and diff checks passed. No live model inference was performed; live acceptance remains T088. No commit, stash, reset or push was made.
+
+**Precise F5 acceptance (T088):**
+
+1. Start a long SIWC turn. While it streams, submit three Queue follow-ups. Confirm the composer remains usable, each prompt appears once, and execution stays serial.
+2. Pause the queue while the first turn runs. Preview the full queued text, edit an item, remove another and reorder the remainder. Confirm the active turn continues; the next prompt waits for Resume and follows the edited persistent order.
+3. Switch agent/conversation during execution. Confirm pending rows and Pause/Resume target the selected immutable identity, while the original work continues in its original conversation. Switch back and verify the full stream/history.
+4. Stop a running queued turn or deny an approval. Confirm the failed/cancelled prompt remains visible, later prompts wait, Retry retains the task and previous attempt, and execution requires explicit Resume. Confirm pending approvals remain visible outside collapsed delegated responses.
+5. Close/reopen the Orpheus view, then reload F5 with queued and in-flight work. Confirm pending prompts survive; abandoned running/dispatching work is interrupted and nothing silently restarts. Resume explicitly. Never assume an interrupted task had no external effects.
+6. During an active turn select Steer and send a clear correction. Confirm native acceptance without starting/cancelling another turn, one history entry, and subsequent output from the same turn. Try Steer while idle or immediately after completion: expect a visible error, retained draft and no queued fallback.
+7. Change the default Queue/Steer behavior in Management Settings and reload. Confirm the default changes. Type a replacement draft before a submission acknowledgement: the replacement must remain.
+8. With a draft present, inspect context telemetry and click Compact while idle. Confirm the draft and native compaction behavior survive. While busy, `/compact` must report that compaction is unavailable, never queue/steer the command or unlock the active worker. Exercise existing MCP delegation and approval/cancellation paths for regressions.
+9. Check narrow/wide layouts, keyboard selection and queue controls. Confirm long previews truncate with full tooltips and controls remain reachable.
+
+## Prompt queuing and active-turn steering: plan approved, not yet implemented: 2026-12-15 (later same day)
+
+Full design: [specs/001-orpheus-foundation/prompt-queue-steering-plan.md](specs/001-orpheus-foundation/prompt-queue-steering-plan.md). No source changes made in this pass — this is a planning-only handover; implementation is left to the next pass.
+
+**Key finding**: the pinned `@openai/codex@0.177.4` binary's own schema (regenerated read-only via `node node_modules/@openai/codex/bin/codex.js app-server generate-ts --out <tmp>`, both default and `--experimental`, then deleted — not just a repo-code grep, which had found nothing) confirms a real `turn/steer` RPC: `TurnSteerParams {threadId, clientUserMessageId?, input, expectedTurnId}` → `TurnSteerResponse {turnId}`, with `expectedTurnId` enforced server-side as an optimistic-concurrency precondition against the active turn. Genuine steering is feasible and is what the plan implements — cancel-then-resubmit simulation was explicitly ruled out.
+
+**Core design decisions** (see the plan for full detail and rationale):
+
+- Queued prompts reuse `SessionTask` with two added statuses (`'queued'`, `'dispatching'`) rather than a new store — nothing is ever deleted before a confirmed successful dispatch; failed/cancelled queue items stay visible and recoverable via the existing `Orchestration.retry()`.
+- Dispatch claims the oldest queued task atomically inside the existing per-session serialized `mutate()` — the sole duplicate-execution guard, not an in-memory flag.
+- Pausing (`Session.queuePaused`, per agent) is explicit and persisted; nothing auto-resumes a paused or restart-interrupted queue — the user must explicitly click Resume.
+- Dispatch closures are pinned to the `sessionId`/`agentId` captured at claim time, never to "the currently displayed session," so switching sessions/agents in the webview cannot redirect or interrupt a queued/in-flight dispatch.
+- Steering discards a `turn/steer` response if a newer turn has since replaced the one it targeted; history gets exactly one entry, appended only after the RPC succeeds; any failure (including an `expectedTurnId` mismatch) surfaces as a visible error and is never silently downgraded into a queued prompt or a cancellation.
+
 ## Real per-agent context usage telemetry, composer indicator, automatic-compaction visibility (T080-T083): 2026-12-15 (later same day)
 
 ### What was built

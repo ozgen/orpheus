@@ -166,6 +166,7 @@ export function activate(context: vscode.ExtensionContext): void {
         await managementProvider.refresh();
         return { cwd };
       },
+      turnStarted: async () => chatViewProvider.refresh(),
       finish: (sessionId, agent) => chatViewProvider.rejectApprovalsForTask(sessionId, agent.id),
       timeoutSeconds: (agent) =>
         agent.executionTimeoutSeconds ??
@@ -203,6 +204,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.workspaceState,
     ready,
     () => managementProvider.refresh(),
+    (message) => output.appendLine(message),
   );
 
   const buildSignInDeps = () => ({
@@ -273,6 +275,7 @@ export function activate(context: vscode.ExtensionContext): void {
     readOrpheusSettings: () => {
       const config = vscode.workspace.getConfiguration('orpheus');
       return {
+        defaultPromptSubmitMode: config.get<'queue' | 'steer'>('defaultPromptSubmitMode', 'queue'),
         delegationEnabled: config.get<boolean>('delegationEnabled', true),
         mcpDelegationEnabled: config.get<boolean>('mcpDelegationEnabled', false),
       };

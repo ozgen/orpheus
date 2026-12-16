@@ -14,6 +14,8 @@ export interface SessionHistoryEntry {
   agentAlias?: string;
   responseParts?: ResponsePart[];
   taskId?: string;
+  queuedTaskId?: string;
+  steered?: boolean;
   agentId: string;
   role: 'user' | 'assistant';
   content: string;
@@ -33,6 +35,8 @@ export interface Session {
   providerThreadRefs: Record<string, string>;
   history: SessionHistoryEntry[];
   tasks?: SessionTask[];
+  queuePaused?: Record<string, boolean>;
+  nextQueueOrder?: number;
   /** agentId -> last known context usage for that agent's own thread */
   contextUsage?: Record<string, StoredContextUsage>;
 }
@@ -56,7 +60,18 @@ export interface SessionTask {
   // Delegating agent id, retained for retry authorization.
   delegatedBy?: string;
   description: string;
-  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timedOut' | 'interrupted';
+  queueOrder?: number;
+  steering?: { state: 'pending' | 'uncertain' | 'accepted'; taskId: string; turnId: string };
+  dismissed?: boolean;
+  status:
+    | 'queued'
+    | 'dispatching'
+    | 'running'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+    | 'timedOut'
+    | 'interrupted';
   startedAt: string;
   finishedAt?: string;
   partialResult: string;

@@ -29,6 +29,13 @@ export interface ChatRenderState {
   agents: AgentSummary[];
   history: SessionHistoryEntry[];
   tasks?: SessionTask[];
+  queuePaused?: Record<string, boolean>;
+  defaultSubmitMode?: 'queue' | 'steer';
+  agentExecution?: Record<string, { taskId: string; turnId?: string; canSteer: boolean }>;
+  activeAgentId?: string;
+  activeTaskId?: string;
+  activeTurnId?: string;
+  canSteer?: boolean;
   // agentId -> current context usage; absent means unavailable or stale, never fabricated.
   contextUsage?: Record<string, ContextUsage>;
   workspacePath?: string;
@@ -49,6 +56,7 @@ export interface ChatRenderState {
 // Host messages replace the full webview state; the webview does not accumulate deltas.
 export type HostMessage =
   | { type: 'state'; state: ChatRenderState }
+  | { type: 'promptAccepted'; requestId: string }
   | { type: 'clipboardResult'; requestId: string; ok: boolean };
 
 export type WebviewMessage =
@@ -68,8 +76,28 @@ export type WebviewMessage =
   | { type: 'newChat' }
   | { type: 'history' }
   | { type: 'settings' }
-  | { type: 'submitPrompt'; agentAlias: string; text: string }
-  | { type: 'cancel'; agentAlias: string }
+  | {
+      type: 'submitPrompt';
+      agentAlias: string;
+      text: string;
+      sessionId?: string;
+      agentId?: string;
+      mode?: 'queue' | 'steer';
+      taskId?: string;
+      turnId?: string;
+      requestId?: string;
+    }
+  | {
+      type: 'queueAction';
+      sessionId: string;
+      agentId: string;
+      action: 'edit' | 'remove' | 'reorder' | 'pause' | 'resume' | 'steer' | 'run';
+      taskId?: string;
+      turnId?: string;
+      ids?: string[];
+      text?: string;
+    }
+  | { type: 'cancel'; agentAlias: string; sessionId?: string; agentId?: string; taskId?: string }
   | { type: 'retryTask'; sessionId: string; taskId: string }
   | { type: 'composerAgentSelected'; agentAlias: string }
   | { type: 'requestSignIn' }

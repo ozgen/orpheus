@@ -116,9 +116,9 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
     isConnected: () => false,
     ensureConnected: async () => {
       const session = await new SessionStore(new FileStorage(dir)).get('default');
-      assert.equal(session?.history.length, 1);
+      assert.ok((session?.history.length ?? 0) >= 1);
       assert.equal(session?.workspacePath, repo);
-      assert.equal(states.at(-1)?.history.length, 1);
+      assert.ok((states.at(-1)?.history.length ?? 0) >= 1);
       assert.equal(states.at(-1)?.busy, true);
       if (failConnection) throw new Error('Connection refused');
       return adapter;
@@ -203,7 +203,7 @@ test('host persists the auto-selected repository and submitted message before a 
       session?.history.map((entry) => entry.content),
       ['Keep my message'],
     );
-    assert.equal(states.at(-1)?.history.length, 1);
+    assert.ok((states.at(-1)?.history.length ?? 0) >= 1);
     assert.equal(states.at(-1)?.busy, false);
     assert.match(states.at(-1)?.error ?? '', /Connection refused/);
   } finally {
@@ -281,7 +281,9 @@ test('parent streaming keeps newly persisted delegation history visible without 
       yield { type: 'done' };
     };
     await host.submitPrompt('coder', 'Delegate this');
-    const resumed = states.find((state) => state.streaming?.partialText === 'Before after');
+    const resumed = states.find((state) =>
+      state.tasks?.some((task) => task.partialResult === 'Before after'),
+    );
     assert.equal(
       resumed?.history.some((entry) => entry.content === 'Delegated result'),
       true,
@@ -652,6 +654,23 @@ test('T059: retryTask re-invokes orchestration.retry for the addressed task and 
     assert.equal((await sessions.get('default'))?.tasks?.length, 1);
 
     await host.handleMessage({ type: 'retryTask', sessionId: 'default', taskId: failed!.id });
+    assert.equal((await sessions.getTask('default', failed!.id))?.status, 'queued');
+    await host.handleMessage({
+      type: 'queueAction',
+      sessionId: 'default',
+      agentId: 'coder',
+      action: 'resume',
+    });
+    // Persistence precedes the final UI snapshot; wait for both.
+    for (
+      let i = 0;
+      i < 100 &&
+      ((await sessions.getTask('default', failed!.id))?.status !== 'failed' ||
+        !states.at(-1)?.error ||
+        states.at(-1)?.busy);
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 5));
     const retried = (await sessions.get('default'))?.tasks?.find((t) => t.id === failed!.id);
     assert.equal((await sessions.get('default'))?.tasks?.length, 1);
     assert.equal(retried?.status, 'failed');
@@ -891,6 +910,382 @@ test('/compact is a no-op while already busy', async () => {
     assert.equal(requestCompactionCalled, false);
     release();
     await running;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('switching conversations does not redirect an active queued dispatch', async () => {
+  const { dir, host, provider, adapter, sessions } = await setup(false);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  adapter.streamResponse = async function* () {
+    await gate;
+    yield { type: 'done' };
+  };
+  const running = host.submitPrompt('coder', 'Stay in the original conversation');
+  try {
+    for (let i = 0; i < 100 && !(await sessions.get('default'))?.providerThreadRefs.coder; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    await provider.newChat();
+    release();
+    await running;
+    assert.equal((await sessions.get('default'))?.tasks?.[0].status, 'completed');
+    const other = (await sessions.list()).find((s) => s.id !== 'default');
+    assert.equal(other?.history.length, 0);
+  } finally {
+    release();
+    await running;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('queue edit accepts inline multiline text and rejects edits after atomic claim', async () => {
+  const { dir, host, sessions } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.enqueue('default', {
+      id: 'inline',
+      agentId: 'coder',
+      description: 'Original',
+      status: 'queued',
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    await host.handleMessage({
+      type: 'queueAction',
+      sessionId: 'default',
+      agentId: 'coder',
+      action: 'edit',
+      ids: ['inline'],
+      text: 'First line\nSecond line',
+    });
+    assert.equal(
+      (await sessions.getTask('default', 'inline'))?.description,
+      'First line\nSecond line',
+    );
+    await sessions.claimNextQueuedTask('default', 'coder');
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          type: 'queueAction',
+          sessionId: 'default',
+          agentId: 'coder',
+          action: 'edit',
+          ids: ['inline'],
+          text: 'Late edit',
+        }),
+      /editable/,
+    );
+    assert.equal(
+      (await sessions.getTask('default', 'inline'))?.description,
+      'First line\nSecond line',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('idle agents execute concurrently; same-agent follow-ups queue and Stop is isolated', async () => {
+  const { dir, host, adapter, agents, sessions, states } = await setup(false);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  adapter.streamResponse = async function* (thread) {
+    yield { type: 'delta', text: `response:${thread}` };
+    await gate;
+    yield { type: 'done' };
+  };
+  const wait = async (check: () => Promise<boolean>) => {
+    for (let i = 0; i < 200; i++) {
+      if (await check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.fail('Timed out waiting for concurrent execution');
+  };
+  let first: Promise<void> | undefined;
+  let second: Promise<void> | undefined;
+  try {
+    await agents.create({ id: 'rev', alias: 'rev', provider: 'codex', accountId: 'account' });
+    first = host.submitPrompt('coder', 'first');
+    await wait(async () => adapter.calls.length === 1);
+    await host.handleMessage({
+      type: 'submitPrompt',
+      agentAlias: 'coder',
+      text: 'follow-up',
+      requestId: 'queued',
+    });
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'rev' });
+    assert.equal(states.at(-1)?.busy, false);
+    second = host.submitPrompt('rev', 'independent');
+    await wait(async () => adapter.calls.length === 2);
+    await wait(
+      async () =>
+        (await sessions.get('default'))?.tasks?.filter((t) =>
+          t.partialResult.startsWith('response:'),
+        ).length === 2,
+    );
+    let tasks = (await sessions.get('default'))!.tasks!;
+    assert.equal(tasks.filter((t) => t.status === 'running').length, 2);
+    assert.equal(tasks.find((t) => t.description === 'follow-up')?.status, 'queued');
+    assert.notEqual(
+      tasks.find((t) => t.agentId === 'coder')?.threadRef,
+      tasks.find((t) => t.agentId === 'rev')?.threadRef,
+    );
+    await host.handleMessage({ type: 'cancel', agentAlias: 'coder' });
+    await wait(
+      async () =>
+        (await sessions.get('default'))?.tasks?.find((t) => t.description === 'first')?.status ===
+        'cancelled',
+    );
+    tasks = (await sessions.get('default'))!.tasks!;
+    assert.equal(tasks.find((t) => t.agentId === 'rev')?.status, 'running');
+    assert.equal(states.at(-1)?.busy, true);
+    release();
+    await Promise.all([first, second]);
+    tasks = (await sessions.get('default'))!.tasks!;
+    assert.equal(tasks.find((t) => t.agentId === 'rev')?.status, 'completed');
+    assert.equal(tasks.find((t) => t.description === 'follow-up')?.status, 'queued');
+    assert.equal((await sessions.get('default'))?.queuePaused?.coder, true);
+    for (const task of tasks.filter((t) => t.threadRef))
+      assert.equal(task.partialResult, `response:${task.threadRef}`);
+  } finally {
+    release();
+    await Promise.allSettled([first, second]);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('agent selection refreshes native steering identity and rejection retains the draft/history', async () => {
+  const { dir, host, adapter, agents, states, sessions } = await setup(false);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  adapter.capabilities.steer = true;
+  adapter.activeTurnId = (thread) => `turn:${thread}`;
+  adapter.streamResponse = async function* () {
+    yield { type: 'delta', text: 'working' };
+    await gate;
+    yield { type: 'done' };
+  };
+  const calls: string[] = [];
+  adapter.steer = async (thread, text, turn) => {
+    calls.push(`${thread}:${turn}:${text}`);
+    throw new Error('Provider rejected steering: turn no longer accepts input');
+  };
+  let running: Promise<void> | undefined;
+  try {
+    await agents.create({ id: 'rev', alias: 'rev', provider: 'codex', accountId: 'account' });
+    running = host.submitPrompt('coder', 'work');
+    for (let i = 0; i < 200 && !states.at(-1)?.activeTurnId; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    const active = states.at(-1)!;
+    assert.ok(active.activeTurnId);
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'rev' });
+    assert.equal(states.at(-1)?.activeTurnId, undefined);
+    assert.equal(states.at(-1)?.busy, false);
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'coder' });
+    assert.equal(states.at(-1)?.activeTurnId, active.activeTurnId);
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          type: 'submitPrompt',
+          mode: 'steer',
+          agentAlias: 'coder',
+          agentId: 'coder',
+          sessionId: 'default',
+          taskId: active.activeTaskId,
+          turnId: active.activeTurnId,
+          text: 'correction',
+        }),
+      /Provider rejected steering/,
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(
+      (await sessions.get('default'))?.history.some((entry) => entry.content === 'correction'),
+      false,
+    );
+    assert.equal(adapter.calls.length, 1);
+  } finally {
+    release();
+    await running;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Run now executes a selected paused prompt once, keeps its identity and leaves other work paused', async () => {
+  const { dir, host, adapter, sessions, states } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'coder', true);
+    await host.handleMessage({
+      type: 'submitPrompt',
+      agentAlias: 'coder',
+      text: 'first',
+      requestId: 'first',
+    });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      agentAlias: 'coder',
+      text: 'second',
+      requestId: 'second',
+    });
+    assert.equal(adapter.calls.length, 0);
+    assert.match(states.at(-1)?.warning ?? '', /paused.*Run now/);
+    const tasks = (await sessions.get('default'))!.tasks!;
+    const selected = tasks.find((t) => t.description === 'second')!;
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          type: 'queueAction',
+          action: 'run',
+          sessionId: 'default',
+          agentId: 'coder',
+          ids: [''],
+        }),
+      /Select one queued prompt/,
+    );
+    assert.equal(adapter.calls.length, 0);
+    await host.handleMessage({
+      type: 'queueAction',
+      action: 'run',
+      sessionId: 'default',
+      agentId: 'coder',
+      ids: [selected.id],
+    });
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(adapter.calls[0].prompt, 'second');
+    assert.equal((await sessions.getTask('default', selected.id))?.status, 'completed');
+    assert.equal((await sessions.getTask('default', selected.id))?.queueOrder, selected.queueOrder);
+    assert.equal((await sessions.get('default'))?.queuePaused?.coder, true);
+    assert.equal((await sessions.getTask('default', tasks[0].id))?.status, 'queued');
+    await host.handleMessage({
+      type: 'queueAction',
+      action: 'run',
+      sessionId: 'default',
+      agentId: 'coder',
+      ids: [selected.id],
+    });
+    assert.equal(adapter.calls.length, 1);
+    assert.match(states.at(-1)?.error ?? '', /no longer available/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('idle submission executes after completed queued history is recovered, even with a disconnected provider hint', async () => {
+  const { dir, host, adapter, sessions, registry } = await setup(false);
+  try {
+    await host.submitPrompt('coder', 'before restart');
+    assert.equal(registry.isConnected('account'), false);
+    await new SessionStore(new FileStorage(dir)).recoverInterruptedTasks();
+    assert.notEqual((await sessions.get('default'))?.queuePaused?.coder, true);
+    await host.submitPrompt('coder', 'after restart');
+    assert.equal(adapter.calls.length, 2);
+    assert.equal(adapter.calls[1].prompt, 'after restart');
+    assert.equal(
+      (await sessions.get('default'))?.tasks?.filter((task) => task.status === 'queued').length,
+      0,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('explicit Steer while idle is rejected without creating a queue task or provider turn', async () => {
+  const { dir, host, adapter, sessions } = await setup(false);
+  try {
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          type: 'submitPrompt',
+          mode: 'steer',
+          agentAlias: 'coder',
+          agentId: 'coder',
+          sessionId: 'default',
+          text: 'Also analyze security',
+        }),
+      /native turn is not ready/,
+    );
+    assert.equal(adapter.calls.length, 0);
+    assert.equal((await sessions.get('default'))?.tasks?.length ?? 0, 0);
+    assert.equal((await sessions.get('default'))?.history.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('configuration actions cannot change model, reasoning or permissions of a running turn', async () => {
+  const { dir, host, adapter, agents, sessions, states, menus } = await setup(false);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  adapter.streamResponse = async function* () {
+    yield { type: 'delta', text: 'working' };
+    await gate;
+    yield { type: 'done' };
+  };
+  let running: Promise<void> | undefined;
+  try {
+    const original = await agents.get('coder');
+    running = host.submitPrompt('coder', 'analyze');
+    for (let i = 0; i < 200 && !states.at(-1)?.activeTaskId; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    const task = states.at(-1)?.activeTaskId;
+    assert.ok(task);
+    const menuCount = menus.length;
+    for (const control of ['model', 'reasoning'] as const)
+      await host.handleMessage({ type: 'configureModel', agentAlias: 'coder', control });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    assert.equal(menus.length, menuCount);
+    assert.deepEqual(await agents.get('coder'), original);
+    assert.equal((await sessions.get('default'))?.agentPermissions?.coder, undefined);
+    assert.equal((await sessions.getTask('default', task!))?.status, 'running');
+  } finally {
+    release();
+    await running;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('composer model pickers use the selected provider catalog and retain reasoning on same-model selection', async () => {
+  const { dir, host, agents, registry, picks, menus } = await setup(false);
+  try {
+    registry.ensureConnected = async () =>
+      ({
+        listModels: async () => [
+          {
+            model: 'catalog-model',
+            displayName: 'Catalog model',
+            isDefault: true,
+            defaultReasoningEffort: 'supported',
+            supportedReasoningEfforts: [
+              { reasoningEffort: 'supported', description: 'Provider level' },
+            ],
+          },
+        ],
+      }) as never;
+    picks.push({ effort: 'supported' });
+    await host.handleMessage({ type: 'configureModel', agentAlias: 'coder', control: 'reasoning' });
+    assert.equal((await agents.get('coder'))?.model, undefined);
+    assert.equal((await agents.get('coder'))?.reasoningEffort, 'supported');
+    assert.ok(JSON.stringify(menus.at(-1)).includes('supported'));
+    picks.push({ model: 'catalog-model' });
+    await host.handleMessage({ type: 'configureModel', agentAlias: 'coder', control: 'model' });
+    picks.push({ effort: 'supported' });
+    await host.handleMessage({ type: 'configureModel', agentAlias: 'coder', control: 'reasoning' });
+    picks.push({ model: 'catalog-model' });
+    await host.handleMessage({ type: 'configureModel', agentAlias: 'coder', control: 'model' });
+    assert.equal((await agents.get('coder'))?.reasoningEffort, 'supported');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

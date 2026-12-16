@@ -1,3 +1,4 @@
+import { SteeringRejectedError } from '../provider.contract.ts';
 import { codexActivity } from './codexActivity.ts';
 import { hasQuotaData, quotaRead, quotaUpdate } from './codexQuota.ts';
 import {
@@ -9,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveCodexBinaryPathForCurrentPlatform } from './binaryResolver.ts';
-import { JsonRpcClient, type ServerRequest } from './jsonRpcClient.ts';
+import { JsonRpcClient, JsonRpcError, type ServerRequest } from './jsonRpcClient.ts';
 import type {
   ProviderAdapter,
   ProviderCapabilities,
@@ -135,6 +136,7 @@ const defaultProcessSpec = (native = false): CodexProcessSpec => ({
 export class CodexAdapter implements ProviderAdapter {
   readonly capabilities: ProviderCapabilities = {
     cancel: true,
+    steer: true,
     resumeSession: true,
     requestCompaction: true,
     readQuota: true,
@@ -223,6 +225,7 @@ export class CodexAdapter implements ProviderAdapter {
     await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
     client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
+    client.on('steeringRpc', (trace: unknown) => this.log(`[steer-rpc] ${JSON.stringify(trace)}`));
     client.on('notification', (message: { params?: { threadId?: string } }) => {
       const stream = message.params?.threadId
         ? this.streams.get(message.params.threadId)
@@ -721,6 +724,40 @@ export class CodexAdapter implements ProviderAdapter {
       }
     } finally {
       this.streams.delete(threadRef);
+    }
+  }
+
+  activeTurnId(threadRef: string): string | undefined {
+    const stream = this.streams.get(threadRef);
+    return stream && !stream.done ? stream.turnId : undefined;
+  }
+
+  async steer(
+    threadRef: string,
+    text: string,
+    expectedTurnId: string,
+  ): Promise<{ accepted: true }> {
+    const stream = this.streams.get(threadRef);
+    if (!stream || stream.done || stream.turnId !== expectedTurnId)
+      throw new SteeringRejectedError('The active Codex turn changed');
+    this.log(`[steer] request thread=${threadRef} expectedTurn=${expectedTurnId}`);
+    try {
+      const result = await this.requireClient().request<{ turnId: string }>('turn/steer', {
+        threadId: threadRef,
+        expectedTurnId,
+        input: [{ type: 'text', text, text_elements: [] }],
+      });
+      if (this.streams.get(threadRef) !== stream || stream.turnId !== expectedTurnId || stream.done)
+        throw new Error('Steering acknowledgement belongs to a finished turn');
+      stream.turnId = result.turnId;
+      this.log(`[steer] accepted thread=${threadRef} turn=${result.turnId}`);
+      return { accepted: true };
+    } catch (error) {
+      this.log(
+        `[steer] failed thread=${threadRef} expectedTurn=${expectedTurnId} kind=${error instanceof JsonRpcError ? 'provider-rejection' : 'unconfirmed'}`,
+      );
+      if (error instanceof JsonRpcError) throw new SteeringRejectedError(error.message);
+      throw error;
     }
   }
 

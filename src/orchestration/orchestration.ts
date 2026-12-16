@@ -1,3 +1,4 @@
+import { SteeringRejectedError } from '../providers/provider.contract.ts';
 import {
   effectiveAgentPermissions,
   narrowPermissions,
@@ -5,6 +6,8 @@ import {
 } from '../permissions/agentPermissions.ts';
 import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { sep } from 'node:path';
 import type { AgentStore } from '../agents/agents.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { SessionStore } from '../sessions/sessions.ts';
@@ -48,6 +51,7 @@ export interface ExecutionHooks {
     agent: Agent,
     signal: AbortSignal,
   ) => Promise<void | { cwd?: string }>;
+  turnStarted?: (sessionId: string, agent: Agent) => Promise<void>;
   finish?: (sessionId: string, agent: Agent) => void;
   timeoutSeconds?: (agent: Agent) => number;
   conversationDirectory?: (sessionId: string) => Promise<string>;
@@ -72,6 +76,7 @@ interface ActiveTask {
   task: SessionTask;
   controller: AbortController;
   stop?: () => Promise<void>;
+  writer?: { path: string; unrestricted: boolean };
 }
 
 export class Orchestration {
@@ -84,6 +89,7 @@ export class Orchestration {
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
   private readonly active = new Map<string, ActiveTask>();
+  private readonly repositoryWriters = new Map<string, ActiveTask>();
   // sessionId:agentAlias of in-flight compact() calls; guards against the active map below too.
   private readonly compacting = new Set<string>();
 
@@ -115,6 +121,149 @@ export class Orchestration {
   ): AsyncGenerator<StreamEvent> {
     const agent = await this.agents.resolve(agentAlias);
     yield* this.runTurn(sessionId, agent, text, cwd);
+  }
+
+  async enqueue(sessionId: string, agentId: string, text: string): Promise<SessionTask> {
+    const agent = await this.agents.get(agentId);
+    if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
+    const task: SessionTask = {
+      id: randomUUID(),
+      agentId,
+      agentAlias: agent.alias,
+      description: text,
+      status: 'queued',
+      startedAt: new Date().toISOString(),
+      partialResult: '',
+    };
+    await this.sessions.enqueue(sessionId, task);
+    return task;
+  }
+
+  async *drainQueue(
+    sessionId: string,
+    agentId: string,
+    shouldContinue: () => boolean = () => true,
+    taskId?: string,
+  ): AsyncGenerator<StreamEvent> {
+    if (taskId && this.active.has(`${sessionId}:${agentId}`))
+      throw new Error('This agent already has an active turn');
+    while (shouldContinue() && !this.active.has(`${sessionId}:${agentId}`)) {
+      const task = await this.sessions.claimNextQueuedTask(sessionId, agentId, taskId);
+      if (!task) {
+        if (taskId)
+          throw new Error('Prompt is no longer available or the agent already has a reserved turn');
+        return;
+      }
+      try {
+        const agent = await this.agents.get(agentId);
+        if (!agent) throw new Error('Queued agent no longer exists');
+        yield* this.runTurn(
+          sessionId,
+          agent,
+          task.description,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          task,
+        );
+      } catch (error) {
+        const stored = await this.sessions.getTask(sessionId, task.id);
+        if (stored?.status === 'dispatching')
+          await this.sessions.finishTask(sessionId, {
+            ...stored,
+            status: 'failed',
+            error: String(error),
+            finishedAt: new Date().toISOString(),
+          });
+        await this.sessions.setQueuePaused(sessionId, agentId, true);
+        throw error;
+      }
+      if ((await this.sessions.getTask(sessionId, task.id))?.status !== 'completed') {
+        await this.sessions.setQueuePaused(sessionId, agentId, true);
+        return;
+      }
+      if (taskId) return;
+    }
+  }
+
+  async steer(
+    sessionId: string,
+    agentId: string,
+    taskId: string,
+    turnId: string,
+    text: string,
+    queuedTaskId?: string,
+  ): Promise<void> {
+    const active = this.active.get(`${sessionId}:${agentId}`);
+    if (
+      !active ||
+      active.task.id !== taskId ||
+      !active.task.threadRef ||
+      active.controller.signal.aborted
+    )
+      throw new SteeringRejectedError('The active task changed');
+    const adapter = this.getAdapter(active.agent.accountId);
+    if (!adapter.capabilities.steer || !adapter.steer)
+      throw new SteeringRejectedError('Provider does not support steering');
+    await adapter.steer(active.task.threadRef, text, turnId);
+    if (queuedTaskId) {
+      await this.sessions.settleQueuedSteering(sessionId, queuedTaskId, 'accepted');
+      return;
+    }
+    await this.sessions.appendHistory(sessionId, {
+      agentId,
+      agentAlias: active.agent.alias,
+      taskId,
+      steered: true,
+      role: 'user',
+      content: text,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  canSteer(sessionId: string, agentId: string): boolean {
+    const active = this.active.get(`${sessionId}:${agentId}`);
+    if (!active?.task.threadRef || active.controller.signal.aborted) return false;
+    const adapter = this.getAdapter(active.agent.accountId);
+    return (
+      !!adapter.capabilities.steer &&
+      !!adapter.steer &&
+      !!adapter.activeTurnId?.(active.task.threadRef)
+    );
+  }
+
+  async steerQueued(
+    sessionId: string,
+    agentId: string,
+    id: string,
+    taskId: string,
+    turnId: string,
+  ): Promise<void> {
+    if (
+      !this.canSteer(sessionId, agentId) ||
+      this.activeTaskId(sessionId, agentId) !== taskId ||
+      this.activeTurnId(sessionId, agentId) !== turnId
+    )
+      throw new SteeringRejectedError('The active turn changed');
+    const task = await this.sessions.reserveQueuedSteering(sessionId, agentId, id, taskId, turnId);
+    try {
+      await this.steer(sessionId, agentId, taskId, turnId, task.description, id);
+    } catch (error) {
+      await this.sessions.settleQueuedSteering(
+        sessionId,
+        id,
+        error instanceof SteeringRejectedError ? 'rejected' : 'uncertain',
+      );
+      throw error;
+    }
+  }
+
+  activeTurnId(sessionId: string, agentId: string): string | undefined {
+    const active = this.active.get(`${sessionId}:${agentId}`);
+    return active?.task.threadRef
+      ? this.getAdapter(active.agent.accountId).activeTurnId?.(active.task.threadRef)
+      : undefined;
   }
 
   // Session and account checks can only narrow the receiving agent's authorization.
@@ -260,8 +409,18 @@ export class Orchestration {
     if (!session) throw new Error('Retry session no longer exists');
     const task = await this.sessions.getTask(sessionId, taskId);
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (task.status !== 'failed' && task.status !== 'interrupted' && task.status !== 'timedOut')
+    if (
+      task.status !== 'failed' &&
+      task.status !== 'interrupted' &&
+      task.status !== 'timedOut' &&
+      task.status !== 'cancelled'
+    )
       throw new Error(`Task is not retryable in its current status: ${task.status}`);
+    if (task.queueOrder !== undefined) {
+      await this.sessions.manageQueue(sessionId, task.agentId, 'retry', [task.id]);
+      yield* this.drainQueue(sessionId, task.agentId);
+      return;
+    }
     const agent = await this.agents.get(task.agentId);
     if (!agent) throw new Error('The agent for this task no longer exists');
     await this.agents.validateBinding(agent);
@@ -332,19 +491,22 @@ export class Orchestration {
         `Cannot start a task for @${agent.alias} while its context is being compacted`,
       );
     const controller = new AbortController();
-    const previousAttempts = existingTask
-      ? [
-          ...(existingTask.previousAttempts ?? []),
-          {
-            status: existingTask.status,
-            partialResult: existingTask.partialResult,
-            responseParts: existingTask.responseParts,
-            error: existingTask.error,
-            startedAt: existingTask.startedAt,
-            finishedAt: existingTask.finishedAt,
-          },
-        ]
-      : existingTask;
+    const previousAttempts =
+      existingTask?.status === 'dispatching'
+        ? existingTask.previousAttempts
+        : existingTask
+          ? [
+              ...(existingTask.previousAttempts ?? []),
+              {
+                status: existingTask.status,
+                partialResult: existingTask.partialResult,
+                responseParts: existingTask.responseParts,
+                error: existingTask.error,
+                startedAt: existingTask.startedAt,
+                finishedAt: existingTask.finishedAt,
+              },
+            ]
+          : existingTask;
     const task: SessionTask = {
       id: existingTask?.id ?? randomUUID(),
       agentId: agent.id,
@@ -357,6 +519,7 @@ export class Orchestration {
       partialResult: '',
       permissionCeiling: permissionCeiling ?? existingTask?.permissionCeiling,
       previousAttempts,
+      queueOrder: existingTask?.queueOrder,
     };
     const active: ActiveTask = { sessionId, agent, task, controller };
     this.active.set(key, active);
@@ -369,6 +532,7 @@ export class Orchestration {
     let cancelled = false;
     let executionTimedOut = false;
     try {
+      await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching');
       await this.sessions.appendHistory(sessionId, {
         agentId: agent.id,
         agentAlias: agent.alias,
@@ -411,6 +575,36 @@ export class Orchestration {
       const permissions = task.permissionCeiling
         ? narrowPermissions(basePermissions, task.permissionCeiling)
         : basePermissions;
+      if (permissions.permissionMode !== 'readOnly' && effectiveCwd) {
+        const path = realpathSync(effectiveCwd);
+        const unrestricted = permissions.permissionMode === 'dangerFullAccess';
+        for (const other of this.repositoryWriters.values()) {
+          if (other === active || !other.writer) continue;
+          // A delegated child runs while its ancestors await the handoff.
+          let ancestor = parent;
+          while (ancestor && ancestor !== other) {
+            ancestor = [...this.active.values()].find(
+              (entry) => entry.task.id === ancestor?.task.parentTaskId,
+            );
+          }
+          if (ancestor === other) continue;
+          const root = other.writer.path;
+          if (
+            unrestricted ||
+            other.writer.unrestricted ||
+            path === root ||
+            path.startsWith(root + sep) ||
+            root.startsWith(path + sep)
+          )
+            throw new Error(
+              `Repository write conflict with @${other.agent.alias}. Stop that task or use read-only permissions, then retry.`,
+            );
+        }
+        active.writer = { path, unrestricted };
+        this.repositoryWriters.set(task.id, active);
+      }
+      task.permissionCeiling = permissions;
+      await this.sessions.saveTask(sessionId, task);
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
@@ -439,6 +633,7 @@ export class Orchestration {
       controller.signal.throwIfAborted();
       // Persist the checkpoint even if streaming produces no events.
       await this.sessions.saveTask(sessionId, task);
+      await this.hooks.turnStarted?.(sessionId, agent);
       const iterator = adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
       try {
         for (;;) {
@@ -477,7 +672,17 @@ export class Orchestration {
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
       if (!controller.signal.aborted) controller.abort(new Error('Parent task finished'));
       this.hooks.finish?.(sessionId, agent);
-      if (task.status !== 'completed') void active.stop?.().catch(() => {});
+      if (task.status !== 'completed' && active.writer && active.stop) {
+        try {
+          await active.stop();
+          this.repositoryWriters.delete(task.id);
+        } catch {
+          task.error = `${task.error ?? 'Task stopped'}. Provider interruption is unconfirmed; stop the account provider and reload Orpheus before further writes.`;
+        }
+      } else {
+        if (task.status !== 'completed') void active.stop?.().catch(() => {});
+        this.repositoryWriters.delete(task.id);
+      }
       task.partialResult = fullText;
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';

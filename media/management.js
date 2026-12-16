@@ -574,9 +574,17 @@
     return 'Not yet connected';
   }
 
+  byId('setting-defaultPromptSubmitMode').addEventListener('change', () =>
+    vscode.postMessage({
+      type: 'updateSetting',
+      key: 'defaultPromptSubmitMode',
+      value: byId('setting-defaultPromptSubmitMode').value,
+    }),
+  );
   function renderSettingsTab() {
     const values = currentState.settingsValues;
     if (values) {
+      byId('setting-defaultPromptSubmitMode').value = values.defaultPromptSubmitMode || 'queue';
       byId('setting-delegationEnabled').checked = Boolean(values.delegationEnabled);
       byId('setting-mcpDelegationEnabled').checked = Boolean(values.mcpDelegationEnabled);
     }

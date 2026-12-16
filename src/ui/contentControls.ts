@@ -1,6 +1,18 @@
 export function iconButton(
   action: string,
-  icon: 'copy' | 'done' | 'rename' | 'delete' = 'copy',
+  icon:
+    | 'copy'
+    | 'done'
+    | 'rename'
+    | 'delete'
+    | 'pause'
+    | 'resume'
+    | 'up'
+    | 'down'
+    | 'retry'
+    | 'steer'
+    | 'more'
+    | 'grip' = 'copy',
 ): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
@@ -14,7 +26,19 @@ export function iconButton(
 
 export function setButtonIcon(
   button: HTMLButtonElement,
-  icon: 'copy' | 'done' | 'rename' | 'delete',
+  icon:
+    | 'copy'
+    | 'done'
+    | 'rename'
+    | 'delete'
+    | 'pause'
+    | 'resume'
+    | 'up'
+    | 'down'
+    | 'retry'
+    | 'steer'
+    | 'more'
+    | 'grip',
 ): void {
   const glyph = document.createElement('span');
   glyph.className = `content-icon icon-${icon}`;

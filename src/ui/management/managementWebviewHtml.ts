@@ -123,6 +123,7 @@ export function renderManagementHtml({
     <div class="info-line">User-level only: a workspace or folder (including an untrusted repository) cannot override this setting.</div>
     <label><input type="checkbox" id="setting-mcpDelegationEnabled" /> Use an experimental local MCP server for delegation instead of dynamic tools</label>
     <div class="info-line">Off by default. A connected account picks up a change here the next time it reconnects, not immediately.</div>
+    <label>Default prompt behavior <select id="setting-defaultPromptSubmitMode"><option value="queue">Queue</option><option value="steer">Steer active turn</option></select></label>
     <h3>Collaboration mechanism by account</h3>
     <div id="settings-accounts-empty" class="empty-state" hidden>
       <p>No accounts connected yet.</p>

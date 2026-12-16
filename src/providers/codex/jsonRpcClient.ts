@@ -2,6 +2,14 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
 
+export class JsonRpcError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(`Codex app-server error ${code}: ${message}`);
+    this.code = code;
+  }
+}
+
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
   id: number;
@@ -36,6 +44,7 @@ export interface ServerRequest {
 type IncomingMessage = JsonRpcSuccess | JsonRpcFailure | JsonRpcNotification | ServerRequest;
 
 interface PendingRequest {
+  steeringText?: string;
   timer?: ReturnType<typeof setTimeout>;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
@@ -97,10 +106,27 @@ export class JsonRpcClient extends EventEmitter {
       if (!pending) return;
       this.pending.delete(message.id);
       if (pending.timer) clearTimeout(pending.timer);
+      if (pending.steeringText !== undefined) {
+        const trace =
+          'error' in message
+            ? {
+                id: message.id,
+                error: {
+                  code: message.error.code,
+                  message: message.error.message
+                    .split(pending.steeringText)
+                    .join('[redacted]')
+                    .slice(0, 500),
+                },
+              }
+            : {
+                id: message.id,
+                result: { turnId: (message.result as { turnId?: string } | null)?.turnId },
+              };
+        this.emit('steeringRpc', { direction: 'response', ...trace });
+      }
       if ('error' in message) {
-        pending.reject(
-          new Error(`Codex app-server error ${message.error.code}: ${message.error.message}`),
-        );
+        pending.reject(new JsonRpcError(message.error.code, message.error.message));
       } else {
         pending.resolve(message.result);
       }
@@ -126,6 +152,29 @@ export class JsonRpcClient extends EventEmitter {
           this.rejectAllPending(new Error(`Codex protocol request timed out: ${method}`));
           this.child?.kill();
         }, this.requestTimeoutMs);
+      if (method === 'turn/steer') {
+        const input = params as {
+          threadId: string;
+          expectedTurnId: string;
+          input: { type: string; text?: string; text_elements?: unknown[] }[];
+        };
+        pending.steeringText = input.input?.find((item) => item.type === 'text')?.text ?? '';
+        this.emit('steeringRpc', {
+          direction: 'request',
+          jsonrpc: '2.0',
+          id,
+          method,
+          params: {
+            threadId: input.threadId,
+            expectedTurnId: input.expectedTurnId,
+            input: input.input?.map((item) => ({
+              type: item.type,
+              text: '[redacted]',
+              text_elements: item.text_elements,
+            })),
+          },
+        });
+      }
       this.pending.set(id, pending);
       this.child!.stdin.write(`${JSON.stringify(payload)}\n`, (err) => {
         if (err) {

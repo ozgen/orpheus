@@ -187,3 +187,170 @@ test('setContextUsage persists per agent, independent of other agents, and can d
     assert.equal(session?.contextUsage?.['agent-2'].totalTokens, 100);
   });
 });
+
+test('queue claims exclude conflicting tasks, persist ordering and pause after recovery', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('queue');
+    const task = (id: string) => ({
+      id,
+      agentId: 'agent',
+      description: id,
+      status: 'queued' as const,
+      startedAt: 'same timestamp',
+      partialResult: '',
+    });
+    await store.enqueue('queue', task('first'));
+    await store.enqueue('queue', task('second'));
+    await store.manageQueue('queue', 'agent', 'reorder', ['second', 'first']);
+    const claims = await Promise.all([
+      store.claimNextQueuedTask('queue', 'agent'),
+      store.claimNextQueuedTask('queue', 'agent'),
+    ]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.equal(claims.find(Boolean)?.id, 'second');
+    await assert.rejects(
+      () => store.reserveTask('queue', { ...task('other'), status: 'running' }),
+      /reserved task/,
+    );
+    await assert.rejects(
+      () => store.manageQueue('queue', 'agent', 'edit', ['second'], 'changed'),
+      /editable/,
+    );
+    const reopened = new SessionStore(storage);
+    await reopened.recoverInterruptedTasks();
+    assert.equal((await reopened.getTask('queue', 'second'))?.status, 'interrupted');
+    assert.equal((await reopened.getTask('queue', 'first'))?.status, 'queued');
+    assert.equal(await reopened.claimNextQueuedTask('queue', 'agent'), undefined);
+    await reopened.setQueuePaused('queue', 'agent', false);
+    assert.equal((await reopened.claimNextQueuedTask('queue', 'agent'))?.id, 'first');
+  });
+});
+
+test('reordering persists pending-only dispatch order without changing terminal tasks', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    for (const id of ['one', 'two', 'three'])
+      await sessions.enqueue('s', {
+        id,
+        agentId: 'a',
+        description: id,
+        status: 'queued',
+        startedAt: 'same timestamp',
+        partialResult: '',
+      });
+    await sessions.manageQueue('s', 'a', 'remove', ['two']);
+    await assert.rejects(
+      () => sessions.manageQueue('s', 'a', 'reorder', ['two', 'one', 'three']),
+      /editable/,
+    );
+    await sessions.manageQueue('s', 'a', 'reorder', ['three', 'one']);
+    const reopened = new SessionStore(storage);
+    assert.equal((await reopened.getTask('s', 'two'))?.status, 'cancelled');
+    const first = (await reopened.claimNextQueuedTask('s', 'a'))!;
+    assert.equal(first.id, 'three');
+    await assert.rejects(
+      () => reopened.manageQueue('s', 'a', 'edit', [first.id], 'late edit'),
+      /editable/,
+    );
+    await reopened.finishTask('s', { ...first, status: 'completed', finishedAt: '2026-12-15' });
+    assert.equal((await reopened.claimNextQueuedTask('s', 'a'))?.id, 'one');
+    assert.equal((await reopened.getTask('s', 'three'))?.status, 'completed');
+  });
+});
+
+test('crash recovery retains uncertain pending steering without replay', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    await sessions.saveTask('s', {
+      id: 'active',
+      agentId: 'a',
+      description: 'Original',
+      status: 'running',
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    await sessions.enqueue('s', {
+      id: 'q',
+      agentId: 'a',
+      description: 'Correction',
+      status: 'queued',
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    await sessions.reserveQueuedSteering('s', 'a', 'q', 'active', 'turn');
+    await assert.rejects(
+      () => sessions.manageQueue('s', 'a', 'edit', ['q'], 'replace'),
+      /editable/,
+    );
+    const restarted = new SessionStore(storage);
+    await restarted.recoverInterruptedTasks();
+    const task = (await restarted.getTask('s', 'q'))!;
+    assert.equal(task.steering?.state, 'uncertain');
+    assert.equal(task.description, 'Correction');
+    await restarted.setQueuePaused('s', 'a', false);
+    assert.equal(await restarted.claimNextQueuedTask('s', 'a'), undefined);
+  });
+});
+
+test('recovery does not pause idle agents for completed or already acknowledged interrupted history', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('queue');
+    await store.enqueue('queue', {
+      id: 'old',
+      agentId: 'idle',
+      description: 'done',
+      status: 'queued',
+      partialResult: '',
+      startedAt: '2026-12-16',
+    });
+    const old = (await store.claimNextQueuedTask('queue', 'idle'))!;
+    await store.finishTask('queue', { ...old, status: 'completed' });
+    await store.saveTask('queue', { ...old, id: 'interrupted', status: 'interrupted' });
+    await store.setQueuePaused('queue', 'idle', false);
+    const restarted = new SessionStore(storage);
+    await restarted.recoverInterruptedTasks();
+    assert.equal((await restarted.get('queue'))?.queuePaused?.idle, false);
+    await restarted.enqueue('queue', { ...old, id: 'new', status: 'queued' });
+    assert.equal((await restarted.claimNextQueuedTask('queue', 'idle'))?.id, 'new');
+    await restarted.setQueuePaused('queue', 'idle', true);
+    await restarted.recoverInterruptedTasks();
+    assert.equal((await restarted.get('queue'))?.queuePaused?.idle, true);
+  });
+});
+
+test('Run now claims only the selected paused item atomically and excludes steering or competing dispatch', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('queue');
+    for (const id of ['one', 'two', 'held'])
+      await store.enqueue('queue', {
+        id,
+        agentId: 'agent',
+        description: id,
+        status: 'queued',
+        partialResult: '',
+        startedAt: '2026-12-16',
+      });
+    await store.setQueuePaused('queue', 'agent', true);
+    assert.equal(await store.claimNextQueuedTask('queue', 'agent'), undefined);
+    const results = await Promise.all([
+      store.claimNextQueuedTask('queue', 'agent', 'two'),
+      store.claimNextQueuedTask('queue', 'agent', 'one'),
+    ]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal(results[0]?.id, 'two');
+    assert.equal((await store.getTask('queue', 'one'))?.status, 'queued');
+    assert.equal((await store.get('queue'))?.queuePaused?.agent, true);
+    await store.finishTask('queue', { ...results[0]!, status: 'completed' });
+    const held = (await store.getTask('queue', 'held'))!;
+    await store.saveTask('queue', {
+      ...held,
+      steering: { state: 'pending', taskId: 'active', turnId: 'turn' },
+    });
+    assert.equal(await store.claimNextQueuedTask('queue', 'agent', 'held'), undefined);
+  });
+});

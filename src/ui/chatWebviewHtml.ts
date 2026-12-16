@@ -46,13 +46,11 @@ export function renderChatHtml({
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>
+      <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>
-      <div id="context-bar" hidden>
-        <button id="context-usage" class="quiet" aria-label="Context usage for the selected agent"></button>
-        <button id="compact-context" class="quiet" title="Compact context" aria-label="Compact context">Compact</button>
-      </div>
-      <textarea id="prompt" rows="1" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
+
+      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>
         <button id="permissions" class="quiet permissions-button" title="Permissions for the selected agent" aria-label="Configure permissions for this conversation">
@@ -61,9 +59,16 @@ export function renderChatHtml({
         </button>
         <button id="model" class="quiet" title="Select model">Model</button>
         <button id="reasoning" class="quiet" title="Select reasoning effort">Reasoning</button>
-        <span class="spacer"></span>
+      <select id="submit-mode" hidden aria-label="Submission behavior"><option value="queue">Queue</option><option value="steer">Steer active turn</option></select>
+      <div id="context-bar" hidden>
+        <button id="context-usage" class="quiet" aria-label="Context usage for the selected agent"></button>
+        <button id="compact-context" class="quiet" title="Compact context" aria-label="Compact context">Compact</button>
+      </div>
+        <span id="agent-status" class="sr-only" role="status"></span>
+        <span id="composer-actions">
         <button id="send" title="Send message (Enter)" aria-label="Send message">↑</button>
         <button id="stop" title="Stop response" aria-label="Stop response" hidden>■</button>
+        </span>
       </div>
     </div>
     <span id="clipboard-status" class="sr-only" role="status" aria-live="polite"></span>

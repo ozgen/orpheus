@@ -64,13 +64,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private sessionId: string;
   private busy = false;
+  private pendingSubmissions = 0;
+  private readonly sessionCreation = new Map<string, Promise<void>>();
   private cancellationRequested = false;
   private streamState: ChatRenderState | undefined;
   private activeAlias: string | undefined;
+  private executionSessionId: string | undefined;
+  private readonly queueWorkers = new Map<string, { sessionId: string; agentId: string }>();
   private readonly workspaceState: vscode.Memento;
   private view: vscode.WebviewView | undefined;
   private readonly approvalRegistry = new ApprovalRegistry();
   private renderView: 'chat' | 'history' = 'chat';
+  private readonly queueDrains = new Map<string, { sessionId: string; agentId: string }>();
   private readonly composerSelections = new Map<string, string>();
 
   constructor(
@@ -83,6 +88,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     workspaceState: vscode.Memento,
     ready: Promise<void> = Promise.resolve(),
     onAgentChange: () => Promise<void> = async () => {},
+    private readonly log: (message: string) => void = () => {},
   ) {
     this.onAgentChange = onAgentChange;
     this.ready = ready;
@@ -123,6 +129,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.onDidDispose(() => {
       this.view = undefined;
+      for (const identity of [...this.queueDrains.values(), ...this.queueWorkers.values()])
+        void this.sessions
+          .setQueuePaused(identity.sessionId, identity.agentId, true)
+          .catch(() => {});
+      this.queueDrains.clear();
       this.approvalRegistry.rejectAll();
     });
     webviewView.webview.onDidReceiveMessage((message: WebviewMessage) => {
@@ -229,15 +240,110 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.postState();
         return;
       case 'submitPrompt':
+        this.log(
+          `[submit] session=${message.sessionId ?? this.sessionId} agent=${message.agentId ?? message.agentAlias} mode=${message.mode ?? 'queue'} task=${message.taskId ?? 'none'} turn=${message.turnId ?? 'none'}`,
+        );
         if (
           typeof message.agentAlias !== 'string' ||
           typeof message.text !== 'string' ||
           !message.text.trim()
         )
           return;
-        await this.submitPrompt(message.agentAlias, message.text);
+        await this.submitPrompt(message.agentAlias, message.text, message);
         return;
+      case 'queueAction': {
+        if (message.sessionId !== this.sessionId || !(await this.agents.get(message.agentId)))
+          throw new Error('Queue identity is no longer available');
+        this.log(
+          `[queue-action] session=${message.sessionId} agent=${message.agentId} action=${message.action} task=${message.taskId ?? 'none'} turn=${message.turnId ?? 'none'}`,
+        );
+        if (message.action === 'run') {
+          if (
+            !vscode.workspace.isTrusted ||
+            message.ids?.length !== 1 ||
+            typeof message.ids[0] !== 'string' ||
+            !message.ids[0].trim()
+          )
+            throw new Error('Select one queued prompt in a trusted workspace');
+          const key = `${message.sessionId}:${message.agentId}`;
+          if (
+            this.queueWorkers.has(key) ||
+            this.orchestration.isActive(message.sessionId, message.agentId)
+          )
+            throw new Error(
+              'This agent is executing or dispatching a turn. Move this prompt to the front instead.',
+            );
+          this.queueWorkers.set(key, { sessionId: message.sessionId, agentId: message.agentId });
+          await this.runQueue(message.sessionId, message.agentId, message.ids[0]);
+          return;
+        }
+        if (message.action === 'steer') {
+          this.log(
+            `[steer-route] session=${message.sessionId} agent=${message.agentId} queued=${message.ids?.[0] ?? 'none'} requestedTask=${message.taskId ?? 'none'} actualTask=${this.orchestration.activeTaskId(message.sessionId, message.agentId) ?? 'none'} requestedTurn=${message.turnId ?? 'none'} actualTurn=${this.orchestration.activeTurnId(message.sessionId, message.agentId) ?? 'none'} thread=${(await this.sessions.getThreadRef(message.sessionId, message.agentId)) ?? 'none'}`,
+          );
+          if (
+            !vscode.workspace.isTrusted ||
+            !message.taskId ||
+            !message.turnId ||
+            message.ids?.length !== 1
+          )
+            throw new Error('An active trusted turn is required');
+          const pending = this.orchestration.steerQueued(
+            message.sessionId,
+            message.agentId,
+            message.ids[0],
+            message.taskId,
+            message.turnId,
+          );
+          void pending.catch(() => {});
+          await this.postState();
+          try {
+            await pending;
+          } catch (error) {
+            const item = await this.sessions.getTask(message.sessionId, message.ids[0]);
+            if (item?.status === 'queued' && !item.steering)
+              this.scheduleQueue(message.sessionId, message.agentId);
+            throw error;
+          } finally {
+            await this.postState();
+          }
+          return;
+        }
+        if (message.action === 'pause' || message.action === 'resume') {
+          await this.sessions.setQueuePaused(
+            message.sessionId,
+            message.agentId,
+            message.action === 'pause',
+          );
+          if (message.action === 'resume') this.scheduleQueue(message.sessionId, message.agentId);
+        } else {
+          const text = message.text;
+          if (message.action === 'edit' && typeof text !== 'string')
+            throw new Error('Queued prompt text is required');
+          await this.sessions.manageQueue(
+            message.sessionId,
+            message.agentId,
+            message.action,
+            message.ids ?? [],
+            text,
+          );
+        }
+        await this.postState();
+        return;
+      }
       case 'cancel':
+        if (
+          message.sessionId &&
+          (message.sessionId !== this.sessionId ||
+            !message.agentId ||
+            this.orchestration.activeTaskId(message.sessionId, message.agentId) !== message.taskId)
+        )
+          throw new Error('The task to stop changed');
+        if (
+          message.agentId &&
+          (await this.agents.get(message.agentId))?.alias !== message.agentAlias
+        )
+          throw new Error('The agent to stop changed');
         await this.cancel(message.agentAlias);
         return;
       case 'retryTask':
@@ -247,6 +353,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'composerAgentSelected':
         if (typeof message.agentAlias === 'string')
           this.composerSelections.set(this.sessionId, message.agentAlias);
+        await this.postState();
         return;
       case 'requestSignIn':
         await vscode.commands.executeCommand('orpheus.signIn');
@@ -338,6 +445,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           }),
         )
       : undefined;
+    const composerAgent = agents.find(
+      (a) => a.alias === (this.composerSelections.get(this.sessionId) ?? agents[0]?.alias),
+    );
+    if (composerAgent && session?.queuePaused?.[composerAgent.id])
+      warnings.push(
+        `@${composerAgent.alias}'s queue is paused. Prompts are saved. Resume the queue or choose Run now for one prompt.`,
+      );
     return {
       accounts: accounts.map((a) => ({
         id: a.id,
@@ -357,10 +471,58 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           permissionsOverridden: !!session?.agentPermissions?.[a.id],
         })),
       warning: [...new Set(warnings)].join(' '),
-      busy: this.busy,
-      activeAlias: this.activeAlias,
+      busy:
+        !!composerAgent &&
+        (this.orchestration.isActive(this.sessionId, composerAgent.id) ||
+          this.queueWorkers.has(`${this.sessionId}:${composerAgent.id}`) ||
+          (this.busy &&
+            this.executionSessionId === this.sessionId &&
+            this.activeAlias === composerAgent.alias)),
+      agentExecution: Object.fromEntries(
+        agents.flatMap((agent) => {
+          const taskId = this.orchestration.activeTaskId(this.sessionId, agent.id);
+          return taskId
+            ? [
+                [
+                  agent.id,
+                  {
+                    taskId,
+                    turnId: this.orchestration.activeTurnId(this.sessionId, agent.id),
+                    canSteer: this.orchestration.canSteer(this.sessionId, agent.id),
+                  },
+                ],
+              ]
+            : [];
+        }),
+      ),
+      activeAgentId: composerAgent?.id,
+      activeAlias: composerAgent?.alias,
       history: session?.history ?? [],
       tasks: session?.tasks,
+      queuePaused: session?.queuePaused,
+      defaultSubmitMode:
+        vscode.workspace
+          .getConfiguration?.('orpheus')
+          ?.get<'queue' | 'steer'>('defaultPromptSubmitMode', 'queue') ?? 'queue',
+      activeTaskId: this.orchestration.activeTaskId(
+        this.sessionId,
+        agents.find((a) => a.alias === this.composerSelections.get(this.sessionId))?.id ??
+          agents[0]?.id ??
+          '',
+      ),
+      canSteer:
+        this.orchestration.canSteer?.(
+          this.sessionId,
+          agents.find((a) => a.alias === this.composerSelections.get(this.sessionId))?.id ??
+            agents[0]?.id ??
+            '',
+        ) ?? false,
+      activeTurnId: this.orchestration.activeTurnId?.(
+        this.sessionId,
+        agents.find((a) => a.alias === this.composerSelections.get(this.sessionId))?.id ??
+          agents[0]?.id ??
+          '',
+      ),
       contextUsage,
       sessionId: this.sessionId,
       workspacePath: session?.workspacePath ?? undefined,
@@ -382,7 +544,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const base = await this.buildBaseState();
     this.post({
       type: 'state',
-      state: { ...base, streaming: this.streamState?.streaming, ...partial },
+      state: {
+        ...base,
+        streaming:
+          this.executionSessionId === this.sessionId ? this.streamState?.streaming : undefined,
+        ...partial,
+      },
     });
   }
 
@@ -395,17 +562,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     void this.view?.webview.postMessage(message);
   }
 
-  private async ensureSession(): Promise<void> {
-    await this.ready;
-    const existing = await this.sessions.get(this.sessionId);
-    if (!existing) await this.sessions.create(this.sessionId);
+  private async ensureSession(id = this.sessionId): Promise<void> {
+    const existing = this.sessionCreation.get(id);
+    if (existing) return existing;
+    const pending = (async () => {
+      await this.ready;
+      if (!(await this.sessions.get(id))) await this.sessions.create(id);
+    })();
+    this.sessionCreation.set(id, pending);
+    try {
+      await pending;
+    } finally {
+      this.sessionCreation.delete(id);
+    }
   }
 
   // No workspace means general conversation; never substitute an unrelated process cwd.
-  private async resolveWorkspace(): Promise<ResolvedWorkspace | { error: string }> {
+  private async resolveWorkspace(
+    sessionId = this.sessionId,
+  ): Promise<ResolvedWorkspace | { error: string }> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const folderInfos = folders.map((f) => ({ fsPath: f.uri.fsPath, name: f.name }));
-    const session = await this.sessions.get(this.sessionId);
+    const session = await this.sessions.get(sessionId);
 
     if (session?.workspacePath === null)
       return { cwd: undefined, label: describeWorkspace(undefined, folderInfos) };
@@ -428,7 +606,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const root = findGitRoot(folders[0].uri.fsPath, existsSync) ?? folders[0].uri.fsPath;
       const error = this.workspaceError(root);
       if (error) return { error };
-      await this.sessions.setWorkspacePath(this.sessionId, root);
+      await this.sessions.setWorkspacePath(sessionId, root);
       return { cwd: root, label: describeWorkspace(root, folderInfos) };
     }
 
@@ -440,7 +618,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.ensureSession();
     const error = this.workspaceError(root);
     if (error) return { error };
-    await this.sessions.setWorkspacePath(this.sessionId, root);
+    await this.sessions.setWorkspacePath(sessionId, root);
     return { cwd: root, label: describeWorkspace(root, folderInfos) };
   }
 
@@ -457,7 +635,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async selectWorkspace(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.queueWorkers.size) return;
     const mode = await vscode.window.showQuickPick(
       [
         { label: 'Use a workspace', mode: 'workspace' },
@@ -465,7 +643,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ],
       { placeHolder: 'Choose conversation context' },
     );
-    if (!mode || this.busy) return;
+    if (!mode || this.busy || this.queueWorkers.size) return;
     if (mode.mode === 'conversation') {
       await this.ensureSession();
       await this.sessions.setWorkspacePath(this.sessionId, null);
@@ -488,7 +666,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
       if (picked) root = findGitRoot(picked.uri.fsPath, existsSync) ?? picked.uri.fsPath;
     }
-    if (!root || this.busy) return;
+    if (!root || this.busy || this.queueWorkers.size) return;
     const error = this.workspaceError(root);
     if (error) {
       await this.postError(error);
@@ -499,56 +677,125 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
-  private async submitPrompt(agentAlias: string, text: string): Promise<void> {
-    if (this.busy) return;
+  private scheduleQueue(sessionId: string, agentId: string): Promise<void> {
+    this.queueDrains.set(`${sessionId}:${agentId}`, { sessionId, agentId });
+    return this.pumpQueue().catch((error) => this.postError(String(error)));
+  }
+
+  private async pumpQueue(): Promise<void> {
+    const workers: Promise<void>[] = [];
+    for (const [key, context] of this.queueDrains) {
+      if (this.queueWorkers.has(key)) continue;
+      this.queueDrains.delete(key);
+      this.queueWorkers.set(key, context);
+      const worker = this.runQueue(context.sessionId, context.agentId);
+      workers.push(worker);
+    }
+    await Promise.all(workers);
+    if (workers.length && this.queueDrains.size) await this.pumpQueue();
+  }
+
+  private async runQueue(sessionId: string, agentId: string, taskId?: string): Promise<void> {
+    let errorMessage: string | undefined;
+    try {
+      for await (const event of this.orchestration.drainQueue(
+        sessionId,
+        agentId,
+        () => !!this.view,
+        taskId,
+      )) {
+        if (event.type === 'error') errorMessage = event.message;
+        await this.postState({ error: errorMessage });
+      }
+    } catch (error) {
+      errorMessage = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.queueWorkers.delete(`${sessionId}:${agentId}`);
+      await this.postState({ error: errorMessage });
+    }
+  }
+
+  private async submitPrompt(
+    agentAlias: string,
+    text: string,
+    message?: Extract<WebviewMessage, { type: 'submitPrompt' }>,
+  ): Promise<void> {
     if (text.trim() === '/compact') {
+      if (this.pendingSubmissions) {
+        await this.postError('A prompt is being saved; try compaction after execution');
+        return;
+      }
       await this.compactAgent(agentAlias);
       return;
     }
-    if (!vscode.workspace.isTrusted) {
-      await this.postError('Trust this workspace before running Codex');
-      return;
-    }
-    this.busy = true;
-    this.cancellationRequested = false;
-    const mentioned = text.match(/^@([^\s]+)\s+([\s\S]+)$/);
-    if (mentioned) {
-      agentAlias = mentioned[1];
-      text = mentioned[2];
-    }
-    this.activeAlias = agentAlias;
+    this.pendingSubmissions++;
     try {
-      await this.ensureSession();
-      let state = await this.buildBaseState();
-      this.streamState = state;
-      for await (const event of this.orchestration.handlePrompt(this.sessionId, agentAlias, text)) {
-        state = { ...(await this.buildBaseState()), streaming: state.streaming };
-        state = applyStreamEvent(state, agentAlias, event);
-        this.streamState = state;
-        this.post({ type: 'state', state });
+      if (!vscode.workspace.isTrusted) {
+        await this.postError('Trust this workspace before running Codex');
+        return;
       }
-    } catch (err) {
-      this.busy = false;
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
-      return;
+      await this.ensureSession();
+      const sessionId = message?.sessionId ?? this.sessionId;
+      if (sessionId !== this.sessionId) throw new Error('Conversation changed; draft retained');
+      const mentioned = text.match(/^@([^\s]+)\s+([\s\S]+)$/);
+      if (mentioned) {
+        agentAlias = mentioned[1];
+        text = mentioned[2];
+      }
+      const agent = message?.agentId
+        ? await this.agents.get(message.agentId)
+        : await this.agents.resolve(agentAlias);
+      if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      const steering = message?.mode === 'steer';
+      if (steering) {
+        this.log(
+          `[steer-route] session=${sessionId} agent=${agent.id} requestedTask=${message?.taskId ?? 'none'} actualTask=${this.orchestration.activeTaskId(sessionId, agent.id) ?? 'none'} requestedTurn=${message?.turnId ?? 'none'} actualTurn=${this.orchestration.activeTurnId(sessionId, agent.id) ?? 'none'} thread=${(await this.sessions.getThreadRef(sessionId, agent.id)) ?? 'none'}`,
+        );
+        if (!message.taskId || !message.turnId)
+          throw new Error(
+            'The native turn is not ready to steer. Wait for the selected agent to start, then try again.',
+          );
+        await this.orchestration.steer(sessionId, agent.id, message.taskId, message.turnId, text);
+      } else await this.orchestration.enqueue(sessionId, agent.id, text);
+      if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });
+      await this.postState();
+      if (!steering) {
+        const session = await this.sessions.get(sessionId);
+        const paused = session?.queuePaused?.[agent.id];
+        this.log(
+          `[dispatch] session=${sessionId} agent=${agent.id} paused=${!!paused} active=${this.orchestration.isActive(sessionId, agent.id)} connected=${this.codexAdapters.isConnected(agent.accountId)}`,
+        );
+        if (paused) {
+          await this.postState({
+            warning: `@${agent.alias}'s queue is paused. Your prompt is saved. Resume the queue or choose Run now for one prompt.`,
+          });
+          return;
+        }
+        const draining = this.scheduleQueue(sessionId, agent.id);
+        if (!message?.requestId) await draining;
+      }
     } finally {
-      this.busy = false;
-      this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
+      this.pendingSubmissions--;
     }
   }
 
   // Compacts only this agent's provider thread; Orpheus's own history/task list are untouched.
   private async compactAgent(agentAlias: string): Promise<void> {
+    const sessionId = this.sessionId;
+    const agent = await this.agents.resolve(agentAlias);
+    if (this.busy || this.queueWorkers.has(`${sessionId}:${agent.id}`)) {
+      await this.postError('Cannot compact while execution is active');
+      return;
+    }
     this.busy = true;
+    this.executionSessionId = sessionId;
     this.activeAlias = agentAlias;
     let warning: string | undefined;
     let error: string | undefined;
     try {
-      await this.ensureSession();
+      await this.ensureSession(sessionId);
       await this.postState();
-      await this.orchestration.compact(this.sessionId, agentAlias);
+      await this.orchestration.compact(sessionId, agentAlias);
       warning = `Context compacted for @${agentAlias}.`;
     } catch (err) {
       error = (err as Error).message;
@@ -556,16 +803,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.busy = false;
       this.activeAlias = undefined;
       await this.postState({ warning, error });
+      void this.pumpQueue();
     }
   }
 
   private async cancel(agentAlias: string): Promise<void> {
-    if (!this.busy || agentAlias !== this.activeAlias) return;
+    if (!this.orchestration.isAliasActive(this.sessionId, agentAlias)) return;
     try {
-      this.cancellationRequested = true;
       if (this.orchestration.isAliasActive(this.sessionId, agentAlias))
         await this.orchestration.cancel(this.sessionId, agentAlias);
-      this.approvalRegistry.rejectAll((approval) => approval.sessionId === this.sessionId);
+      const agent = await this.agents.resolve(agentAlias);
+      this.approvalRegistry.rejectAll(
+        (approval) => approval.sessionId === this.sessionId && approval.agentId === agent.id,
+      );
       await this.postState();
     } catch (err) {
       await this.postError((err as Error).message);
@@ -588,6 +838,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.busy = true;
     this.cancellationRequested = false;
     this.activeAlias = agentAlias;
+    this.executionSessionId = sessionId;
     try {
       let state = await this.buildBaseState();
       this.streamState = state;
@@ -606,6 +857,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.activeAlias = undefined;
       await this.postState({ error: this.streamState?.error });
       this.streamState = undefined;
+      void this.pumpQueue();
     }
   }
 
@@ -756,8 +1008,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   async prepareWorkspace(sessionId: string): Promise<string | undefined> {
-    if (sessionId !== this.sessionId) throw new Error('Execution session is no longer active');
-    const workspace = await this.resolveWorkspace();
+    const workspace = await this.resolveWorkspace(sessionId);
     if ('error' in workspace) throw new Error(workspace.error);
     return workspace.cwd;
   }
@@ -782,7 +1033,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async configurePermissions(alias: string): Promise<void> {
-    if (this.busy) return;
+    if (this.orchestration.isAliasActive(this.sessionId, alias) || this.busy) return;
     if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required');
     const sessionId = this.sessionId;
     const agent = await this.agents.resolve(alias);
@@ -859,7 +1110,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (!policy) return;
       settings = { ...current, approvalPolicy: policy.value };
     }
-    if (this.busy || sessionId !== this.sessionId || !vscode.workspace.isTrusted) return;
+    if (
+      this.busy ||
+      this.orchestration.isAliasActive(sessionId, alias) ||
+      sessionId !== this.sessionId ||
+      !vscode.workspace.isTrusted
+    )
+      return;
     const latestSession = await this.sessions.get(sessionId);
     if (latestSession?.workspacePath !== session?.workspacePath) return;
     const latestAgent = await this.agents.get(agent.id);
@@ -875,7 +1132,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async configureModel(alias: string, control: 'model' | 'reasoning'): Promise<void> {
-    if (this.busy) return;
+    if (this.orchestration.isAliasActive(this.sessionId, alias) || this.busy) return;
     try {
       const agent = await this.agents.resolve(alias);
       const adapter = await this.codexAdapters.ensureConnected(agent.accountId);
@@ -894,12 +1151,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             placeHolder: 'Select a model (catalog availability does not guarantee account access)',
           },
         );
-        if (!picked || this.busy) return;
-        await this.agents.updateModel(agent.id, picked.model, undefined);
+        if (!picked || this.busy || this.orchestration.isAliasActive(this.sessionId, alias)) return;
+        if (picked.model !== agent.model)
+          await this.agents.updateModel(agent.id, picked.model, undefined);
       } else {
-        const model = models.find((model) => model.model === agent.model);
+        const model = models.find((model) =>
+          agent.model ? model.model === agent.model : model.isDefault,
+        );
         if (!model) {
-          await this.postError('Select a model before selecting reasoning effort');
+          await this.postError(
+            'The provider did not report reasoning options for this model. Select an available model first.',
+          );
           return;
         }
         const picked = await vscode.window.showQuickPick(
@@ -913,7 +1175,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           ],
           { placeHolder: 'Select reasoning effort' },
         );
-        if (!picked || this.busy) return;
+        if (!picked || this.busy || this.orchestration.isAliasActive(this.sessionId, alias)) return;
         await this.agents.updateModel(agent.id, agent.model, picked.effort);
       }
       await this.postState();
@@ -924,7 +1186,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   async newChat(): Promise<void> {
-    if (this.busy) return;
     this.sessionId = randomUUID();
     this.renderView = 'chat';
     await this.sessions.create(this.sessionId);
@@ -933,13 +1194,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   async showHistory(): Promise<void> {
-    if (this.busy) return;
     this.renderView = 'history';
     await this.postState();
   }
 
   private async openSession(sessionId: string): Promise<void> {
-    if (this.busy) return;
     this.sessionId = sessionId;
     this.renderView = 'chat';
     await this.workspaceState.update('orpheus.activeSession', this.sessionId);
@@ -1023,6 +1282,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     toAlias: string,
     taskDescription: string,
   ): Promise<{ error?: string }> {
+    const sessionId = this.sessionId;
     if (this.busy) return { error: 'This conversation is currently busy' };
     if (!vscode.workspace.isTrusted) {
       await this.postError('Trust this workspace before running Codex');
@@ -1030,10 +1290,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     this.busy = true;
     this.cancellationRequested = false;
+    this.executionSessionId = sessionId;
     this.activeAlias = toAlias;
     try {
-      await this.ensureSession();
-      const workspace = await this.resolveWorkspace();
+      await this.ensureSession(sessionId);
+      const workspace = await this.resolveWorkspace(sessionId);
       if ('error' in workspace) throw new Error(workspace.error);
       const cwd = workspace.cwd;
 
@@ -1043,7 +1304,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       let state = await this.buildBaseState();
       this.streamState = state;
       for await (const event of this.orchestration.delegate(
-        this.sessionId,
+        sessionId,
         fromAlias,
         toAlias,
         taskDescription,
@@ -1065,6 +1326,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.activeAlias = undefined;
       await this.postState({ error: this.streamState?.error });
       this.streamState = undefined;
+      void this.pumpQueue();
     }
   }
 

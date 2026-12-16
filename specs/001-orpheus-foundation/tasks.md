@@ -172,6 +172,40 @@ implementation below; historical milestone prose does not close live checks.
 - [x] T083 Investigated automatic-compaction threshold configuration scope (not implemented, per instruction): `ThreadStartParams` has no `model_auto_compact_token_limit`-shaped field, and the only confirmed per-thread use of its generic `config` map is `permissions.*` profile entries. `model_auto_compact_token_limit[_scope]` exist only in the top-level `Config`, set via `config.toml`/`config/value/write` (account/process-scoped tools). This is the schema-visible API surface only — **not conclusively established as the only possible architectural scope**; the runtime could maintain per-thread behavior not exposed this way, which was not verified either way. Configurable thresholds remain deferred to the next increment.
 - [ ] T084 Complete live F5 acceptance: confirm the composer indicator appears/updates for a real agent across a real turn, a real `/compact`, and real automatic compaction if/when it occurs; confirm detail view never triggers compaction and the "Compact" button does; confirm telemetry is correctly invalidated after reassigning an agent to a different account or model; confirm an unsent draft survives both actions.
 
+## Persistent prompt queue and native steering (FR-015, FR-016)
+
+- [x] T085 Persist queue tasks, independent ordering and pause state; atomic conflicting-task exclusion, shared execution reservations and restart recovery without automatic dispatch.
+- [x] T086 Execute claimed tasks under their original IDs through existing validation, permissions and streaming. Preserve failed/uncertain prompts and explicit retry/resume semantics; keep dispatch serial per session/agent and identity-pinned across navigation; explicit submissions to different agents execute independently.
+- [x] T087 Add genuine expected-turn steering, success-only history, Queue/Steer settings, busy composer/draft acknowledgements and queue preview/edit/remove/reorder/pause/resume controls. Preserve manual compaction, telemetry, MCP and account isolation.
+- [ ] T088 Complete the precise queue/steering F5 checklist in DEVELOPMENT.md. Fixture tests do not establish live steering effects, real approval/cancellation behavior or crash recovery under a real provider.
+
+## Queued prompt promotion
+
+- [x] T089 Add per-item Steer now through existing native steering, immutable active-turn binding, persistent reservation, atomic success/history and explicit uncertain-outcome recovery. Cover non-head promotion, rejection, concurrent claims and restart recovery with regressions.
+- [ ] T090 Verify queued promotion in F5 with a real active SIWC turn, including provider rejection and interrupted acknowledgement. No live model inference was used for implementation verification.
+
+## Independent agent execution and composer corrections
+
+- [x] T091 Replace the global queue worker with per-session/immutable-agent workers. Retain atomic claims, original task IDs, provider threads, permissions and account quotas. Verify concurrent execution, same-agent queuing, independent cancellation and per-task streams.
+- [x] T092 Refresh steering identity on composer selection and native turn readiness; retain promotion reservations and actionable rejection without duplicate execution/history.
+- [x] T093 Place the queue outside the composer, grow multiline input, group configuration controls and keep context/Compact and Send/Stop accessible. Cover layout and draft preservation.
+- [x] T094 Exclude overlapping unrelated writers before provider submission, including unrestricted writers. Retain reservations until confirmed interruption; test cancellation acknowledgement.
+- [ ] T095 Complete the independent-agent, steering and composer F5 checks in DEVELOPMENT.md. Live steering, approvals, writer conflicts, delegation and recovery remain unverified in this increment.
+
+## F5 dispatch eligibility corrections
+
+- [x] T096 Fix recovery pausing idle agents for completed/acknowledged historical tasks. Preserve existing explicit pauses and explain blocked submissions. Avoid empty workers for paused submissions.
+- [x] T097 Add atomic per-item Run now and pending-only Move to front. Reuse normal turn execution and preserve pause, identity, security and rejection/recovery behavior.
+- [x] T098 Route composer follow-ups by the intended agent's execution snapshot, hide idle Queue/Steer controls and retain independent Stop controls. Capture redacted correlated steering RPCs and host identity diagnostics.
+- [ ] T099 Complete the live F5 correction checklist in DEVELOPMENT.md, including queued Run now/promotion, rejection and uncertain recovery. A composer steering request/response and simultaneous distinct-agent execution were captured in F5; meaningful model compliance is now verified in T102.
+
+## Streaming interaction corrections
+
+- [x] T100 Preserve picker option identity, focus, selection, menu state and composer size during streaming. Anchor configuration popover to the toolbar; verify bounds and hit targets at narrow widths.
+- [x] T101 Expose distinct Queue/Steer actions with the existing default/shortcut. Reject explicit idle/stale steering without queue fallback. Persist and label accepted steering in history; preserve running-turn configuration guards.
+- [x] T102 Verify meaningful read-only architecture-plus-security task extension in F5: RPC 10 accepted the existing turn, one labelled steering history entry was persisted under the original task, and the completed response contains architecture and security sections.
+- [ ] T103 Verify picker/menu interaction during streaming in the real F5 shell at narrow and wide widths. Automated browser checks retain selection/focus/menu state but do not establish native-shell acceptance.
+
 ## Dependencies & Execution Order
 
 Phase 1 → Phase 2 (blocking) → Phase 3 (US1) → Phase 4 (US2, depends on US1's orchestration plumbing) → Phase 5 (US3, depends on US1+US2: deferred past MVP per resolved FR-008 only insofar as it was originally cross-provider; rescoped to same-provider, so not blocked by FR-008 anymore) → Phase 6. **The real Codex transport (T014b) blocks T025/T026/T020 specifically, not the rest of Phases 2 to 5**, which proceed against the fake adapter.

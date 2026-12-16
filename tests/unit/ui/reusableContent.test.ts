@@ -301,3 +301,631 @@ test('provider file summaries stay collapsible, separate applied/pending/propose
     globalThis.document = previous;
   }
 });
+
+test('queue disclosure counts only pending prompts and routes accessible icon controls', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const task = (
+      id: string,
+      status: 'queued' | 'running' | 'dispatching' | 'failed',
+      order: number,
+    ) => ({
+      id,
+      agentId: 'a',
+      description: 'Full prompt ' + id + ' '.repeat(2) + 'long text',
+      status,
+      queueOrder: order,
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      busy: true,
+      activeAlias: 'coder',
+      tasks: [
+        task('running', 'running', 1),
+        task('pending', 'queued', 2),
+        task('dispatch', 'dispatching', 3),
+        task('failed', 'failed', 4),
+      ],
+    };
+    ui.send({ type: 'state', state });
+    assert.equal(ui.doc.getElementById('queue-items').hidden, true);
+    assert.match(ui.doc.getElementById('queue-count').textContent, /1 pending/);
+    const items = ui.doc.getElementById('queue-items');
+    assert.equal(items.children.length, 3);
+    assert.ok(!items.textContent.includes('Full prompt running'));
+    assert.ok(!items.textContent.includes('Full prompt dispatch'));
+    ui.doc.getElementById('queue-toggle').dispatch('click');
+    assert.equal(items.hidden, false);
+    assert.equal(ui.doc.getElementById('queue-toggle').attributes.get('aria-expanded'), 'true');
+    const buttons = descendants(items, (n) => n.tagName === 'button');
+    assert.ok(buttons.length > 0);
+    for (const button of buttons) {
+      assert.ok(button.title);
+      assert.equal(button.attributes.get('aria-label'), button.title);
+      assert.ok(button.className.split(' ').includes('quiet'));
+      assert.ok(button.className.split(' ').includes('icon-button'));
+    }
+    buttons.find((b) => b.title === 'Edit queued prompt')!.dispatch('click');
+    descendants(items, (n) => n.tagName === 'button' && n.textContent === 'Save')[0].dispatch(
+      'click',
+    );
+    assert.ok(
+      ui.messages.some(
+        (m) =>
+          m.type === 'queueAction' &&
+          m.sessionId === 's' &&
+          m.agentId === 'a' &&
+          m.action === 'edit',
+      ),
+    );
+    const pause = ui.doc.getElementById('queue-pause').children[0];
+    assert.equal(pause.title, 'Pause queue');
+    pause.dispatch('click');
+    assert.ok(ui.messages.some((m) => m.action === 'pause'));
+    assert.equal(ui.doc.getElementById('send').hidden, false);
+    assert.equal(ui.doc.getElementById('stop').hidden, false);
+    ui.send({ type: 'state', state: { ...state, queuePaused: { a: true } } });
+    assert.equal(ui.doc.getElementById('queue-pause').children[0].title, 'Resume queue');
+    assert.equal(ui.doc.getElementById('queue-items').hidden, false);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('queue arrows move pending IDs only and expose correct boundary states', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const task = (
+      id: string,
+      status: 'queued' | 'running' | 'cancelled' | 'completed',
+      queueOrder: number,
+    ) => ({
+      id,
+      status,
+      queueOrder,
+      agentId: 'a',
+      description: id,
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      tasks: [
+        task('active', 'running', 1),
+        task('first', 'queued', 2),
+        task('cancelled', 'cancelled', 3),
+        task('last', 'queued', 4),
+        task('done', 'completed', 5),
+      ],
+    };
+    ui.send({ type: 'state', state });
+    const items = ui.doc.getElementById('queue-items');
+    const ups = () => descendants(items, (n) => n.title === 'Move prompt up');
+    const downs = () => descendants(items, (n) => n.title === 'Move prompt down');
+    assert.deepEqual(
+      ups().map((b) => b.disabled),
+      [true, false],
+    );
+    assert.deepEqual(
+      downs().map((b) => b.disabled),
+      [false, true],
+    );
+    downs()[0].dispatch('click');
+    const moved = ui.messages.find((m) => m.action === 'reorder')!;
+    assert.deepEqual(Array.from(moved.ids as string[]), ['last', 'first']);
+    assert.equal(moved.sessionId, 's');
+    assert.equal(moved.agentId, 'a');
+    ui.send({
+      type: 'state',
+      state: { ...state, tasks: [task('last', 'queued', 2), task('first', 'queued', 4)] },
+    });
+    assert.ok(items.children[0].textContent.startsWith('@coder · last'));
+    ui.send({ type: 'state', state: { ...state, tasks: [task('only', 'queued', 2)] } });
+    assert.equal(ups()[0].disabled, true);
+    assert.equal(downs()[0].disabled, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('inline multiline editing preserves cancellation and composer draft and stops on claim', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const task = {
+      id: 'q',
+      agentId: 'a',
+      description: 'Original\nprompt',
+      status: 'queued' as const,
+      queueOrder: 1,
+      startedAt: '2026-12-15',
+      partialResult: '',
+    };
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      tasks: [task],
+    };
+    ui.send({ type: 'state', state });
+    const items = ui.doc.getElementById('queue-items');
+    const click = (label: string) =>
+      descendants(
+        items,
+        (n) => n.tagName === 'button' && (n.title === label || n.textContent === label),
+      )[0].dispatch('click');
+    const composer = ui.doc.getElementById('prompt');
+    composer.value = 'Independent composer draft';
+    click('Edit queued prompt');
+    let input = descendants(items, (n) => n.tagName === 'textarea')[0];
+    assert.equal(input.value, 'Original\nprompt');
+    input.value = 'Cancelled edits';
+    input.dispatch('input');
+    click('Cancel');
+    assert.equal(ui.messages.filter((m) => m.action === 'edit').length, 0);
+    assert.ok(items.textContent.includes('Original\nprompt'));
+    assert.equal(composer.value, 'Independent composer draft');
+    click('Edit queued prompt');
+    input = descendants(items, (n) => n.tagName === 'textarea')[0];
+    input.value = 'Replacement\nsecond line';
+    input.dispatch('input');
+    ui.send({ type: 'state', state: { ...state, warning: 'Unrelated refresh' } });
+    assert.equal(
+      descendants(items, (n) => n.tagName === 'textarea')[0].value,
+      'Replacement\nsecond line',
+    );
+    click('Save');
+    assert.equal(ui.messages.find((m) => m.action === 'edit')?.text, 'Replacement\nsecond line');
+    assert.equal(composer.value, 'Independent composer draft');
+    ui.send({
+      type: 'state',
+      state: { ...state, tasks: [{ ...task, description: 'Replacement\nsecond line' }] },
+    });
+    assert.equal(descendants(items, (n) => n.tagName === 'textarea').length, 0);
+    click('Edit queued prompt');
+    const staleSave = descendants(
+      items,
+      (n) => n.tagName === 'button' && n.textContent === 'Save',
+    )[0];
+    ui.send({ type: 'state', state: { ...state, tasks: [{ ...task, status: 'dispatching' }] } });
+    staleSave.dispatch('click');
+    assert.equal(ui.messages.filter((m) => m.action === 'edit').length, 1);
+    assert.equal(descendants(items, (n) => n.tagName === 'textarea').length, 0);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Steer now targets any queued item and is disabled without a compatible turn', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const task = (id: string, order: number) => ({
+      id,
+      agentId: 'a',
+      description: id,
+      status: 'queued' as const,
+      queueOrder: order,
+      startedAt: '2026-12-15',
+      partialResult: '',
+    });
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      tasks: [task('first', 1), task('last', 2)],
+      canSteer: true,
+      activeTaskId: 'active',
+      activeTurnId: 'turn',
+    };
+    ui.send({ type: 'state', state });
+    const items = ui.doc.getElementById('queue-items');
+    const buttons = () => descendants(items, (n) => n.title === 'Steer now');
+    assert.deepEqual(
+      buttons().map((b) => b.disabled),
+      [false, false],
+    );
+    buttons()[1].dispatch('click');
+    const message = ui.messages.find((m) => m.action === 'steer')!;
+    assert.deepEqual(Array.from(message.ids as string[]), ['last']);
+    assert.equal(message.sessionId, 's');
+    assert.equal(message.agentId, 'a');
+    assert.equal(message.taskId, 'active');
+    assert.equal(message.turnId, 'turn');
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        tasks: [
+          task('first', 1),
+          { ...task('last', 2), steering: { state: 'pending', taskId: 'active', turnId: 'turn' } },
+        ],
+      },
+    });
+    assert.ok(items.textContent.includes('Steering…'));
+    assert.equal(buttons().length, 1);
+    ui.send({ type: 'state', state: { ...state, canSteer: false } });
+    assert.ok(buttons().every((b) => b.disabled));
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        tasks: [
+          task('first', 1),
+          {
+            ...task('last', 2),
+            status: 'completed',
+            steering: { state: 'accepted', taskId: 'active', turnId: 'turn' },
+          },
+        ],
+      },
+    });
+    assert.equal(buttons().length, 1);
+    assert.match(ui.doc.getElementById('queue-count').textContent, /1 pending/);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Codex IDE modifier shortcut inverts one submission without changing the selected mode', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.send({
+      type: 'state',
+      state: {
+        sessionId: 's',
+        accounts: [],
+        agents: [{ id: 'a', alias: 'coder', accountId: 'acct', provider: 'codex' }],
+        history: [],
+        pendingApprovals: [],
+        view: 'chat',
+        busy: true,
+        activeTaskId: 'active',
+        activeTurnId: 'turn',
+      },
+    });
+    const prompt = ui.doc.getElementById('prompt'),
+      mode = ui.doc.getElementById('submit-mode');
+    const key = (metaKey: boolean, ctrlKey: boolean) =>
+      prompt.listeners.get('keydown')![0]({
+        key: 'Enter',
+        shiftKey: true,
+        metaKey,
+        ctrlKey,
+        isComposing: false,
+        preventDefault() {},
+        target: prompt,
+      } as never);
+    prompt.value = 'Steer once';
+    mode.value = 'queue';
+    key(true, false);
+    let sent = ui.messages.filter((m) => m.type === 'submitPrompt').at(-1)!;
+    assert.equal(sent.mode, 'steer');
+    assert.equal(mode.value, 'queue');
+    assert.equal(sent.taskId, 'active');
+    assert.equal(sent.turnId, 'turn');
+    ui.send({ type: 'promptAccepted', requestId: sent.requestId });
+    prompt.value = 'Queue once';
+    mode.value = 'steer';
+    key(false, true);
+    sent = ui.messages.filter((m) => m.type === 'submitPrompt').at(-1)!;
+    assert.equal(sent.mode, 'queue');
+    assert.equal(mode.value, 'steer');
+    ui.send({ type: 'promptAccepted', requestId: sent.requestId });
+    prompt.value = 'IME draft';
+    prompt.listeners.get('keydown')![0]({
+      key: 'Enter',
+      shiftKey: true,
+      metaKey: true,
+      isComposing: true,
+      preventDefault() {},
+      target: prompt,
+    } as never);
+    assert.equal(ui.messages.filter((m) => m.type === 'submitPrompt').length, 2);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Codex-style keyboard queue reordering commits on Space and cancels on Escape', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'acct', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      tasks: ['one', 'two'].map((id, i) => ({
+        id,
+        agentId: 'a',
+        description: id,
+        status: 'queued',
+        queueOrder: i + 1,
+        startedAt: '2026-12-15',
+        partialResult: '',
+      })),
+    };
+    ui.send({ type: 'state', state });
+    const items = ui.doc.getElementById('queue-items');
+    const grips = descendants(items, (n) => n.className.includes('queue-grip'));
+    const key = (k: string) =>
+      grips[0].listeners.get('keydown')![0]({
+        key: k,
+        preventDefault() {},
+        target: grips[0],
+      } as never);
+    key(' ');
+    key('ArrowDown');
+    assert.ok(items.children[0].textContent.startsWith('@coder · two'));
+    key('Escape');
+    assert.ok(items.children[0].textContent.startsWith('@coder · one'));
+    assert.equal(ui.messages.filter((m) => m.action === 'reorder').length, 0);
+    key(' ');
+    key('ArrowDown');
+    key(' ');
+    const message = ui.messages.find((m) => m.action === 'reorder')!;
+    assert.deepEqual(Array.from(message.ids as string[]), ['two', 'one']);
+    assert.equal(message.agentId, 'a');
+    assert.equal(message.sessionId, 's');
+    grips[0].listeners.get('dragstart')![0]({
+      preventDefault() {},
+      target: grips[0],
+      dataTransfer: { setData() {} },
+    } as never);
+    const target = items.children.find((n) =>
+      n.textContent.startsWith('@coder · two'),
+    ) as unknown as {
+      ondrop: (event: { preventDefault(): void }) => void;
+    };
+    target.ondrop({ preventDefault() {} });
+    assert.deepEqual(
+      Array.from(ui.messages.filter((m) => m.action === 'reorder').at(-1)!.ids as string[]),
+      ['two', 'one'],
+    );
+    assert.equal(descendants(items, (n) => n.tagName === 'details').length, 2);
+    assert.equal(descendants(items, (n) => n.title === 'Queued message actions').length, 2);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('composer grows for multiline drafts and keeps queue outside the input container', async () => {
+  const ui = mount();
+  const prompt = ui.doc.getElementById('prompt');
+  prompt.scrollHeight = 180;
+  prompt.value = 'first\nsecond\nthird';
+  prompt.dispatch('input');
+  assert.equal(prompt.style.height, '180px');
+  prompt.scrollHeight = 500;
+  prompt.dispatch('input');
+  assert.equal(prompt.style.height, '240px');
+  assert.equal(prompt.value, 'first\nsecond\nthird');
+  const html = await readFile(
+    new URL('../../../src/ui/chatWebviewHtml.ts', import.meta.url),
+    'utf8',
+  );
+  assert.ok(html.indexOf('id="prompt-queue"') < html.indexOf('id="composer"'));
+  assert.ok(!html.includes('id="composer-options"'));
+  assert.match(html, /id="reasoning"/);
+  assert.match(html, /id="prompt" rows="3"/);
+});
+
+test('idle agents hide follow-up mode, expose Run now and keep independent Stop targets', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const agents = [
+      { id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' as const },
+      { id: 'b', alias: 'rev', accountId: 'account', provider: 'codex' as const },
+    ];
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents,
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      agentExecution: { a: { taskId: 'running', turnId: 'native', canSteer: true } },
+      activeAgentId: 'a',
+      busy: true,
+      tasks: [
+        {
+          id: 'running',
+          agentId: 'a',
+          agentAlias: 'coder',
+          description: 'work',
+          status: 'running',
+          partialResult: '',
+          startedAt: '2026-12-16',
+        },
+        ...['one', 'two'].map((id, i) => ({
+          id,
+          agentId: 'b',
+          description: id,
+          status: 'queued' as const,
+          partialResult: '',
+          queueOrder: i + 1,
+          startedAt: '2026-12-16',
+        })),
+      ],
+    };
+    ui.send({ type: 'state', state });
+    const prompt = ui.doc.getElementById('prompt');
+    const mode = ui.doc.getElementById('submit-mode');
+    mode.value = 'steer';
+    prompt.value = '@rev independent';
+    ui.doc.getElementById('send').dispatch('click');
+    const submission = ui.messages.at(-1)!;
+    assert.equal(submission.agentId, 'b');
+    assert.equal(submission.mode, 'queue');
+    assert.equal(submission.taskId, undefined);
+    assert.equal(submission.turnId, undefined);
+    ui.send({ type: 'promptAccepted', requestId: submission.requestId });
+    const selector = ui.doc.getElementById('agent-select');
+    selector.value = 'rev';
+    selector.dispatch('change');
+    assert.equal(ui.doc.getElementById('submit-mode').hidden, true);
+    assert.equal(ui.doc.getElementById('stop').hidden, true);
+    assert.match(ui.doc.getElementById('agent-status').textContent, /Available/);
+    const items = ui.doc.getElementById('queue-items');
+    const run = descendants(items, (node) => node.title === 'Run now');
+    assert.equal(run.length, 2);
+    assert.equal(run[1].hidden, false);
+    run[1].dispatch('click');
+    const action = ui.messages.at(-1)!;
+    assert.equal(action.action, 'run');
+    assert.equal(action.agentId, 'b');
+    assert.deepEqual(Array.from(action.ids as string[]), ['two']);
+    const front = descendants(items, (node) => node.title === 'Move to front');
+    assert.equal(front[0].disabled, true);
+    front[1].dispatch('click');
+    assert.deepEqual(Array.from(ui.messages.at(-1)!.ids as string[]), ['two', 'one']);
+    const independentStop = descendants(
+      ui.doc.getElementById('history'),
+      (node) => node.title === 'Stop @coder',
+    );
+    assert.ok(independentStop.length);
+    independentStop[0].dispatch('click');
+    assert.equal(ui.messages.at(-1)?.agentId, 'a');
+    assert.equal(ui.messages.at(-1)?.taskId, 'running');
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('stream updates preserve the open agent picker, menu, selection and composer size', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [
+        { id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' },
+        { id: 'b', alias: 'rev', accountId: 'account', provider: 'codex' },
+      ],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      agentExecution: { a: { taskId: 'active', turnId: 'turn', canSteer: true } },
+    };
+    ui.send({ type: 'state', state });
+    const select = ui.doc.getElementById('agent-select');
+    const option = select.children[1];
+    const focused = Object.assign(ui.doc, { activeElement: select as typeof select | null });
+    const modelControl = ui.doc.getElementById('model');
+    const prompt = ui.doc.getElementById('prompt');
+    prompt.style.height = '180px';
+    for (let i = 0; i < 30; i++)
+      ui.send({
+        type: 'state',
+        state: { ...state, streaming: { agentAlias: 'coder', partialText: 'x'.repeat(i) } },
+      });
+    assert.equal(select.children[1], option);
+    assert.equal(focused.activeElement, select);
+    select.value = 'rev';
+    select.dispatch('change');
+    assert.equal(ui.doc.getElementById('send').textContent, '↑');
+    assert.equal(ui.doc.getElementById('model').disabled, false);
+    ui.send({ type: 'state', state });
+    assert.equal(select.value, 'rev');
+    assert.equal(select.children[1], option);
+    assert.equal(ui.doc.getElementById('model'), modelControl);
+    assert.equal(prompt.style.height, '180px');
+    focused.activeElement = null;
+    select.dispatch('blur');
+    assert.equal(select.value, 'rev');
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('working agents select Queue or Steer with one Send and retain rejected instructions', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'a', alias: 'coder', accountId: 'account', provider: 'codex' }],
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      defaultSubmitMode: 'queue',
+      agentExecution: { a: { taskId: 'active', turnId: 'native', canSteer: true } },
+    };
+    ui.send({ type: 'state', state });
+    assert.equal(ui.doc.getElementById('send').textContent, '↑');
+    assert.equal(ui.doc.getElementById('submit-mode').hidden, false);
+    ui.doc.getElementById('submit-mode').value = 'steer';
+    ui.doc.getElementById('submit-mode').dispatch('change');
+    const prompt = ui.doc.getElementById('prompt');
+    prompt.value = 'Also analyze security vulnerabilities';
+    ui.doc.getElementById('send').dispatch('click');
+    const message = ui.messages.at(-1)!;
+    assert.equal(message.mode, 'steer');
+    assert.equal(message.agentId, 'a');
+    assert.equal(message.taskId, 'active');
+    assert.equal(message.turnId, 'native');
+    ui.send({ type: 'state', state: { ...state, error: 'Native turn rejected steering' } });
+    assert.equal(prompt.value, 'Also analyze security vulnerabilities');
+    ui.send({ type: 'state', state: { ...state, defaultSubmitMode: 'steer' } });
+    assert.equal(ui.doc.getElementById('send').dataset.mode, 'steer');
+
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        agentExecution: {},
+        history: [
+          {
+            agentId: 'a',
+            taskId: 'active',
+            role: 'user',
+            content: 'Also analyze security vulnerabilities',
+            timestamp: 'now',
+            steered: true,
+          },
+        ],
+      },
+    });
+    assert.equal(ui.doc.getElementById('send').textContent, '↑');
+    assert.equal(ui.doc.getElementById('submit-mode').hidden, true);
+    assert.ok(ui.doc.getElementById('history').textContent.includes('You · Steered @coder'));
+  } finally {
+    globalThis.document = previous;
+  }
+});

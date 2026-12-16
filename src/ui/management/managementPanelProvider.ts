@@ -47,7 +47,7 @@ export interface ManagementPanelDeps {
   // Application-scoped settings must be written to ConfigurationTarget.Global.
   updateOrpheusSetting: (
     key: keyof OrpheusSettingsValues,
-    value: boolean,
+    value: boolean | 'queue' | 'steer',
   ) => Promise<{ error?: string }>;
 }
 

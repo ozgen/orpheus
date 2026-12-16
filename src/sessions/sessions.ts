@@ -110,16 +110,226 @@ export class SessionStore {
     });
   }
 
+  async enqueue(sessionId: string, task: SessionTask): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.nextQueueOrder = (session.nextQueueOrder ?? 0) + 1;
+      task.queueOrder = session.nextQueueOrder;
+      task.status = 'queued';
+      session.tasks ??= [];
+      session.tasks.push(task);
+    });
+  }
+
+  async claimNextQueuedTask(
+    sessionId: string,
+    agentId: string,
+    taskId?: string,
+  ): Promise<SessionTask | undefined> {
+    let claimed: SessionTask | undefined;
+    await this.mutate(sessionId, (session) => {
+      if (
+        (!taskId && session.queuePaused?.[agentId]) ||
+        session.tasks?.some(
+          (t) => t.agentId === agentId && ['running', 'dispatching'].includes(t.status),
+        )
+      )
+        return;
+      claimed = session.tasks
+        ?.filter(
+          (t) =>
+            t.agentId === agentId &&
+            t.status === 'queued' &&
+            !t.steering &&
+            !t.dismissed &&
+            (!taskId || t.id === taskId),
+        )
+        .sort((a, b) => a.queueOrder! - b.queueOrder!)[0];
+      if (claimed) claimed.status = 'dispatching';
+    });
+    return claimed;
+  }
+
+  async reserveTask(sessionId: string, task: SessionTask, claimed = false): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const tasks = (session.tasks ??= []);
+      if (!claimed && session.queuePaused?.[task.agentId])
+        throw new Error('Prompt queue is paused');
+      if (
+        tasks.some(
+          (t) =>
+            t.agentId === task.agentId &&
+            t.id !== task.id &&
+            ['running', 'dispatching'].includes(t.status),
+        )
+      )
+        throw new Error('Agent already has a reserved task');
+      const index = tasks.findIndex((t) => t.id === task.id);
+      if (claimed) {
+        if (index < 0 || tasks[index].status !== 'dispatching')
+          throw new Error('Queue claim is no longer valid');
+      } else if (tasks.some((t) => t.agentId === task.agentId && t.status === 'queued'))
+        throw new Error('Resume or manage the existing prompt queue first');
+      if (index < 0) tasks.push(task);
+      else tasks[index] = task;
+    });
+  }
+
+  async reserveQueuedSteering(
+    sessionId: string,
+    agentId: string,
+    id: string,
+    taskId: string,
+    turnId: string,
+  ): Promise<SessionTask> {
+    let claimed!: SessionTask;
+    await this.mutate(sessionId, (session) => {
+      const task = session.tasks?.find((t) => t.id === id && t.agentId === agentId);
+      const active = session.tasks?.find(
+        (t) => t.id === taskId && t.agentId === agentId && t.status === 'running',
+      );
+      if (
+        !task ||
+        !active ||
+        task.status !== 'queued' ||
+        task.dismissed ||
+        task.queueOrder === undefined ||
+        task.steering
+      )
+        throw new Error('Prompt or active task is no longer eligible for steering');
+      task.steering = { state: 'pending', taskId, turnId };
+      claimed = task;
+    });
+    return claimed;
+  }
+
+  async settleQueuedSteering(
+    sessionId: string,
+    id: string,
+    outcome: 'accepted' | 'rejected' | 'uncertain',
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const task = session.tasks?.find((t) => t.id === id);
+      if (!task || task.steering?.state !== 'pending')
+        throw new Error('Steering reservation is no longer pending');
+      if (outcome === 'accepted') {
+        task.steering.state = 'accepted';
+        task.status = 'completed';
+        task.finishedAt = new Date().toISOString();
+        if (!session.history.some((h) => h.queuedTaskId === id))
+          session.history.push({
+            agentId: task.agentId,
+            agentAlias: task.agentAlias,
+            taskId: task.steering.taskId,
+            queuedTaskId: id,
+            steered: true,
+            role: 'user',
+            content: task.description,
+            timestamp: task.finishedAt,
+          });
+      } else if (outcome === 'rejected') task.steering = undefined;
+      else {
+        task.steering.state = 'uncertain';
+        task.status = 'interrupted';
+        task.error =
+          'Steering outcome unknown; the provider may have accepted it. Retry only after checking the active response.';
+      }
+    });
+  }
+
+  async setQueuePaused(sessionId: string, agentId: string, paused: boolean): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.queuePaused = { ...session.queuePaused, [agentId]: paused };
+    });
+  }
+
+  async manageQueue(
+    sessionId: string,
+    agentId: string,
+    action: 'edit' | 'remove' | 'reorder' | 'retry',
+    ids: string[],
+    text?: string,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const tasks = session.tasks ?? [];
+      const selected = ids.map((id) =>
+        tasks.find(
+          (t) => t.id === id && t.agentId === agentId && t.queueOrder !== undefined && !t.dismissed,
+        ),
+      );
+      if (
+        selected.some(
+          (t) =>
+            !t ||
+            t.steering?.state === 'pending' ||
+            ['running', 'dispatching', 'completed'].includes(t.status),
+        )
+      )
+        throw new Error('Queue item is no longer editable');
+      if (action === 'reorder') {
+        const queued = tasks.filter((t) => t.agentId === agentId && t.status === 'queued');
+        if (
+          new Set(ids).size !== queued.length ||
+          ids.length !== queued.length ||
+          selected.some((t) => t!.status !== 'queued')
+        )
+          throw new Error('Queue changed; refresh before reordering');
+        const orders = queued.map((t) => t.queueOrder!).sort((a, b) => a - b);
+        selected.forEach((t, i) => {
+          t!.queueOrder = orders[i];
+        });
+      } else {
+        const task = selected[0];
+        if (!task || ids.length !== 1) throw new Error('Unknown queued prompt');
+        if (action === 'edit') {
+          if (task.status !== 'queued' || !text?.trim())
+            throw new Error('Only pending prompts can be edited');
+          task.description = text;
+        }
+        if (action === 'remove') task.dismissed = true;
+        if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
+        if (action === 'retry') {
+          task.previousAttempts = [
+            ...(task.previousAttempts ?? []),
+            {
+              status: task.status,
+              partialResult: task.partialResult,
+              responseParts: task.responseParts,
+              error: task.error,
+              startedAt: task.startedAt,
+              finishedAt: task.finishedAt,
+            },
+          ];
+          task.status = 'queued';
+          task.steering = undefined;
+          task.error = undefined;
+        }
+      }
+    });
+  }
+
   async recoverInterruptedTasks(): Promise<void> {
     for (const session of await this.list()) {
-      for (const task of session.tasks ?? []) {
-        if (task.status !== 'running') continue;
-        await this.finishTask(session.id, {
-          ...task,
-          status: 'interrupted',
-          finishedAt: new Date().toISOString(),
-          error: 'Extension stopped before task completion',
-        });
+      await this.mutate(session.id, (current) => {
+        for (const task of current.tasks ?? []) {
+          const abandoned =
+            task.steering?.state === 'pending' || ['running', 'dispatching'].includes(task.status);
+          if (task.steering?.state === 'pending') {
+            task.steering.state = 'uncertain';
+            task.status = 'interrupted';
+            task.error =
+              'Extension stopped before steering acceptance was recorded; it may have been accepted';
+          }
+          if (['running', 'dispatching'].includes(task.status)) {
+            task.status = 'interrupted';
+            task.finishedAt = new Date().toISOString();
+            task.error = 'Extension stopped before task completion';
+          }
+          if (!task.dismissed && (abandoned || task.status === 'queued'))
+            current.queuePaused = { ...current.queuePaused, [task.agentId]: true };
+        }
+      });
+      for (const task of (await this.get(session.id))?.tasks ?? []) {
+        if (task.status === 'interrupted') await this.finishTask(session.id, task);
       }
     }
   }

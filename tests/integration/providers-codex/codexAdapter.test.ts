@@ -1,3 +1,4 @@
+import { SteeringRejectedError } from '../../../src/providers/provider.contract.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -956,5 +957,53 @@ test('unrestricted execution needs explicit credential-exposure confirmation', a
   } finally {
     await adapter.shutdown();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('native steering accepts only the captured active turn and rejects late acknowledgement', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { threadRef } = await adapter.submitPrompt(undefined, 'stall');
+    const turnId = adapter.activeTurnId(threadRef)!;
+    assert.ok(turnId);
+    await assert.rejects(() => adapter.steer(threadRef, 'wrong', 'stale-id'), /changed/);
+    assert.deepEqual(await adapter.steer(threadRef, 'new instruction', turnId), { accepted: true });
+    await assert.rejects(() => adapter.steer(threadRef, 'reject', turnId), SteeringRejectedError);
+    const late = adapter.steer(threadRef, 'delayed', turnId);
+    await adapter.cancel(threadRef);
+    await assert.rejects(() => late, /finished turn/);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('steering diagnostics capture correlated RPC request/response and redact instruction text', async () => {
+  const logs: string[] = [];
+  const adapter = new CodexAdapter(
+    () => ({ command: process.execPath, args: ['--experimental-strip-types', fixturePath] }),
+    undefined,
+    undefined,
+    (line) => logs.push(line),
+  );
+  await adapter.connect({ accessToken: 'fake-access-token' });
+  try {
+    const { threadRef } = await adapter.submitPrompt(undefined, 'stall');
+    const turn = adapter.activeTurnId(threadRef)!;
+    await adapter.steer(threadRef, 'PRIVATE_CORRECTION', turn);
+    await assert.rejects(() => adapter.steer(threadRef, 'reject', turn), SteeringRejectedError);
+    const trace = logs
+      .filter((line) => line.startsWith('[steer-rpc]'))
+      .map((line) => JSON.parse(line.slice('[steer-rpc] '.length)));
+    assert.equal(trace.length, 4);
+    assert.equal(trace[0].params.threadId, threadRef);
+    assert.equal(trace[0].params.expectedTurnId, turn);
+    assert.equal(trace[0].params.input[0].text, '[redacted]');
+    assert.equal(trace[1].id, trace[0].id);
+    assert.equal(trace[1].result.turnId, turn);
+    assert.equal(trace[3].id, trace[2].id);
+    assert.equal(trace[3].error.code, -32600);
+    assert.ok(!logs.join('\n').includes('PRIVATE_CORRECTION'));
+  } finally {
+    adapter.dispose();
   }
 });
