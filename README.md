@@ -4,46 +4,67 @@
 
 > **Your agents. Your accounts. Your rules.**
 
-Orpheus is a free, open-source, local-first VS Code extension that orchestrates your **own, already-authorized** AI coding agent accounts into a customizable AI engineering team inside one editor. It starts with OpenAI Codex; Claude and Copilot are planned for later phases. Orpheus is not an AI model provider; it coordinates existing provider accounts under your own authorization and rules. See [docs/product-vision.md](docs/product-vision.md) for the full vision.
+Orpheus is a free, open-source, local-first VS Code extension that turns your **own, already-authorized** AI coding agent accounts into one elastic, agent-led engineering team inside a single editor. It holds no model and no inference endpoint; every response comes from a provider you're already signed in to, and Orpheus only coordinates which agent does what, when, and under what permissions. See [docs/product-vision.md](docs/product-vision.md) for the full vision.
 
-## Status
+## Why Orpheus
 
-**Development preview.** The Codex adapter, chat, agent/account management and delegation are implemented. Automated tests cover domain logic, mocked host flows and credential-free native protocol checks. Live-provider and visual acceptance remain pending; see [DEVELOPMENT.md](DEVELOPMENT.md).
+- **One chat surface for every provider you already pay for**, instead of separate extensions and panels.
+- **Elastic collaboration, not a fixed pipeline.** Any eligible agent can propose a plan for a complex objective; you review, edit, approve, or reject it before anything runs.
+- **Delegation never escalates permissions.** A handoff is always re-evaluated against the receiving agent's own policy, and every delegated or plan-driven task shows up in the conversation like any other turn.
 
-## Start here
+## Example
 
-- [docs/product-vision.md](docs/product-vision.md): what Orpheus is and isn't.
-- [docs/provider-capabilities.md](docs/provider-capabilities.md): researched, sourced capability matrix for Codex, Claude Code, Copilot, and the VS Code APIs.
-- [docs/technical-feasibility.md](docs/technical-feasibility.md): what's feasible, blocked, or still unresolved.
-- [docs/security.md](docs/security.md): permission/approval model and provider ToS constraints.
-- [docs/architecture.md](docs/architecture.md): module structure, provider-adapter contract, and open decisions.
-- [docs/roadmap.md](docs/roadmap.md) and [docs/poc-plan.md](docs/poc-plan.md): what comes next, and in what order.
-- [.specify/memory/constitution.md](.specify/memory/constitution.md): project principles, supplementing the maintainer's own engineering rules.
-- [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/): the initial feature spec, implementation plan, and task breakdown (GitHub Spec Kit shape).
+`@architect` (Codex) is asked to add a feature. It discovers `@coder` (Copilot) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it β€” nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
+
+## Supported providers
+
+| Provider         | Status                                                                    |
+| ---------------- | ------------------------------------------------------------------------- |
+| OpenAI Codex     | Implemented (sign in with ChatGPT)                                        |
+| GitHub Copilot   | Implemented (device-code sign-in); currently requires running from source |
+| Anthropic Claude | Not implemented                                                           |
+
+Each account signs in through that provider's own sanctioned flow; credentials are stored only in VS Code's `SecretStorage`, never read from disk or a browser session. Claude is unavailable because Anthropic's terms prohibit offering claude.ai login without prior approval; Orpheus will only add it via your own API key, once approved.
+
+## Capabilities
+
+- Chat with a configured agent: streaming, cancellation, and persistence across restarts.
+- Multiple agent aliases on one account, each with independent instructions and threads.
+- Dynamic teammate discovery and manual delegation, same-provider or cross-provider.
+- Configurable delegation authorization: directed grants per conversation or workspace, batch selection, revocation β€” no more re-approving every repeat handoff.
+- Agent-led collaboration planning: any eligible agent can propose a multi-task plan for you to edit, approve, or reject. Approval never starts execution by itself.
+- Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
+- Account quota display, per-agent context-usage telemetry, manual context compaction, and persistent prompt queues with mid-turn steering.
+
+**Experimental:** an Orpheus-managed local MCP server as an alternate delegation transport for Codex (off by default); it's the only transport for Copilot.
+
+**Restricted:** native ChatGPT-session Codex accounts are implemented but disabled (breaks native execution under Orpheus's credential isolation); Codex-to-Copilot delegation only works at the most permissive permission tuple, which the UI doesn't yet expose.
+
+**Planned:** Claude via API key; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
+
+## Install and run (development preview)
+
+Not yet published to the Marketplace β€” run from source. Requires VS Code **1.106+** and Node **22.6+**.
+
+1. `npm ci`, then press **F5** ("Run Orpheus Extension").
+2. Run **Orpheus: Open Chat** from the Command Palette (Secondary Side Bar by default).
+3. Run **Orpheus: Sign In**, choose a provider, then **Orpheus: Configure Agent**.
+4. Mention an agent by alias in the composer, or open **Orpheus: Management** for agents, accounts, and delegation grants.
+
+Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:check`, and `npm test` (no live provider account needed).
+
+## Security and limitations
+
+- VS Code Workspace Trust is required; Orpheus does not run in untrusted or virtual workspaces.
+- Delegation grants and credentials live in `SecretStorage`, not plain-JSON session files β€” this isn't a sandbox against another process running as the same OS user.
+- A packaged `.vsix` today would only include Codex: Copilot's SDK/CLI platform packages aren't yet bundled, pending an open licensing question (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
 
 ## License
 
-GNU GPLv3; see [LICENSE](LICENSE). The pinned Apache-2.0 Codex runtime is distributed through npm and included in the extension; no global CLI installation is required. Future proprietary provider tools must remain separately installed and licensed. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot CLI/SDK are proprietary and not currently bundled (see above). Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
-## Development preview
+## Learn more
 
-Requires VS Code **1.106+** and Node **22.6+** for local development. Run `npm ci`,
-then press **F5** using “Run Orpheus Extension”. The pre-launch task compiles the
-extension. In the Extension Development Host, run **Orpheus: Open Chat** from the
-Command Palette. The view defaults to the Secondary Side Bar; VS Code preserves
-your chosen view location. Enable **View → Appearance → Secondary Side Bar** if it
-is hidden.
-
-Choose **Sign in with ChatGPT**, complete the browser authorization, then configure
-an agent through the settings control. Model and reasoning controls use Codex's
-catalog. Press Enter to send and Shift+Enter for a newline. The initial permission
-mode is read-only with explicit escalation approval. The maintainer has confirmed basic authenticated chat, repository operations and
-approval requests. The latest presentation changes still require F5 verification; see
-[DEVELOPMENT.md](DEVELOPMENT.md). No paid API fallback is configured.
-
-Execution timeouts are disabled by default. Configure
-`orpheus.executionTimeoutSeconds` in VS Code settings or override it in the agent
-form; a blank agent value inherits the global setting and zero disables it.
-Connection, protocol-request and stream-inactivity timeouts have separate settings
-and also default to disabled. The workspace **Change** control can select a
-repository or a general conversation with native filesystem restrictions.
+- [docs/product-vision.md](docs/product-vision.md), [docs/architecture.md](docs/architecture.md), [docs/security.md](docs/security.md), [docs/provider-capabilities.md](docs/provider-capabilities.md)
+- [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/): feature spec, plan, and tasks (GitHub Spec Kit shape)
+- [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (the authoritative source β€” `docs/roadmap.md` predates several shipped features)
