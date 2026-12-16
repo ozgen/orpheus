@@ -8,6 +8,11 @@ import type {
 } from './sessions.types.ts';
 
 export class SessionStore {
+  beforeSecurityChange?: (
+    id: string,
+    agentId: string | undefined,
+    reason: string,
+  ) => Promise<() => void>;
   private readonly storage: Storage;
   private readonly mutations = new Map<string, Promise<void>>();
 
@@ -341,8 +346,13 @@ export class SessionStore {
   }
 
   async remove(id: string): Promise<void> {
-    await this.mutations.get(id);
-    await this.storage.remove(`sessions/${id}`);
+    const release = await this.beforeSecurityChange?.(id, undefined, 'Conversation removed');
+    try {
+      await this.mutations.get(id);
+      await this.storage.remove(`sessions/${id}`);
+    } finally {
+      release?.();
+    }
   }
 
   async setAgentPermissions(
@@ -350,17 +360,34 @@ export class SessionStore {
     agentId: string,
     settings: AgentPermissionOverride | undefined,
   ): Promise<void> {
-    await this.mutate(id, (session) => {
-      session.agentPermissions ??= {};
-      if (settings) session.agentPermissions[agentId] = settings;
-      else delete session.agentPermissions[agentId];
-    });
+    const previous = await this.get(id);
+    const release =
+      JSON.stringify(previous?.agentPermissions?.[agentId]) !== JSON.stringify(settings)
+        ? await this.beforeSecurityChange?.(id, agentId, 'Conversation permissions changed')
+        : undefined;
+    try {
+      await this.mutate(id, (session) => {
+        session.agentPermissions ??= {};
+        if (settings) session.agentPermissions[agentId] = settings;
+        else delete session.agentPermissions[agentId];
+      });
+    } finally {
+      release?.();
+    }
   }
 
   async setWorkspacePath(id: string, path: string | null | undefined): Promise<void> {
-    await this.mutate(id, (session) => {
-      session.workspacePath = path;
-    });
+    const release =
+      (await this.get(id))?.workspacePath !== path
+        ? await this.beforeSecurityChange?.(id, undefined, 'Conversation workspace changed')
+        : undefined;
+    try {
+      await this.mutate(id, (session) => {
+        session.workspacePath = path;
+      });
+    } finally {
+      release?.();
+    }
   }
 
   private async mutate(id: string, update: (session: Session) => void): Promise<void> {

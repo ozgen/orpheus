@@ -2,6 +2,24 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Directed delegation authorization: 2026-12-16
+
+Implemented the approved [authorization plan](specs/001-orpheus-foundation/plan.md#configurable-delegation-authorization--approved-2026-12-16). The existing Delegation page now supports selecting several teammates, conversation or exact-workspace scope, an explicit both-directions option, inspection and revocation. Selecting B and C for origin A creates A→B/A→C, optionally B→A/C→A; it never creates B↔C or transitive authority. Confirmation names the accounts and scope of future task-content sharing.
+
+Manual approval remains the default. Participation and legacy receiver-wide Allow no longer authorize handoffs automatically; existing records are not migrated. Grants bind immutable agent/account/provider identities, canonical workspace, reviewed security configuration and applicable session policy. SecretStorage holds authority; persisted task grant IDs are provenance only. Session grants survive reload of that conversation; workspace grants apply only in the same workspace. SecretStorage does not provide complete protection against unrestricted local execution as the same OS user.
+
+Shared admission covers manual, MCP/dynamic, queued and retried delegation, with revalidation immediately before provider submission. Revocation cancels dependent delegated tasks and descendants, invalidates pending consent, and blocks future automatic admission. Independent work continues; partial history, task identity, uncertain interruption and writer reservations retain their existing recovery behavior. Security changes invalidate affected grants before mutation and block admission during the change. Cosmetic changes, ordinary provider restart and token refresh do not grant or revoke authority. Discovery, native tool permissions, workspace trust, account availability and inherited ceilings remain separate gates.
+
+Verification: compilation, typecheck, lint, formatting and diff checks passed. The full serial suite passed: 387 tests passed, 3 existing skips (one live SIWC test and two temporarily disabled native-authentication tests). Live F5 acceptance remains open. The regression suite covers directed/batch scope, non-transitivity, reload persistence, invalidation, stale confirmation, SecretStorage read/write failure, revoked queued work, pending/startup/streaming revocation, writer protection and partial-result preservation. Existing Copilot receiver ceiling restrictions, native-authentication restrictions, security/packaging blockers and deferred planning/routing remain open.
+
+F5 acceptance (open):
+
+1. In a trusted scratch workspace, use two available SIWC Codex agents A/B and optional C. With no grant, delegate twice: approve once, then deny. Verify there is no remembered authorization and native tool approvals remain independent.
+2. In Management → Delegation, choose A as origin, select B/C, conversation scope and one direction. Review account identities, authorize, then repeat A→B without another Orpheus delegation prompt. B→A, B→C and another conversation must still ask. Enable both directions explicitly and verify only the selected reverse edges become authorized.
+3. Create workspace authorization, reload F5 and start another conversation in the same workspace. Verify authorization persists without replaying tasks. Another workspace must not match. Alias/display changes must retain trust; changing instructions/model/permissions/account binding must show inactive grants, including after reverting the change.
+4. Revoke during pending consent, child startup and a streaming delegated task. Verify affected consent closes, children/descendants stop, unrelated turns continue and partial output remains. A queued delegated task or explicit retry must reauthorize. If native interruption cannot be confirmed, verify further writes remain blocked until explicit recovery.
+5. Test Copilot→Codex with a directed grant. Restricted Codex→Copilot must remain refused even with a grant. Do not broaden permissions to force acceptance. Recheck same-provider MCP discovery/delegation, native approvals and overlapping unrelated writer rejection.
+
 ## Copilot MCP end-to-end corrections: 2026-12-16
 
 The F5 permission event confirmed `serverName: orpheus`, `toolName: orpheus-list_teammates`, `readOnly: true`. The callback previously accepted only unprefixed names. It now accepts the exact bare/prefixed Orpheus discovery and delegation identities, only on the configured Orpheus server and without overriding managed approval. Unknown tools, other servers and non-MCP permissions remain denied. Discovery is read-only; executing delegate_task still crosses Orpheus consent and inherited-ceiling checks.

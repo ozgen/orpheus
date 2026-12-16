@@ -2,6 +2,7 @@ import type { Storage } from '../storage/storage.types.ts';
 import type { Account } from './accounts.types.ts';
 
 export class AccountStore {
+  beforeSecurityChange?: (id: string, reason: string) => Promise<() => void>;
   private readonly storage: Storage;
 
   constructor(storage: Storage) {
@@ -25,7 +26,12 @@ export class AccountStore {
   }
 
   async remove(id: string): Promise<void> {
-    await this.storage.remove(`accounts/${id}`);
+    const release = await this.beforeSecurityChange?.(id, 'Account removed');
+    try {
+      await this.storage.remove(`accounts/${id}`);
+    } finally {
+      release?.();
+    }
   }
 
   async rename(id: string, label: string): Promise<void> {

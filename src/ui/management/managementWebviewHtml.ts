@@ -70,7 +70,7 @@ export function renderManagementHtml({
       <label>Delegation authorization (Orpheus's own — separate from Codex's approval policy above)
         <select id="agent-delegationAuthorization">
           <option value="">Ask before accepting a delegated task (default)</option>
-          <option value="allow">Allow delegated tasks automatically</option>
+          <option value="allow">Allow eligibility (directed grant or manual approval required)</option>
           <option value="deny">Never accept delegated tasks</option>
         </select>
       </label>
@@ -116,6 +116,13 @@ export function renderManagementHtml({
         <button type="button" id="delegation-cancel">Cancel</button>
       </div>
     </form>
+    <h3>Directed collaboration authorization</h3>
+    <p>Manual approval remains the default. Participation does not grant trust.</p>
+    <div id="authorization-teammates"></div>
+    <label>Scope <select id="authorization-scope"><option value="session">This conversation</option><option value="workspace">This workspace, including future conversations</option></select></label>
+    <label><input id="authorization-both" type="checkbox" /> Both directions with the originating agent (no trust between selected teammates)</label>
+    <button id="authorization-grant">Authorize selected teammates</button>
+    <div id="authorization-list"></div>
   </section>
 
   <section id="section-settings" data-section="settings" hidden>

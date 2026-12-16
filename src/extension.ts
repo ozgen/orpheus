@@ -1,3 +1,4 @@
+import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
 import { mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -35,6 +36,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
   const sessions = new SessionStore(storage);
+  const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
+  agents.beforeSecurityChange = (agentId, reason) => authorization.beginChange({ agentId }, reason);
+  accounts.beforeSecurityChange = (accountId, reason) =>
+    authorization.beginChange({ accountId }, reason);
+  sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
+    authorization.beginChange({ sessionId, agentId }, reason);
   const ready = sessions.recoverInterruptedTasks();
   void ready.catch((error: Error) =>
     vscode.window.showErrorMessage(`Orpheus task recovery failed: ${error.message}`),
@@ -262,6 +269,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     // Display hint only; never gates delegation.
     (agent) => registryFor(agent.provider).isConnected(agent.accountId),
+    authorization,
   );
 
   chatViewProvider = new ChatViewProvider(
@@ -365,16 +373,21 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
   const disconnectAccountFlow = async (accountId: string): Promise<void> => {
-    const account = await accounts.get(accountId);
-    if (account?.provider === 'copilot') {
-      await copilotAdapters.removeAccount(accountId);
-    } else if (account?.authenticationMethod === 'native') {
-      await codexAdapters.logoutNative(accountId);
-    } else {
-      await codexAdapters.shutdown(accountId);
-      await credentials.delete(accountId);
+    const release = await authorization.beginChange({ accountId }, 'Account removed');
+    try {
+      const account = await accounts.get(accountId);
+      if (account?.provider === 'copilot') {
+        await copilotAdapters.removeAccount(accountId);
+      } else if (account?.authenticationMethod === 'native') {
+        await codexAdapters.logoutNative(accountId);
+      } else {
+        await codexAdapters.shutdown(accountId);
+        await credentials.delete(accountId);
+      }
+      await accounts.remove(accountId);
+    } finally {
+      release();
     }
-    await accounts.remove(accountId);
     chatViewProvider.rejectApprovalsForAccount(accountId);
   };
 
@@ -392,6 +405,7 @@ export function activate(context: vscode.ExtensionContext): void {
     onChange: () => chatViewProvider.refresh(),
     clearAgentThreadRefs: (agentId) => sessions.clearThreadRefsForAgent(agentId),
     log: (message) => output.appendLine(message),
+    authorization,
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),
@@ -416,6 +430,26 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     },
   });
+
+  const authorizationSettings = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (
+      event.affectsConfiguration('orpheus.delegationEnabled') &&
+      !vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true)
+    ) {
+      void authorization
+        .beginChange({}, 'Delegation disabled globally')
+        .then((release) => {
+          release();
+          return managementProvider.refresh();
+        })
+        .catch((error) =>
+          output.appendLine(
+            `Delegation authorization invalidation failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+    }
+  });
+  context.subscriptions.push(authorizationSettings);
 
   let signInPending = false;
   context.subscriptions.push(

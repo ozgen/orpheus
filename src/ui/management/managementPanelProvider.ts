@@ -1,3 +1,4 @@
+import type { DelegationAuthorization } from '../../permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import type { AccountStore } from '../../accounts/accounts.ts';
@@ -22,6 +23,7 @@ import type { AdapterRegistry, ModelInfo } from '../../providers/provider.contra
 import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
+  authorization?: DelegationAuthorization;
   extensionUri: vscode.Uri;
   accounts: AccountStore;
   agents: AgentStore;
@@ -116,6 +118,84 @@ export class ManagementPanelProvider {
 
   private async handleMessage(message: ManagementWebviewMessage): Promise<void> {
     switch (message.type) {
+      case 'grantDelegation': {
+        if (!vscode.workspace.isTrusted || !this.deps.authorization)
+          throw new Error('Delegation authorization requires a trusted workspace');
+        const context = await this.deps.getDelegationContext();
+        if (
+          message.sessionId !== context.sessionId ||
+          typeof message.fromAgentId !== 'string' ||
+          !Array.isArray(message.toAgentIds) ||
+          message.toAgentIds.some((id) => typeof id !== 'string') ||
+          !message.toAgentIds.length ||
+          !['session', 'workspace'].includes(message.scope) ||
+          typeof message.bidirectional !== 'boolean'
+        )
+          throw new Error('Authorization scope changed or is invalid');
+        const source = await this.deps.agents.get(message.fromAgentId);
+        const targets = await Promise.all(
+          [...new Set(message.toAgentIds)].map((id) => this.deps.agents.get(id)),
+        );
+        if (!source || targets.some((t) => !t || t.id === source.id))
+          throw new Error('Select distinct configured teammates');
+        const names = await Promise.all(
+          [source, ...targets].map(async (agent) => {
+            const account = await this.deps.accounts.get(agent!.accountId);
+            return `@${agent!.alias} (${account?.label ?? agent!.accountId}, ${agent!.provider}, account ID ${agent!.accountId})`;
+          }),
+        );
+        const detail = `Direction: ${names[0]} ${message.bidirectional ? '↔' : '→'} ${names.slice(1).join(', ')}. Scope: ${message.scope === 'session' ? 'this conversation' : 'future conversations in this workspace'}. Future task-relevant content may be shared across these accounts without repeated delegation prompts. Tool permissions and security ceilings still apply. Workspace: ${context.workspaceLabel ?? 'General conversation'}.`;
+        const reviewToken = await this.deps.authorization.review(
+          message.sessionId,
+          source.id,
+          message.toAgentIds,
+          message.scope,
+          message.bidirectional,
+        );
+        const configuration = JSON.stringify([source, ...targets]);
+        if (
+          (await vscode.window.showWarningMessage(
+            'Authorize directed teammate collaboration?',
+            { modal: true, detail },
+            'Authorize',
+          )) !== 'Authorize'
+        )
+          return;
+        const latest = await Promise.all(
+          [source, ...targets].map((a) => this.deps.agents.get(a!.id)),
+        );
+        if (
+          !vscode.workspace.isTrusted ||
+          (await this.deps.getDelegationContext()).sessionId !== message.sessionId ||
+          JSON.stringify(latest) !== configuration
+        )
+          throw new Error('Authorization configuration changed during confirmation');
+        await this.deps.authorization.grant(
+          message.sessionId,
+          source.id,
+          message.toAgentIds,
+          message.scope,
+          message.bidirectional,
+          reviewToken,
+        );
+        await this.afterChange();
+        return;
+      }
+      case 'revokeDelegation': {
+        if (!vscode.workspace.isTrusted || !this.deps.authorization)
+          throw new Error('Authorization management requires workspace trust');
+        if (
+          (await vscode.window.showWarningMessage(
+            'Revoke authorization and stop dependent delegated tasks?',
+            { modal: true },
+            'Revoke',
+          )) !== 'Revoke'
+        )
+          return;
+        await this.deps.authorization.revoke(message.id);
+        await this.afterChange();
+        return;
+      }
       case 'ready':
         await this.postState();
         return;
@@ -201,18 +281,27 @@ export class ManagementPanelProvider {
         await this.afterChange();
         return;
       }
-      case 'reauthenticateAccount':
-        await performReauthentication(
-          {
-            ...this.deps.buildSignInDeps(),
-            accounts: this.deps.accounts,
-            credentials: this.deps.credentials,
-            codexAdapters: this.deps.codexAdapters,
-          },
-          message.id,
+      case 'reauthenticateAccount': {
+        const release = await this.deps.authorization?.beginChange(
+          { accountId: message.id },
+          'Account reauthentication requested',
         );
+        try {
+          await performReauthentication(
+            {
+              ...this.deps.buildSignInDeps(),
+              accounts: this.deps.accounts,
+              credentials: this.deps.credentials,
+              codexAdapters: this.deps.codexAdapters,
+            },
+            message.id,
+          );
+        } finally {
+          release?.();
+        }
         await this.afterChange();
         return;
+      }
       case 'disconnectAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
@@ -249,7 +338,15 @@ export class ManagementPanelProvider {
           'Sign out',
         );
         if (choice !== 'Sign out') return;
-        await this.deps.codexAdapters.logoutNative(message.id);
+        const release = await this.deps.authorization?.beginChange(
+          { accountId: message.id },
+          'Account signed out',
+        );
+        try {
+          await this.deps.codexAdapters.logoutNative(message.id);
+        } finally {
+          release?.();
+        }
         this.modelsByAccount.delete(message.id);
         await this.afterChange();
         return;
@@ -459,6 +556,7 @@ export class ManagementPanelProvider {
       delegationContext: await this.deps.getDelegationContext(),
       settingsValues,
       accountMechanisms,
+      delegationGrants: await this.deps.authorization?.list(),
     };
   }
 

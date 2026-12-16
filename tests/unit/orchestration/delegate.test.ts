@@ -51,7 +51,7 @@ test('self-delegation is rejected without calling the adapter', async () => {
   }
 });
 
-test('delegationAuthorization "allow" on an already-participating receiving agent allows delegation without asking', async () => {
+test('legacy allow and session participation do not infer a directed grant', async () => {
   const { dir, agents, sessions } = await setup({ delegationAuthorization: 'allow' });
   try {
     const adapter = createFakeCodexAdapter();
@@ -79,7 +79,7 @@ test('delegationAuthorization "allow" on an already-participating receiving agen
       events.push(event);
     }
 
-    assert.equal(approvalCalls, 0);
+    assert.equal(approvalCalls, 1);
     assert.ok(events.length > 0);
     const session = await sessions.get('session-1');
     const entry = session?.history.find((h) => h.agentId === 'agent-2' && h.role === 'user');
@@ -323,7 +323,7 @@ test('T042 Provider layer: previewDelegation stays read-only and unblocked when 
     const preview = await orchestration.previewDelegation('session-1', 'coder', 'reviewer');
     assert.ok(!('error' in preview));
     if (!('error' in preview)) {
-      assert.equal(preview.decision, 'allow');
+      assert.equal(preview.decision, 'ask');
       assert.equal(preview.providerConnected, false);
     }
     assert.equal(availabilityCalls, 0);

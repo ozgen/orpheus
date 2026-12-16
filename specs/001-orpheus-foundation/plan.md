@@ -151,3 +151,52 @@ publishes the runtime-written credential file. Sandboxed profiles deny the nativ
 subtree across both account methods. Full access requires a credential-exposure
 confirmation, as approved by the maintainer. Shutdown never signs out; sign-out
 and removal are explicit account actions. No new provider or dependency is needed.
+
+## Configurable delegation authorization — approved (2026-12-16)
+
+Status: approved and implemented; automated checks pass, live F5 acceptance remains open. Revocation stops affected running delegated tasks and blocks future handoffs. No workflow engine, objective authorization, autonomous planning or routing is included.
+
+### Findings that informed implementation
+
+- The previous `Orchestration.evaluateDelegationDecision` combined receiving-agent allow/ask/deny, session participation and an unconditional cross-account approval floor. The shared admission gate now covers both `delegate` and `retry`.
+- `SessionStore.setThreadRef` adds participation during ordinary execution. Participation therefore cannot serve as proof of a directed user grant. There are no explicit session grants to migrate.
+- Keep `requestDelegationApproval`/`ApprovalRegistry` for one-off manual consent, the existing Delegation panel for grant management, and the shared MCP/dynamic/manual execution path. No provider tool will create or revoke grants.
+
+### Approved scope and policy semantics
+
+1. Keep **Allow once / Deny** as the default manual path. Add user-created **Allow for this conversation** and **Trust this directed pair in this workspace** in the existing Delegation interface. The persistent option authorizes future conversations only in that exact workspace. Batch selection creates origin→selected-teammate edges; an explicit both-directions option also creates each reverse edge. No implicit reciprocal, transitive, selected-teammate mesh, provider-wide or all-agent grants.
+2. Bind every grant to immutable source/receiver agent IDs, both account IDs and providers, canonical workspace identity and reviewed security configuration. Session grants also bind the existing persisted Orpheus session ID and survive reload of that conversation; restart never resumes tasks automatically. Conversation-only mode permits session grants bound to the explicit no-workspace context, but no persistent workspace grant.
+3. Show both agents, providers/accounts, workspace, scope and the future task-content transfer being authorized before confirmation. A matching explicit grant supplies advance cross-account consent for task-relevant handoffs; it does not permit raw transcript sharing or native tool approval.
+4. A receiving-agent deny, global delegation disable, untrusted workspace, unsupported provider ceiling or account restriction remains final. A valid scoped grant can replace repeated ask/participation/cross-account prompts only. Without a grant, manual approval is required; stale/revoked requests do not fall back silently to another grant or consent response.
+5. Do not migrate participation, one-off approvals or legacy receiver-wide allow into directed trust. Approved compatibility tightening: receiver-wide allow remains an eligibility setting, but no longer automatically authorizes an ungranted pair just because the receiver has participated. Existing deny continues to override all grants. Explain this change in the panel; obtain fresh explicit consent rather than expanding old settings.
+
+### Implementation
+
+1. **Grant records and storage.** Add one small delegation-authorization module under `permissions`, with typed records, matching/invalidation and serialized grant/revoke operations. Reuse the existing `SecretStore` interface backed by VS Code SecretStorage for authoritative grant records, in a separate namespace from credentials. Ordinary session JSON may retain grant IDs for provenance, but must never confer authority by itself. This avoids granting trust through agent-editable JSON. Store only scope, identity/security snapshots, creation/revocation state; do not store task text or credentials. Unknown/corrupt records and storage errors fail closed. No general policy engine or new dependency.
+2. **Shared execution gate.** Use the same authorization evaluation in preview, manual delegation, MCP/dynamic handoff and explicit retry. Check again after consent, after connection/preparation and immediately before native submission. Bind in-flight execution to the exact grant record or one-off approval that admitted it. Serialize admission with grant revocation and register cancellation before asynchronous preparation so revocation during startup cannot escape it. A retry resolves authorization anew and retains its original task ID and permission ceiling.
+3. **Invalidation and revocation.** Centralize invalidation in existing agent/account/session mutation paths. Changes to account/provider bindings, authentication/security identity, instructions/role, model/reasoning, execution permissions, delegation authorization or workspace invalidate affected grants; the provider enforcement gate is independently rechecked before execution; changes to display names/aliases, labels or execution timeouts do not. Invalidate before committing a security change, and compare stored snapshots at use time to detect stale/external changes. Persist inactive state so reverting configuration cannot revive an invalidated grant. Session permission changes invalidate session grants and persistent pair/workspace grants affected by the changed execution policy; unrelated pairs/workspaces remain valid. Normal provider shutdown/restart and token refresh under the same authenticated identity do not invalidate grants. Temporary disconnection or quota exhaustion blocks execution as usual without granting authority or changing scope. Deleted entities or sessions cannot reuse authorization.
+4. **Stop only dependent work.** On revoke/invalidation, reject pending approvals/admissions and cancel running delegated tasks admitted by that grant, including their delegated descendants. Preserve partial output, provenance, uncertainty and existing recovery behavior. Do not cancel independent turns or all work sharing an account. If provider interruption is unconfirmed, retain existing write reservations and require explicit recovery; never report guaranteed rollback. Revocation must also invalidate stale panel submissions and outstanding one-off approvals for that scope.
+5. **Delegation panel controls.** Reuse the current source/receiver selectors and context preview. Add explicit scope selection and a grant confirmation, plus a compact list showing direction, accounts/providers, workspace/session, active/inactive status and invalidation reason, with Revoke. Display whether the current handoff will ask once, use a named grant, or be blocked. Inspect/revoke inactive grants as well. Validate all IDs, scope and current configuration in the host; reject forged/stale webview messages. Do not expose a grant API through MCP, prompts or native tools.
+6. **Verification and handover.** Add the regressions and F5 checks below, run compilation/typecheck/lint/formatting and the full suite, then update implementation status. Preserve Copilot receiver ceiling restrictions, deferred steering/compaction, and unresolved credential/security and packaging tasks. Keep the existing account/agent/session/provider/task separation; add objective/plan scopes only in a future separately approved increment.
+
+### Security boundary
+
+SecretStorage keeps grants out of ordinary editable session files and uses existing host-only APIs; it is not an OS sandbox for the extension host itself. Fully unrestricted commands running as the same OS user can compromise that host. Do not claim this increment resolves that existing full-access security limitation. No agent-facing interface may grant authorization, and no unsigned/imported session history may manufacture it. Do not change permission ceilings to make a grant usable: restricted Codex→Copilot delegation remains blocked.
+
+### Regression and F5 acceptance
+
+Automated coverage must include:
+
+- Manual default, directed session grants, exact-workspace persistent grants across sessions/restart, and no reciprocal/transitive/account-wide authority. One-off approval never creates a grant.
+- Alias/display rename versus agent ID recreation, account reassignment/removal, workspace changes, permission/instruction/model changes and change-then-revert. Tampered session grant references do not authorize execution.
+- Missing/corrupt storage, denied/global-disabled/untrusted cases, cross-provider ceiling refusal, cross-account content-consent disclosure and write-conflict rejection despite a valid grant.
+- Revocation while awaiting consent, connecting, preparing, submitting, streaming, retrying and in nested delegation. Cancel only dependent tasks, preserve uncertainty/partial history, and reject revoked grants and stale UI actions. Reuse existing cancellation/recovery tests.
+- Provider tool execution still prompts/denies as configured; teammate discovery does not grant delegation authority. Agent-generated tool requests cannot grant or extend scope.
+
+F5 scenarios:
+
+1. With manual mode, delegate twice across two named accounts: approve once, then deny; verify no remembered grant.
+2. Create A→B conversation authorization, repeat handoffs without Orpheus delegation prompts, and verify B→A and a different conversation still ask. Native tool approvals must remain independent.
+3. Create a persistent workspace grant. Reload and start another conversation in the same workspace; verify the grant applies without automatic task replay. A different workspace/account/agent must not match.
+4. Revoke during a long delegated task or pending consent. Verify the dependent child/descendants stop, unrelated turns continue, partial results remain, and retry needs fresh authorization. Exercise unconfirmed interruption without releasing writer protection.
+5. Change account binding, instructions, model or permissions; verify visible invalidation, including after reverting the change. Recheck supported Copilot→Codex collaboration and fail-closed restricted Codex→Copilot behavior with a grant present.

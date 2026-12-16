@@ -162,3 +162,42 @@ test('a passed provider reset only marks data stale; reset timers do not issue p
   ui.timers.at(-1)!();
   assert.equal(ui.messages.filter((message) => message.type === 'refreshQuota').length, reads);
 });
+
+test('delegation authorization batch UI sends explicit identities, direction and scope', () => {
+  const ui = mount();
+  ui.send({
+    accounts: [
+      { id: 'one', label: 'One', provider: 'codex', connected: true },
+      { id: 'two', label: 'Two', provider: 'copilot', connected: true },
+    ],
+    agents: [
+      { id: 'a', alias: 'origin', accountId: 'one', provider: 'codex' },
+      { id: 'b', alias: 'reviewer', accountId: 'two', provider: 'copilot' },
+      { id: 'c', alias: 'helper', accountId: 'one', provider: 'codex' },
+    ],
+    modelsByAccount: {},
+    delegationContext: { sessionId: 's', workspaceLabel: 'Repo', busy: false },
+    delegationGrants: [],
+  });
+  ui.doc.getElementById('delegation-fromAlias').value = 'origin';
+  ui.doc.getElementById('delegation-fromAlias').dispatch('change');
+  const checks = descendants(
+    ui.doc.getElementById('authorization-teammates'),
+    (n) => n.tagName === 'input',
+  );
+  assert.equal(checks.length, 2);
+  for (const check of checks) {
+    check.checked = true;
+    check.dispatch('change');
+  }
+  ui.doc.getElementById('authorization-scope').value = 'workspace';
+  ui.doc.getElementById('authorization-both').checked = true;
+  ui.doc.getElementById('authorization-grant').dispatch('click');
+  const request = ui.messages.at(-1)!;
+  assert.equal(request.type, 'grantDelegation');
+  assert.equal(request.fromAgentId, 'a');
+  assert.deepEqual(Array.from(request.toAgentIds as string[]), ['b', 'c']);
+  assert.equal(request.scope, 'workspace');
+  assert.equal(request.bidirectional, true);
+  assert.equal(request.sessionId, 's');
+});

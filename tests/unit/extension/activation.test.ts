@@ -9,6 +9,8 @@ test('bundled composition root registers sidebar and commands without connecting
   const views: string[] = [];
   const subscriptions: { dispose: () => void }[] = [];
   const disposable = { dispose() {} };
+  const settingsDisposable = { dispose() {} };
+  let settingsSubscriptions = 0;
   let panelsCreated = 0;
   let revealed = 0;
   const panelMessages: unknown[] = [];
@@ -39,6 +41,12 @@ test('bundled composition root registers sidebar and commands without connecting
           return disposable;
         },
       },
+      workspace: {
+        onDidChangeConfiguration: () => {
+          settingsSubscriptions++;
+          return settingsDisposable;
+        },
+      },
       window: {
         createWebviewPanel: () => {
           panelsCreated++;
@@ -61,6 +69,8 @@ test('bundled composition root registers sidebar and commands without connecting
     subscriptions,
   } as never);
   assert.equal(views[0], 'orpheus.chatView');
+  assert.equal(settingsSubscriptions, 1);
+  assert.ok(subscriptions.includes(settingsDisposable));
   for (const id of [
     'orpheus.signIn',
     'orpheus.disconnectAccount',

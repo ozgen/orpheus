@@ -1,3 +1,7 @@
+import {
+  DelegationAuthorization,
+  type DelegationAdmission,
+} from '../permissions/delegationAuthorization.ts';
 import { SteeringRejectedError } from '../providers/provider.contract.ts';
 import {
   effectiveAgentPermissions,
@@ -18,7 +22,7 @@ import {
   buildTaskRelevantSummary,
   type TeammateInfo,
 } from '../context/context.ts';
-import { evaluateDelegatedAction, type PermissionDecision } from '../permissions/permissions.ts';
+import { type PermissionDecision } from '../permissions/permissions.ts';
 
 export type AdapterResolver = (accountId: string) => ProviderAdapter;
 export type TeammateLister = (excludingAgentId: string) => Promise<TeammateInfo[]>;
@@ -37,6 +41,7 @@ export type DelegationApprover = (
 ) => Promise<boolean>;
 
 export interface DelegationPreview {
+  authorizationGrantId?: string;
   decision: PermissionDecision;
   crossAccount: boolean;
   alreadyParticipating: boolean;
@@ -89,6 +94,7 @@ export class Orchestration {
   private readonly connectionHint: ProviderConnectionHint;
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
+  private readonly authorization: DelegationAuthorization;
   private readonly active = new Map<string, ActiveTask>();
   private readonly repositoryWriters = new Map<string, ActiveTask>();
   // sessionId:agentAlias of in-flight compact() calls; guards against the active map below too.
@@ -103,6 +109,7 @@ export class Orchestration {
     hooks: ExecutionHooks = {},
     isProviderAvailable: ProviderAvailabilityCheck = async () => ({ available: true }),
     connectionHint: ProviderConnectionHint = () => true,
+    authorization?: DelegationAuthorization,
   ) {
     this.agents = agents;
     this.sessions = sessions;
@@ -112,6 +119,13 @@ export class Orchestration {
     this.hooks = hooks;
     this.isProviderAvailable = isProviderAvailable;
     this.connectionHint = connectionHint;
+    this.authorization =
+      authorization ??
+      new DelegationAuthorization(
+        { get: async () => undefined, store: async () => {}, delete: async () => {} },
+        agents,
+        sessions,
+      );
   }
 
   async *handlePrompt(
@@ -273,12 +287,8 @@ export class Orchestration {
     fromAgent: Agent,
     toAgent: Agent,
     session: Session,
-  ): PermissionDecision {
-    let decision = evaluateDelegatedAction(toAgent);
-    if (decision !== 'deny' && !session.participatingAgentIds.includes(toAgent.id))
-      decision = 'ask';
-    if (decision === 'allow' && fromAgent.accountId !== toAgent.accountId) decision = 'ask';
-    return decision;
+  ): Promise<PermissionDecision> {
+    return this.authorization.decision(session.id, fromAgent.id, toAgent.id);
   }
 
   // Propagate the parent ceiling so nested delegation cannot regain permissions.
@@ -307,6 +317,8 @@ export class Orchestration {
     toAlias: string,
   ): Promise<DelegationPreview | { error: string }> {
     try {
+      if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+        return { error: 'Agent-to-agent delegation is disabled in Orpheus settings' };
       const fromAgent = await this.agents.resolve(fromAlias);
       const toAgent = await this.agents.resolve(toAlias);
       if (fromAgent.id === toAgent.id) return { error: 'An agent cannot delegate to itself' };
@@ -315,7 +327,12 @@ export class Orchestration {
       const session = await this.sessions.get(sessionId);
       if (!session) return { error: 'Delegation session no longer exists' };
       const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
-      const decision = this.evaluateDelegationDecision(fromAgent, toAgent, session);
+      const authorization = await this.authorization.evaluation(
+        sessionId,
+        fromAgent.id,
+        toAgent.id,
+      );
+      const decision = authorization.decision;
       const permissionCeiling = this.computeDelegationCeiling(
         fromAgent,
         toAgent,
@@ -329,6 +346,7 @@ export class Orchestration {
         return { error: 'Receiving provider cannot enforce the inherited permission ceiling' };
       return {
         decision,
+        authorizationGrantId: authorization.grantId,
         crossAccount: fromAgent.accountId !== toAgent.accountId,
         alreadyParticipating: session.participatingAgentIds.includes(toAgent.id),
         permissionCeiling,
@@ -374,22 +392,9 @@ export class Orchestration {
       !this.hooks.delegationCeilingSupported(toAgent, ceiling)
     )
       throw new Error('Receiving provider cannot enforce the inherited permission ceiling');
-    const decision = this.evaluateDelegationDecision(fromAgent, toAgent, session);
+    const decision = await this.evaluateDelegationDecision(fromAgent, toAgent, session);
     if (decision === 'deny')
       throw new Error(`Delegation to @${toAlias} is not permitted by its delegation authorization`);
-    if (decision === 'ask') {
-      const approval = this.requestDelegationApproval(
-        fromAgent,
-        toAgent,
-        taskDescription,
-        sessionId,
-        parent?.controller.signal,
-      );
-      const approved = parent
-        ? await untilAborted(approval, parent.controller.signal)
-        : await approval;
-      if (!approved) throw new Error(`Delegation to @${toAlias} was denied`);
-    }
     parent?.controller.signal.throwIfAborted();
     const latestFrom = await this.agents.get(fromAgent.id);
     const latestTo = await this.agents.get(toAgent.id);
@@ -405,7 +410,7 @@ export class Orchestration {
       latestTo.provider !== toAgent.provider ||
       latestTo.alias !== toAlias ||
       latestSession.workspacePath !== session.workspacePath ||
-      this.evaluateDelegationDecision(latestFrom, latestTo, latestSession) === 'deny'
+      (await this.evaluateDelegationDecision(latestFrom, latestTo, latestSession)) === 'deny'
     )
       throw new Error('Delegation identity, workspace or authorization changed during approval');
     fromAgent = latestFrom;
@@ -432,6 +437,8 @@ export class Orchestration {
       fromAgent.id,
       parent,
       permissionCeiling,
+      undefined,
+      taskDescription,
     );
   }
 
@@ -465,18 +472,9 @@ export class Orchestration {
       const fromAgent = await this.agents.get(task.delegatedBy);
       if (!fromAgent) throw new Error('The delegating agent for this task no longer exists');
       await this.agents.validateBinding(fromAgent);
-      const decision = this.evaluateDelegationDecision(fromAgent, agent, session);
+      const decision = await this.evaluateDelegationDecision(fromAgent, agent, session);
       if (decision === 'deny')
         throw new Error(`Retry denied: delegation to @${agent.alias} is no longer permitted`);
-      if (decision === 'ask') {
-        const approved = await this.requestDelegationApproval(
-          fromAgent,
-          agent,
-          task.description,
-          sessionId,
-        );
-        if (!approved) throw new Error('Retry was denied');
-      }
       const availability = await this.isProviderAvailable(agent);
       if (!availability.available)
         throw new Error(
@@ -515,6 +513,7 @@ export class Orchestration {
     parent?: ActiveTask,
     permissionCeiling?: EffectivePermissions,
     existingTask?: SessionTask,
+    approvalText?: string,
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
@@ -560,12 +559,34 @@ export class Orchestration {
     parent?.controller.signal.addEventListener('abort', abortFromParent, { once: true });
     if (parent?.controller.signal.aborted) abortFromParent();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let admission: DelegationAdmission | undefined;
+    let reserved = false;
     let fullText = '';
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
     try {
+      if (task.delegatedBy) {
+        if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+          throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+        const source = await this.agents.get(task.delegatedBy);
+        if (!source) throw new Error('Delegating agent no longer exists');
+        admission = await this.authorization.acquire(
+          sessionId,
+          source.id,
+          agent.id,
+          (signal) =>
+            this.requestDelegationApproval(source, agent, approvalText ?? text, sessionId, signal),
+          controller.signal,
+        );
+        const abortAdmission = () => controller.abort(admission!.signal.reason);
+        admission.signal.addEventListener('abort', abortAdmission, { once: true });
+        if (admission.signal.aborted) abortAdmission();
+        task.delegationGrantId = admission.grantId;
+      }
+      controller.signal.throwIfAborted();
       await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching');
+      reserved = true;
       await this.sessions.appendHistory(sessionId, {
         agentId: agent.id,
         agentAlias: agent.alias,
@@ -646,6 +667,10 @@ export class Orchestration {
         );
       task.permissionCeiling = permissions;
       await this.sessions.saveTask(sessionId, task);
+      if (task.delegatedBy && this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
+        throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
+      await admission?.validate();
+      controller.signal.throwIfAborted();
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
@@ -728,8 +753,9 @@ export class Orchestration {
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
       try {
-        await this.sessions.finishTask(sessionId, task);
+        if (reserved) await this.sessions.finishTask(sessionId, task);
       } finally {
+        admission?.release();
         this.active.delete(key);
       }
     }

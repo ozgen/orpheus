@@ -955,3 +955,126 @@ test(
     }
   },
 );
+
+test('directed batch grants require trusted, current user confirmation and expose revocation', async () => {
+  const { SessionStore } = await import('../../../src/sessions/sessions.ts');
+  const { DelegationAuthorization } =
+    await import('../../../src/permissions/delegationAuthorization.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-grant-host-'));
+  try {
+    const storage = new FileStorage(dir),
+      accounts = new AccountStore(storage),
+      agents = new AgentStore(storage, accounts),
+      sessions = new SessionStore(storage),
+      secrets = new Map<string, string>();
+    await accounts.create({ id: 'one', provider: 'codex', label: 'One', credentialHandle: {} });
+    await accounts.create({ id: 'two', provider: 'codex', label: 'Two', credentialHandle: {} });
+    for (const id of ['a', 'b', 'c'])
+      await agents.create({
+        id,
+        alias: id,
+        provider: 'codex',
+        accountId: id === 'a' ? 'one' : 'two',
+      });
+    await sessions.create('s');
+    await sessions.setWorkspacePath('s', dir);
+    const authorization = new DelegationAuthorization(
+      {
+        get: async (k) => secrets.get(k),
+        store: async (k, v) => {
+          secrets.set(k, v);
+        },
+        delete: async (k) => {
+          secrets.delete(k);
+        },
+      },
+      agents,
+      sessions,
+      accounts,
+    );
+    let trusted = true;
+    let sessionId = 's';
+    let change: undefined | (() => Promise<void>);
+    const details: string[] = [];
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {
+      workspace: {
+        get isTrusted() {
+          return trusted;
+        },
+      },
+      window: {
+        showWarningMessage: async (message: string, options: { detail?: string }) => {
+          details.push(options.detail ?? message);
+          await change?.();
+          return message.startsWith('Revoke') ? 'Revoke' : 'Authorize';
+        },
+      },
+    });
+    const registry = {
+      isConnected: () => false,
+      quotaFor: () => ({ status: 'unavailable', refreshing: false }),
+      mcpReadyFor: () => false,
+      mcpFailureReasonFor: () => undefined,
+    };
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      authorization,
+      codexAdapters: registry,
+      onChange: async () => {},
+      getDelegationContext: async () => ({ sessionId, busy: false, workspaceLabel: dir }),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage: (message: ManagementWebviewMessage) => Promise<void>;
+    };
+    const messages: ManagementHostMessage[] = [];
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    const grant: ManagementWebviewMessage = {
+      type: 'grantDelegation',
+      sessionId: 's',
+      fromAgentId: 'a',
+      toAgentIds: ['b', 'c'],
+      scope: 'workspace',
+      bidirectional: true,
+    };
+    trusted = false;
+    await assert.rejects(() => host.handleMessage(grant), /trusted workspace/);
+    assert.equal(secrets.size, 0);
+    trusted = true;
+    await host.handleMessage(grant);
+    assert.equal((await authorization.list()).length, 4);
+    assert.match(details[0], /account ID one/);
+    assert.match(details[0], /account ID two/);
+    assert.match(details[0], /↔/);
+    assert.match(details[0], /future conversations/);
+    const first = (await authorization.list())[0];
+    await host.handleMessage({ type: 'revokeDelegation', id: first.id });
+    assert.ok((await authorization.list())[0].revokedAt);
+    sessionId = 'other';
+    await assert.rejects(() => host.handleMessage(grant), /scope changed/);
+    sessionId = 's';
+    change = async () => {
+      await agents.update({
+        ...(await agents.get('a'))!,
+        instructions: 'changed during confirmation',
+      });
+    };
+    await assert.rejects(
+      () => host.handleMessage(grant),
+      /configuration changed during confirmation/,
+    );
+    assert.ok(
+      messages.some(
+        (message) => message.type === 'state' && message.state.delegationGrants?.length === 4,
+      ),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

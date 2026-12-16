@@ -52,6 +52,7 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  delegationGrantId?: string;
   agentAlias?: string;
   responseParts?: ResponsePart[];
   id: string;

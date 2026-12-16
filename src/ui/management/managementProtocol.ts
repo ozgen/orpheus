@@ -1,3 +1,4 @@
+import type { DelegationGrant } from '../../permissions/delegationAuthorization.ts';
 import type {
   ApprovalPolicy,
   DelegationAuthorization,
@@ -81,6 +82,7 @@ export interface ManagementRenderState {
   delegationSubmitResult?: { ok: boolean; error?: string };
   settingsValues?: OrpheusSettingsValues;
   accountMechanisms?: AccountMechanismStatus[];
+  delegationGrants?: DelegationGrant[];
 }
 
 export type ManagementHostMessage =
@@ -90,6 +92,15 @@ export type ManagementHostMessage =
 
 export type ManagementWebviewMessage =
   | { type: 'ready' }
+  | {
+      type: 'grantDelegation';
+      sessionId: string;
+      fromAgentId: string;
+      toAgentIds: string[];
+      scope: 'session' | 'workspace';
+      bidirectional: boolean;
+    }
+  | { type: 'revokeDelegation'; id: string }
   | { type: 'refreshQuota'; accountId?: string }
   | { type: 'createAgent'; agent: Omit<AgentDetail, 'id'> }
   | { type: 'updateAgent'; agent: AgentDetail }

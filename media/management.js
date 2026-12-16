@@ -513,7 +513,82 @@
       });
   }
 
+  const selectedAuthorizationTeammates = new Set();
+  let authorizationRoster;
+  function renderAuthorizations() {
+    const source = currentState.agents.find((a) => a.alias === byId('delegation-fromAlias').value);
+    const signature = JSON.stringify([
+      source?.id,
+      currentState.agents.map((a) => [a.id, a.alias, a.accountId]),
+    ]);
+    if (signature !== authorizationRoster) {
+      authorizationRoster = signature;
+      selectedAuthorizationTeammates.clear();
+      byId('authorization-teammates').replaceChildren();
+      for (const agent of currentState.agents.filter((a) => a.id !== source?.id)) {
+        const label = document.createElement('label'),
+          check = document.createElement('input');
+        check.type = 'checkbox';
+        check.addEventListener('change', () => {
+          if (check.checked) selectedAuthorizationTeammates.add(agent.id);
+          else selectedAuthorizationTeammates.delete(agent.id);
+        });
+        label.append(
+          check,
+          document.createTextNode(
+            ` ${source?.alias ?? 'Origin'} → @${agent.alias} · ${accountLabel(agent.accountId)}`,
+          ),
+        );
+        byId('authorization-teammates').appendChild(label);
+      }
+    }
+    const list = byId('authorization-list');
+    list.replaceChildren();
+    for (const grant of currentState.delegationGrants || []) {
+      const from = currentState.agents.find((a) => a.id === grant.fromAgentId),
+        to = currentState.agents.find((a) => a.id === grant.toAgentId);
+      const row = document.createElement('div');
+      row.className = 'card';
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = `@${from?.alias ?? grant.fromAgentId} → @${to?.alias ?? grant.toAgentId}`;
+      title.title = `Agent IDs: ${grant.fromAgentId} → ${grant.toAgentId}`;
+      const accounts = document.createElement('span');
+      accounts.className = 'subtitle';
+      accounts.textContent = `${accountLabel(grant.fromAccountId)} (${grant.fromProvider}) → ${accountLabel(grant.toAccountId)} (${grant.toProvider})`;
+      accounts.title = `Account IDs: ${grant.fromAccountId} → ${grant.toAccountId}`;
+      const scope = document.createElement('span');
+      scope.className = 'subtitle';
+      scope.textContent = `${grant.scope === 'session' ? 'Conversation ' + grant.sessionId : 'Workspace'} · ${grant.workspace ?? 'General conversation'} · ${grant.revokedAt ? 'Inactive: ' + grant.reason : 'Active'}`;
+      meta.append(title, accounts, scope);
+      const revoke = document.createElement('button');
+      revoke.className = 'secondary';
+      revoke.textContent = 'Revoke';
+      revoke.disabled = !!grant.revokedAt;
+      revoke.addEventListener('click', () =>
+        vscode.postMessage({ type: 'revokeDelegation', id: grant.id }),
+      );
+      row.append(meta, revoke);
+      list.appendChild(row);
+    }
+  }
+  byId('authorization-grant').addEventListener('click', () => {
+    const source = currentState.agents.find((a) => a.alias === byId('delegation-fromAlias').value);
+    if (!source || !selectedAuthorizationTeammates.size) return;
+    vscode.postMessage({
+      type: 'grantDelegation',
+      sessionId: currentState.delegationContext?.sessionId,
+      fromAgentId: source.id,
+      toAgentIds: [...selectedAuthorizationTeammates],
+      scope: byId('authorization-scope').value,
+      bidirectional: byId('authorization-both').checked,
+    });
+  });
+
   function renderDelegationInfo() {
+    renderAuthorizations();
     const context = currentState.delegationContext;
     byId('delegation-context').textContent = context
       ? `Conversation: ${context.workspaceLabel || 'General conversation (no workspace)'}${context.busy ? ' · Busy: this conversation is currently running a turn' : ''}`
@@ -538,8 +613,8 @@
       definitivelyProhibited = preview.decision === 'deny';
       previewEl.textContent =
         `Preview (re-checked on submit): ${preview.decision}` +
-        `${preview.crossAccount ? ' · cross-account consent required' : ''}` +
-        `${!preview.alreadyParticipating ? ' · not yet in this conversation (treated as ask)' : ''}` +
+        `${preview.crossAccount ? (preview.decision === 'allow' ? ' · cross-account transfer authorized by directed grant' : ' · cross-account consent required') : ''}` +
+        `${preview.decision === 'allow' ? ' · directed grant ' + (preview.authorizationGrantId || '').slice(0, 8) : preview.decision === 'ask' ? ' · manual approval required' : ''}` +
         ` · effective permission: ${perm.permissionMode} / ${perm.approvalPolicy} / ${perm.networkAccess ? 'network allowed' : 'no network'}` +
         // Disconnected providers connect lazily when the turn runs.
         `${preview.providerConnected ? '' : ' · provider not yet connected (will connect automatically)'}`;

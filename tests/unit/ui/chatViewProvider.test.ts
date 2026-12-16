@@ -22,7 +22,11 @@ import type { PendingApproval } from '../../../src/ui/approvalRegistry.ts';
 
 const entry = fileURLToPath(new URL('../../../src/ui/chatViewProvider.ts', import.meta.url));
 
-async function setup(failConnection = true, isProviderAvailable?: ProviderAvailabilityCheck) {
+async function setup(
+  failConnection = true,
+  isProviderAvailable?: ProviderAvailabilityCheck,
+  approveDelegation: () => Promise<boolean> = async () => false,
+) {
   const adapter = createFakeCodexAdapter();
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-host-'));
   const repo = join(dir, 'repo');
@@ -130,7 +134,7 @@ async function setup(failConnection = true, isProviderAvailable?: ProviderAvaila
     sessions,
     () => adapter,
     async () => [],
-    undefined,
+    approveDelegation,
     {
       prepare: async () => {
         await provider.refresh();
@@ -685,7 +689,7 @@ test('T059: retryTask re-invokes orchestration.retry for the addressed task and 
 });
 
 test('getDelegationContext/previewDelegation/requestDelegation wrap buildBaseState/Orchestration.previewDelegation/runDelegation, never reimplementing them', async () => {
-  const { dir, host, provider, sessions, states } = await setup(false);
+  const { dir, host, provider, sessions, states } = await setup(false, undefined, async () => true);
   try {
     const storage = new FileStorage(dir);
     const agents = new AgentStore(storage, new AccountStore(storage));
@@ -752,6 +756,7 @@ test('handleAgentToolCall (agent-initiated delegation) applies the same restart-
   const { dir, host, provider, agents, sessions, adapter, registry, states } = await setup(
     false,
     async () => ({ available: true }),
+    async () => true,
   );
   try {
     // The shared fixture assumes one submit; delegation needs an unconditional connection stub.
