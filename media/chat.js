@@ -152,6 +152,8 @@
     }
   }
   function permissionLabel(agent) {
+    if (agent?.provider === 'copilot')
+      return 'Copilot tool approval policy; no Codex-equivalent OS or network sandbox guarantee';
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
     const mode =
       { readOnly: 'Read-only', workspaceWrite: 'Workspace write', dangerFullAccess: 'Full access' }[
@@ -181,19 +183,29 @@
       byId('model').textContent = agent?.model || 'Default model';
       byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
       const permission = byId('permissions');
-      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}. Change for this conversation only.`;
+      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' ? '.' : '. Change for this conversation only.'}`;
       permission.setAttribute('aria-label', permission.title);
-      permission.dataset.mode = currentState.workspaceFree
-        ? 'conversation'
-        : agent?.permissionMode || 'readOnly';
-      byId('permission-label').textContent = currentState.workspaceFree
-        ? 'Chat only'
-        : { readOnly: 'Read-only', workspaceWrite: 'Workspace', dangerFullAccess: 'Full access' }[
-            agent?.permissionMode
-          ] || 'Read-only';
+      permission.dataset.mode =
+        agent?.provider === 'copilot'
+          ? 'provider'
+          : currentState.workspaceFree
+            ? 'conversation'
+            : agent?.permissionMode || 'readOnly';
+      byId('permission-label').textContent =
+        agent?.provider === 'copilot'
+          ? 'Tool approvals'
+          : currentState.workspaceFree
+            ? 'Chat only'
+            : {
+                readOnly: 'Read-only',
+                workspaceWrite: 'Workspace',
+                dangerFullAccess: 'Full access',
+              }[agent?.permissionMode] || 'Read-only';
       const working = isWorking(agentSelect.value);
       byId('compact-context').disabled = working;
-      for (const id of ['permissions', 'model', 'reasoning']) byId(id).disabled = working || !agent;
+      for (const id of ['permissions', 'model', 'reasoning'])
+        byId(id).disabled =
+          working || !agent || (id === 'permissions' && agent.provider !== 'codex');
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
           ? 'Available after this turn finishes; changes apply to the next turn'

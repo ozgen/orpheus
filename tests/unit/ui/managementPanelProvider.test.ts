@@ -630,6 +630,12 @@ test('buildState reports configured vs active collaboration mechanism per accoun
       provider: 'codex',
       credentialHandle: {},
     });
+    await accounts.create({
+      id: 'copilot-connected',
+      label: 'GitHub',
+      provider: 'copilot',
+      credentialHandle: {},
+    });
     const { ManagementPanelProvider } = await loadHostModule<
       typeof import('../../../src/ui/management/managementPanelProvider.ts')
     >(entry, {});
@@ -637,6 +643,11 @@ test('buildState reports configured vs active collaboration mechanism per accoun
     const provider = new ManagementPanelProvider({
       accounts,
       agents,
+      copilotAdapters: {
+        isConnected: () => true,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
+        collaborationFor: () => ({ active: 'mcpPending' }),
+      },
       codexAdapters: {
         isConnected: (id: string) => id !== 'not-connected',
         mcpReadyFor: (id: string) => id === 'mcp-ok',
@@ -670,6 +681,9 @@ test('buildState reports configured vs active collaboration mechanism per accoun
     const byId = Object.fromEntries(
       (state.state.accountMechanisms ?? []).map((a) => [a.accountId, a]),
     );
+    assert.equal(byId['copilot-connected'].configuredMechanism, 'mcp');
+    assert.equal(byId['copilot-connected'].activeMechanism, 'mcpPending');
+    assert.equal(byId['copilot-connected'].reconnectRequired, false);
     assert.equal(byId['mcp-ok'].activeMechanism, 'mcp');
     assert.equal(byId['mcp-ok'].configuredMechanism, 'mcp');
     assert.equal(byId['mcp-ok'].reconnectRequired, false);

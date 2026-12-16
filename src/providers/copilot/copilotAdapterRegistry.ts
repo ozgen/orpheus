@@ -98,6 +98,15 @@ export class CopilotAdapterRegistry {
     }
   }
 
+  collaborationFor(accountId: string): {
+    active: 'mcp' | 'mcpPending' | 'notConnected';
+    error?: string;
+  } {
+    const adapter = this.live.get(accountId);
+    if (!adapter?.isConnected) return { active: 'notConnected' };
+    return adapter.collaborationStatus();
+  }
+
   quotaFor(accountId: string): QuotaState {
     const cached = this.quotas.get(accountId);
     if (!cached || !hasQuotaData(cached.info))
@@ -152,11 +161,14 @@ export class CopilotAdapterRegistry {
   }
 
   async shutdown(accountId: string): Promise<void> {
+    await this.connecting.get(accountId)?.catch(() => {});
     const adapter = this.live.get(accountId);
-    const connecting = this.connecting.get(accountId);
-    this.disconnect(accountId);
-    await connecting?.catch(() => {});
-    await adapter?.shutdown();
+    this.live.delete(accountId);
+    try {
+      await adapter?.shutdown();
+    } finally {
+      this.disconnect(accountId);
+    }
   }
 
   disposeAll(): void {

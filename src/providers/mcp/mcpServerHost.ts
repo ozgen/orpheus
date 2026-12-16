@@ -14,6 +14,7 @@ import {
 } from './orpheusMcpTools.ts';
 
 export interface McpServerHost {
+  isConnected?(): boolean;
   // Restart rotates the authentication token.
   start(): Promise<{ ipcPath: string; token: string }>;
   // Closing live connections also terminates their bridge processes.
@@ -51,15 +52,21 @@ export function createMcpServerHost(
   _codexHome: string,
   toolDeps: McpToolDeps,
   log: (message: string) => void = () => {},
+  boundThreadId?: string,
+  onConnectionChange: () => void = () => {},
 ): McpServerHost {
   let listener: NetServer | undefined;
   let currentToken = '';
   let socketDir: string | undefined;
   const sockets = new Set<Socket>();
+  const authenticated = new Set<Socket>();
 
   function handleConnection(socket: Socket): void {
     sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
+    socket.once('close', () => {
+      sockets.delete(socket);
+      if (authenticated.delete(socket)) onConnectionChange();
+    });
     socket.once('error', () => {
       // Authenticated socket errors are reported by SocketTransport.
     });
@@ -80,6 +87,8 @@ export function createMcpServerHost(
         socket.destroy();
         return;
       }
+      authenticated.add(socket);
+      onConnectionChange();
       void connectMcpServer(socket, rest);
     };
     socket.on('data', onPreambleData);
@@ -94,7 +103,8 @@ export function createMcpServerHost(
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: ORPHEUS_MCP_TOOLS }));
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const meta = request.params._meta as { threadId?: unknown } | undefined;
-      const threadId = typeof meta?.threadId === 'string' ? meta.threadId : undefined;
+      const threadId =
+        boundThreadId ?? (typeof meta?.threadId === 'string' ? meta.threadId : undefined);
       // Exclude tool arguments from logs; they may contain private task text.
       log(`Orpheus MCP: received tools/call "${request.params.name}" for account ${accountId}`);
       const result = await handleOrpheusMcpToolCall(
@@ -122,6 +132,7 @@ export function createMcpServerHost(
   async function stop(): Promise<void> {
     for (const socket of sockets) socket.destroy();
     sockets.clear();
+    authenticated.clear();
     const current = listener;
     listener = undefined;
     if (current) await new Promise<void>((resolve) => current.close(() => resolve()));
@@ -131,6 +142,7 @@ export function createMcpServerHost(
   }
 
   return {
+    isConnected: () => authenticated.size > 0,
     async start() {
       await stop();
       currentToken = randomBytes(32).toString('hex');

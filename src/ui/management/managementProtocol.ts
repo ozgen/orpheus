@@ -58,11 +58,12 @@ export interface OrpheusSettingsValues {
 
 // Configured and active mechanisms may differ until the next account connection.
 export interface AccountMechanismStatus {
+  provider?: ProviderId;
   accountId: string;
   label: string;
   connected: boolean;
   configuredMechanism: 'mcp' | 'dynamicTools';
-  activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected';
+  activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' | 'mcpPending';
   mcpFailureReason?: string;
   reconnectRequired: boolean;
 }

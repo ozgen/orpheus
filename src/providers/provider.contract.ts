@@ -159,6 +159,11 @@ export interface AdapterRegistry {
 }
 
 export interface ProviderAdapter {
+  canEnforceDelegation?(permissions: {
+    permissionMode: string;
+    approvalPolicy: string;
+    networkAccess: boolean;
+  }): boolean;
   readonly capabilities: ProviderCapabilities;
   connect(accountHandle: unknown): Promise<void>;
   submitPrompt(

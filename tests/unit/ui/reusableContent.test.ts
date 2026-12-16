@@ -929,3 +929,30 @@ test('working agents select Queue or Steer with one Send and retain rejected ins
     globalThis.document = previous;
   }
 });
+
+test('Copilot composer presents tool approvals without claiming a Codex sandbox', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.send({
+      type: 'state',
+      state: {
+        sessionId: 's',
+        accounts: [],
+        agents: [{ id: 'cp', alias: 'reviewer', accountId: 'cp-account', provider: 'copilot' }],
+        history: [],
+        pendingApprovals: [],
+        view: 'chat',
+      },
+    });
+    assert.equal(ui.doc.getElementById('permission-label').textContent, 'Tool approvals');
+    assert.match(
+      ui.doc.getElementById('permissions').title,
+      /no Codex-equivalent OS or network sandbox/,
+    );
+    assert.equal(ui.doc.getElementById('permissions').disabled, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});

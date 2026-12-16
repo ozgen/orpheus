@@ -73,7 +73,18 @@ export async function handleOrpheusMcpToolCall(
   if (!agentAlias) return errorResult('Could not resolve the calling agent');
 
   if (toolName === 'list_teammates') {
-    const teammates = await deps.listAvailableTeammates(agentId);
+    const candidates = await deps.listAvailableTeammates(agentId);
+    const eligible = await Promise.all(
+      candidates.map(async (teammate) => {
+        const preview = await deps.orchestration.previewDelegation(
+          sessionId,
+          agentAlias,
+          teammate.alias,
+        );
+        return !('error' in preview) && preview.decision !== 'deny';
+      }),
+    );
+    const teammates = candidates.filter((_, index) => eligible[index]);
     return {
       content: [{ type: 'text', text: JSON.stringify(teammates) }],
     };

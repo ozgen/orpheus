@@ -15,7 +15,7 @@ import { createMcpServerHost } from '../../../src/providers/mcp/mcpServerHost.ts
 import { SocketTransport } from '../../../src/providers/mcp/socketTransport.ts';
 import type { McpToolDeps } from '../../../src/providers/mcp/orpheusMcpTools.ts';
 
-async function setup() {
+async function setup(boundThreadId?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
   const storage = new FileStorage(dir);
   const accounts = new AccountStore(storage);
@@ -51,7 +51,13 @@ async function setup() {
     refresh: async () => {},
   };
   const logs: string[] = [];
-  const host = createMcpServerHost('acc-1', dir, toolDeps, (message) => logs.push(message));
+  const host = createMcpServerHost(
+    'acc-1',
+    dir,
+    toolDeps,
+    (message) => logs.push(message),
+    boundThreadId,
+  );
   return { dir, host, logs };
 }
 
@@ -336,6 +342,34 @@ test('a tool call reaching the handler is logged (sanitized: tool name and accou
     );
   } finally {
     await host.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('session-bound MCP ignores missing or forged provider metadata', async () => {
+  const { dir, host } = await setup('thread-caller');
+  try {
+    const { ipcPath, token } = await host.start();
+    assert.equal(host.isConnected?.(), false);
+    const { client, socket } = await connectAuthenticatedClient(ipcPath, token);
+    try {
+      for (const meta of [undefined, { threadId: 'forged-thread' }]) {
+        const result = await client.callTool({
+          name: 'list_teammates',
+          arguments: {},
+          _meta: meta,
+        });
+        assert.equal(result.isError, undefined);
+        assert.equal(host.isConnected?.(), true);
+        assert.match(JSON.stringify(result.content), /reviewer/);
+      }
+    } finally {
+      await client.close();
+      socket.destroy();
+    }
+  } finally {
+    await host.stop();
+    assert.equal(host.isConnected?.(), false);
     await rm(dir, { recursive: true, force: true });
   }
 });

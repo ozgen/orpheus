@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { MCPServerConfig } from '@microsoft/copilot-sdk';
 import { CopilotClient, RuntimeConnection } from '@microsoft/copilot-sdk';
 import type {
   CopilotSession,
@@ -76,17 +78,35 @@ export class CopilotAdapter implements ProviderAdapter {
     return this.connected;
   }
 
+  private readonly mcpSessions = new Map<
+    string,
+    { servers: Record<string, MCPServerConfig>; isReady?: () => boolean; stop: () => Promise<void> }
+  >();
+  private mcpFailure: string | undefined;
+  private readonly subscriptions = new Map<string, () => void>();
   private readonly sessions = new Map<string, CopilotSession>();
   private readonly streams = new Map<string, TurnStream>();
   private readonly approve: (request: CopilotApprovalRequest) => Promise<'approve' | 'deny'>;
   private readonly log: (message: string) => void;
 
+  private readonly createMcp?: (threadId: string) => Promise<{
+    servers: Record<string, MCPServerConfig>;
+    isReady?: () => boolean;
+    stop: () => Promise<void>;
+  }>;
+
   constructor(
     approve: (request: CopilotApprovalRequest) => Promise<'approve' | 'deny'> = async () => 'deny',
     log: (message: string) => void = () => {},
+    createMcp?: (threadId: string) => Promise<{
+      servers: Record<string, MCPServerConfig>;
+      isReady?: () => boolean;
+      stop: () => Promise<void>;
+    }>,
   ) {
     this.approve = approve;
     this.log = log;
+    this.createMcp = createMcp;
   }
 
   async connect(accountHandle: unknown): Promise<void> {
@@ -115,53 +135,105 @@ export class CopilotAdapter implements ProviderAdapter {
     stream.wake?.();
   }
 
+  static supportsDelegationCeiling(permissions: {
+    permissionMode: string;
+    approvalPolicy: string;
+    networkAccess: boolean;
+  }): boolean {
+    return (
+      permissions.permissionMode === 'dangerFullAccess' &&
+      permissions.networkAccess &&
+      permissions.approvalPolicy === 'never'
+    );
+  }
+
+  canEnforceDelegation(permissions: {
+    permissionMode: string;
+    approvalPolicy: string;
+    networkAccess: boolean;
+  }): boolean {
+    return CopilotAdapter.supportsDelegationCeiling(permissions);
+  }
+
+  collaborationStatus(): { active: 'mcp' | 'mcpPending'; error?: string } {
+    return {
+      active: [...this.mcpSessions.values()].some((entry) => entry.isReady?.())
+        ? 'mcp'
+        : 'mcpPending',
+      error: this.mcpFailure,
+    };
+  }
+
   private onRequestHandler(): PermissionHandler {
     return async (request) => {
+      if (
+        this.createMcp &&
+        request.kind === 'mcp' &&
+        request.serverName === 'orpheus' &&
+        [
+          'list_teammates',
+          'delegate_task',
+          'orpheus-list_teammates',
+          'orpheus-delegate_task',
+        ].includes(request.toolName) &&
+        !request.managedApprovalRequired
+      ) {
+        this.log(
+          `[permission] authorized Orpheus MCP kind=${request.kind} tool=${request.toolName}`,
+        );
+        return { kind: 'approve-once' };
+      }
       const decision = await this.approve({ kind: request.kind, request });
       if (decision === 'approve') return { kind: 'approve-once' };
-      this.log(`[permission] denied kind=${request.kind}`);
+      this.log(
+        `[permission] denied kind=${request.kind}${request.kind === 'mcp' ? ` server=${request.serverName} tool=${request.toolName} managed=${!!request.managedApprovalRequired}` : ''}`,
+      );
       return { kind: 'reject', feedback: 'Denied by Orpheus permission policy.' };
     };
   }
 
   private attachSession(sessionId: string, session: CopilotSession): void {
     this.sessions.set(sessionId, session);
-    session.on((event: SessionEvent) => {
-      switch (event.type) {
-        case 'assistant.message_delta':
-          this.push(sessionId, {
-            type: 'delta',
-            text: event.data.deltaContent,
-            itemId: event.data.messageId,
-          });
-          break;
-        case 'assistant.message':
-          this.push(sessionId, {
-            type: 'message',
-            itemId: event.data.messageId,
-            text: event.data.content,
-          });
-          break;
-        case 'tool.execution_start': {
-          const activity = copilotActivity('start', event.data);
-          if (activity) this.push(sessionId, { type: 'activity', activity });
-          break;
+    this.subscriptions.get(sessionId)?.();
+    this.subscriptions.set(
+      sessionId,
+      session.on((event: SessionEvent) => {
+        switch (event.type) {
+          case 'assistant.message_delta':
+            this.push(sessionId, {
+              type: 'delta',
+              text: event.data.deltaContent,
+              itemId: event.data.messageId,
+            });
+            break;
+          case 'assistant.message':
+            this.push(sessionId, {
+              type: 'message',
+              itemId: event.data.messageId,
+              text: event.data.content,
+            });
+            break;
+          case 'tool.execution_start': {
+            const activity = copilotActivity('start', event.data);
+            if (activity) this.push(sessionId, { type: 'activity', activity });
+            break;
+          }
+          case 'tool.execution_complete': {
+            const activity = copilotActivity('complete', event.data);
+            if (activity) this.push(sessionId, { type: 'activity', activity });
+            break;
+          }
+          case 'session.error':
+            this.push(sessionId, { type: 'error', message: event.data.message });
+            break;
+          case 'session.idle':
+            this.push(sessionId, { type: 'done' });
+            break;
+          default:
+            break;
         }
-        case 'tool.execution_complete': {
-          const activity = copilotActivity('complete', event.data);
-          if (activity) this.push(sessionId, { type: 'activity', activity });
-          break;
-        }
-        case 'session.error':
-          this.push(sessionId, { type: 'error', message: event.data.message });
-          break;
-        case 'session.idle':
-          this.push(sessionId, { type: 'done' });
-          break;
-        default:
-          break;
-      }
-    });
+      }),
+    );
   }
 
   async submitPrompt(
@@ -170,12 +242,34 @@ export class CopilotAdapter implements ProviderAdapter {
     options?: PromptOptions,
   ): Promise<SubmitPromptResult> {
     const client = this.requireClient();
-    let sessionId = threadRef;
+    if (threadRef && this.streams.has(threadRef))
+      throw new Error('This Copilot session already has an active turn');
+    let sessionId = threadRef ?? randomUUID();
+    if (!this.mcpSessions.has(sessionId) && this.createMcp) {
+      try {
+        this.mcpSessions.set(sessionId, await this.createMcp(sessionId));
+        this.mcpFailure = undefined;
+      } catch (error) {
+        this.mcpFailure = error instanceof Error ? error.message : String(error);
+        throw error;
+      }
+    }
+    const mcp = this.mcpSessions.get(sessionId);
+    const systemMessage = options?.instructions
+      ? {
+          mode: 'append' as const,
+          content:
+            options.instructions +
+            '\nUse Orpheus list_teammates and delegate_task for teammate collaboration.',
+        }
+      : undefined;
     let session = sessionId ? this.sessions.get(sessionId) : undefined;
-    if (!session && sessionId) {
+    if (threadRef) {
       // threadRef is known (persisted from a prior process) but not attached in this
       // adapter instance yet — resume it rather than silently starting a new session.
       const resumed = await client.resumeSession(sessionId, {
+        mcp: mcp ? { servers: mcp.servers } : undefined,
+        systemMessage,
         permissions: {
           mode: permissionsModeFor(options?.permissionMode),
           onRequest: this.onRequestHandler(),
@@ -185,6 +279,9 @@ export class CopilotAdapter implements ProviderAdapter {
       session = resumed;
     } else if (!session) {
       const created = await client.createSession({
+        sessionId,
+        mcp: mcp ? { servers: mcp.servers } : undefined,
+        systemMessage,
         model: options?.model,
         workingDirectory: options?.cwd,
         events: { streaming: true },
@@ -196,6 +293,8 @@ export class CopilotAdapter implements ProviderAdapter {
           onRequest: this.onRequestHandler(),
         },
       });
+      if (created.sessionId !== sessionId)
+        throw new Error('Copilot did not preserve the requested session identity');
       sessionId = created.sessionId;
       this.attachSession(sessionId, created);
       session = created;
@@ -290,14 +389,24 @@ export class CopilotAdapter implements ProviderAdapter {
       this.push(id, { type: 'error', message: 'Copilot connection closed' });
     this.connected = false;
     this.sessions.clear();
+    for (const unsubscribe of this.subscriptions.values()) unsubscribe();
+    this.subscriptions.clear();
+    for (const mcp of this.mcpSessions.values()) void mcp.stop();
+    this.mcpSessions.clear();
     void this.client?.stop();
     this.client = undefined;
   }
 
   async shutdown(): Promise<void> {
+    for (const id of this.streams.keys())
+      this.push(id, { type: 'error', message: 'Copilot connection closed' });
     const client = this.client;
     this.connected = false;
     this.sessions.clear();
+    for (const unsubscribe of this.subscriptions.values()) unsubscribe();
+    this.subscriptions.clear();
+    await Promise.all([...this.mcpSessions.values()].map((mcp) => mcp.stop()));
+    this.mcpSessions.clear();
     this.client = undefined;
     if (client) await client.stop();
   }

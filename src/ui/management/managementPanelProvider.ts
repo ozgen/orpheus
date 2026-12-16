@@ -417,31 +417,41 @@ export class ManagementPanelProvider {
       };
     });
     const settingsValues = this.deps.readOrpheusSettings();
-    // MCP-vs-dynamicTools is a Codex-specific delegation-mechanism choice; Copilot has
-    // no equivalent duality yet, so it has no entry here.
-    const accountMechanisms = accounts
-      .filter((account) => account.provider === 'codex')
-      .map((account) => {
-        const connected = this.deps.codexAdapters.isConnected(account.id);
-        const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
-        const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
-          ? 'notConnected'
-          : mcpReady
-            ? 'mcp'
-            : 'dynamicTools';
-        const configuredMechanism: 'mcp' | 'dynamicTools' = settingsValues.mcpDelegationEnabled
-          ? 'mcp'
-          : 'dynamicTools';
+    const accountMechanisms = accounts.map((account) => {
+      if (account.provider === 'copilot') {
+        const status = this.deps.copilotAdapters.collaborationFor(account.id);
         return {
           accountId: account.id,
           label: account.label,
-          connected,
-          configuredMechanism,
-          activeMechanism,
-          mcpFailureReason: this.deps.codexAdapters.mcpFailureReasonFor(account.id),
-          reconnectRequired: connected && activeMechanism !== configuredMechanism,
+          provider: account.provider,
+          connected: this.deps.copilotAdapters.isConnected(account.id),
+          configuredMechanism: 'mcp' as const,
+          activeMechanism: status.active,
+          mcpFailureReason: status.error,
+          reconnectRequired: false,
         };
-      });
+      }
+      const connected = this.deps.codexAdapters.isConnected(account.id);
+      const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
+      const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
+        ? 'notConnected'
+        : mcpReady
+          ? 'mcp'
+          : 'dynamicTools';
+      const configuredMechanism: 'mcp' | 'dynamicTools' = settingsValues.mcpDelegationEnabled
+        ? 'mcp'
+        : 'dynamicTools';
+      return {
+        accountId: account.id,
+        label: account.label,
+        provider: account.provider,
+        connected,
+        configuredMechanism,
+        activeMechanism,
+        mcpFailureReason: this.deps.codexAdapters.mcpFailureReasonFor(account.id),
+        reconnectRequired: connected && activeMechanism !== configuredMechanism,
+      };
+    });
     return {
       accounts: accountDetails,
       agents: agentDetails,

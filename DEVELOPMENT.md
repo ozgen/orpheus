@@ -2,6 +2,44 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Copilot MCP end-to-end corrections: 2026-12-16
+
+The F5 permission event confirmed `serverName: orpheus`, `toolName: orpheus-list_teammates`, `readOnly: true`. The callback previously accepted only unprefixed names. It now accepts the exact bare/prefixed Orpheus discovery and delegation identities, only on the configured Orpheus server and without overriding managed approval. Unknown tools, other servers and non-MCP permissions remain denied. Discovery is read-only; executing delegate_task still crosses Orpheus consent and inherited-ceiling checks.
+
+Settings previously filtered accounts to Codex only. It now enumerates all accounts and reports Copilot's configured MCP mechanism, pending native-session bridge, authenticated bridge connection or disconnected state. Copilot never claims a dynamic-tools fallback. Authenticated socket connection/closure refreshes Settings. Registry shutdown now awaits the adapter's bridge/runtime cleanup instead of disposing before shutdown could await it.
+
+Copilot's composer now says Tool approvals and explicitly disclaims Codex-equivalent OS/network sandbox guarantees. Its unsupported permission control is disabled; the Management form also hides unsupported network controls. Codex presentation and collaboration choice remain unchanged. The experimental MCP setting is labelled as the Codex mechanism choice; Copilot uses MCP independently of that choice. No tool annotations, consent or inherited permission restrictions were relaxed.
+
+F5 recheck:
+
+1. Reload F5. Settings must show configured Codex and Copilot accounts, including disconnected accounts. A connected Copilot account without a native session shows MCP pending; after a session establishes an authenticated bridge, it shows active MCP. Stopping the provider shows disconnected. No Copilot row may claim dynamic tools as fallback.
+2. Ask Copilot to invoke Orpheus list_teammates. Confirm `[permission] authorized Orpheus MCP ... orpheus-list_teammates`, a successful MCP host call and the actual eligible roster. Unknown/foreign MCP tools and managed approval requests must still be denied. Logs omit tool arguments and tokens.
+3. Ask Copilot to delegate to Codex. Deny cross-account consent first, then retry and approve. Verify no execution on denial, correct child attribution and returned result on approval. Restricted Codex→Copilot must remain fail-closed under the existing security limitation.
+4. Verify Copilot says Tool approvals with no sandbox promise, and Codex retains its real Read-only/Workspace permission presentation. Recheck Codex MCP discovery/delegation, then stop/restart Copilot and confirm fresh bridge readiness without losing native session identity.
+
+Verification: 373 tests passed, with 3 existing skips, in the full serial suite. Compilation, typecheck, lint, formatting and diff checks passed. Regression coverage includes the real prefixed permission shape, foreign/unknown/managed tool denials, account enumeration, authenticated readiness/reset, awaited provider cleanup and Copilot permission labels.
+
+Live re-verification of these fixes is open; automated payload tests do not establish another successful real model tool call.
+
+## Phase 2 cross-provider MCP collaboration: 2026-12-16
+
+Phase 1 Copilot execution is confirmed by the user's latest F5 testing. Phase 2 reuses the existing Orpheus MCP host, bridge, thread resolution, delegation consent, parent cancellation, persistent tasks and write reservations. Copilot create/resume now supplies a per-native-session MCP bridge with a host-bound thread identity. Missing or forged Copilot metadata cannot select another agent. Session permissions and MCP configuration are reapplied on resume; duplicate active-thread submission is rejected before resume. Shutdown closes bridges and subscriptions. Discovery filters current authorization and security eligibility; the same-provider rejection has been removed. Bindings, workspace and authorization are rechecked after consent.
+
+Security limitation: Copilot approvals are not Codex-equivalent OS/network sandboxes. Copilot receivers therefore fail closed for read-only, workspace-write, offline or stronger-approval ceilings. Only the unrestricted, network-enabled, approval-never tuple passes the adapter gate. No existing settings are relaxed. The ordinary Copilot configuration UI currently hides Codex-specific permission controls, so successful Codex→Copilot acceptance under this tuple is not generally available through that UI; the unrestricted path is covered with explicit session overrides in fixtures, not claimed as live-ready. Do not edit persisted records or weaken the caller to force acceptance. Restricted Codex→Copilot remains blocked pending supported equivalent enforcement or a separately approved explicit unrestricted configuration UX. Copilot→Codex retains Codex's inherited ceiling and can use existing defaults.
+
+Only Orpheus list_teammates/delegate_task receive one-shot MCP execution permission; actual delegation still crosses the existing consent/security gates. Managed approval requests and unrelated tool requests are not auto-approved. Copilot steering and manual compaction remain deferred. Existing unresolved credential/security and SDK platform-package redistribution tasks remain open.
+
+Focused coverage exercises both directions through the MCP handler with separate account adapters, consent, attribution, cancellation, denied ceilings, discovery filtering, create/resume payloads, managed/unrelated permission denials, socket-bound identity and spoofed metadata. These tests use SDK session doubles and real local MCP transport, not live provider inference.
+
+Verification: the full serial suite passed: 371 tests passed, 3 existing skips. Compilation, typecheck, lint, formatting and diff checks passed. No live cross-provider model calls were made; positive live acceptance in both directions remains open. No dependencies or SDK versions changed.
+
+F5 acceptance (open):
+
+1. Use existing signed-in SIWC Codex and Copilot accounts in a trusted scratch repository. Enable Codex's existing MCP setting when testing the real MCP path. From Copilot, request list_teammates and delegate a read-only review to Codex. Approve the named cross-account transfer. Verify distinct persisted threads, delegated activity attributed to Codex and the result returned to Copilot. Repeat with consent denied and receiver authorization denied: no child execution.
+2. From a restricted Codex agent, request discovery and direct delegation to Copilot. Copilot must be absent from eligible discovery and direct delegation must explain the unsupported ceiling without inference. Positive Codex→Copilot live acceptance remains blocked by the security/configuration limitation above; no manual credential or session edits.
+3. Where explicitly supported unrestricted receiver configuration becomes available, test Codex→Copilot with the unchanged full inherited tuple, cross-account approval and a read-only task description. That description is not a security boundary. Do not mark this positive case passed until real tool discovery, execution and returned results are observed.
+4. Stop a parent while its cross-provider child runs or awaits consent. Verify the child stops, unrelated agents continue, pending approvals close, and partial/interrupted work remains recoverable without automatic replay. Reload and verify distinct resumed threads and fresh MCP connections. Recheck Codex→Codex delegation and overlapping unrelated writer rejection.
+
 ## Fix: Copilot integration never reached the management webview: 2026-12-16 (later same day)
 
 Live F5 testing of the Phase 1 Copilot work (below) found the Accounts tab still said "Add Codex account" with no way to add a Copilot account. **Root cause, confirmed by investigation, not assumed**: Phase 1 updated the host-side TypeScript (`extension.ts`'s `chooseProvider()`/`signInCopilot()`, `managementPanelProvider.ts`, `managementProtocol.ts`, the new `providers/copilot/*`) but never touched the two webview-layer files that render the actual UI — `src/ui/management/managementWebviewHtml.ts` and `media/management.js`. Confirmed **not** a stale-build issue (`dist/extension.js`'s mtime was newer than the sources and faithfully contained the still-unfixed string) and **not** a routing issue (exactly one `ManagementPanelProvider`/`orpheus.manageAgents` registration exists) — the webview half of the change was simply never written.

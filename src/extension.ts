@@ -12,6 +12,7 @@ import { Orchestration } from './orchestration/orchestration.ts';
 import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts';
 import type { CodexAuthenticationMethod, ProviderId } from './accounts/accounts.types.ts';
 import { performSignIn } from './providers/codex/signInFlow.ts';
+import { CopilotAdapter } from './providers/copilot/copilotAdapter.ts';
 import { CopilotAdapterRegistry } from './providers/copilot/copilotAdapterRegistry.ts';
 import { performCopilotSignIn } from './providers/copilot/signInFlow.ts';
 import type { AdapterRegistry, ProviderAdapter } from './providers/provider.contract.ts';
@@ -137,7 +138,43 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   const copilotAdapters = new CopilotAdapterRegistry(
     vscode.Uri.joinPath(context.globalStorageUri, 'copilot').fsPath,
-    undefined,
+    (accountId) =>
+      new CopilotAdapter(
+        undefined,
+        (message) => output.appendLine(message),
+        async (threadId) => {
+          const host = createMcpServerHost(
+            accountId,
+            '',
+            {
+              agents,
+              sessions,
+              orchestration,
+              listAvailableTeammates,
+              refresh: () => chatViewProvider.refresh(),
+            },
+            (message) => output.appendLine(message),
+            threadId,
+            () => {
+              void managementProvider?.refresh().catch(() => {});
+            },
+          );
+          const { ipcPath, token } = await host.start();
+          return {
+            servers: {
+              orpheus: {
+                type: 'stdio',
+                command: process.execPath,
+                args: [bridgeScriptPath, ipcPath],
+                env: { ELECTRON_RUN_AS_NODE: '1', ORPHEUS_MCP_TOKEN: token },
+                tools: ['list_teammates', 'delegate_task'],
+              },
+            },
+            isReady: () => host.isConnected?.() ?? false,
+            stop: () => host.stop(),
+          };
+        },
+      ),
     (message) => output.appendLine(message),
     () => {
       void managementProvider?.refresh().catch((error: unknown) => {
@@ -173,6 +210,8 @@ export function activate(context: vscode.ExtensionContext): void {
         signal,
       ),
     {
+      delegationCeilingSupported: (agent, permissions) =>
+        agent.provider === 'codex' || CopilotAdapter.supportsDelegationCeiling(permissions),
       prepare: async (sessionId, agent, signal) => {
         await chatViewProvider.refresh();
         signal.throwIfAborted();

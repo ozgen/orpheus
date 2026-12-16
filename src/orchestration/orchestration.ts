@@ -46,6 +46,7 @@ export interface DelegationPreview {
 }
 
 export interface ExecutionHooks {
+  delegationCeilingSupported?: (agent: Agent, permissions: EffectivePermissions) => boolean;
   prepare?: (
     sessionId: string,
     agent: Agent,
@@ -311,8 +312,6 @@ export class Orchestration {
       if (fromAgent.id === toAgent.id) return { error: 'An agent cannot delegate to itself' };
       await this.agents.validateBinding(fromAgent);
       await this.agents.validateBinding(toAgent);
-      if (fromAgent.provider !== toAgent.provider)
-        return { error: 'Cross-provider delegation is not supported' };
       const session = await this.sessions.get(sessionId);
       if (!session) return { error: 'Delegation session no longer exists' };
       const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
@@ -323,6 +322,11 @@ export class Orchestration {
         session,
         parent?.task.permissionCeiling,
       );
+      if (
+        this.hooks.delegationCeilingSupported &&
+        !this.hooks.delegationCeilingSupported(toAgent, permissionCeiling)
+      )
+        return { error: 'Receiving provider cannot enforce the inherited permission ceiling' };
       return {
         decision,
         crossAccount: fromAgent.accountId !== toAgent.accountId,
@@ -344,23 +348,32 @@ export class Orchestration {
   ): AsyncGenerator<StreamEvent> {
     if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
       throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
-    const fromAgent = await this.agents.resolve(fromAlias);
-    const toAgent = await this.agents.resolve(toAlias);
+    let fromAgent = await this.agents.resolve(fromAlias);
+    let toAgent = await this.agents.resolve(toAlias);
     if (fromAgent.id === toAgent.id) throw new Error('An agent cannot delegate to itself');
     if (!taskDescription.trim()) throw new Error('A delegated task cannot be empty');
     await this.agents.validateBinding(fromAgent);
     await this.agents.validateBinding(toAgent);
-    if (fromAgent.provider !== toAgent.provider)
-      throw new Error('Cross-provider delegation is not supported');
     const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
     // Synchronous handoffs must not call an ancestor that is waiting for their result.
     if (this.active.has(`${sessionId}:${toAgent.id}`))
       throw new Error('Circular or concurrent delegation to an active agent is not permitted');
-    const session = await this.sessions.get(sessionId);
+    let session = await this.sessions.get(sessionId);
     if (!session) throw new Error('Delegation session no longer exists');
     if (cwd && session.workspacePath && cwd !== session.workspacePath)
       throw new Error('Delegation workspace does not match the session');
 
+    const ceiling = this.computeDelegationCeiling(
+      fromAgent,
+      toAgent,
+      session,
+      parent?.task.permissionCeiling,
+    );
+    if (
+      this.hooks.delegationCeilingSupported &&
+      !this.hooks.delegationCeilingSupported(toAgent, ceiling)
+    )
+      throw new Error('Receiving provider cannot enforce the inherited permission ceiling');
     const decision = this.evaluateDelegationDecision(fromAgent, toAgent, session);
     if (decision === 'deny')
       throw new Error(`Delegation to @${toAlias} is not permitted by its delegation authorization`);
@@ -378,6 +391,26 @@ export class Orchestration {
       if (!approved) throw new Error(`Delegation to @${toAlias} was denied`);
     }
     parent?.controller.signal.throwIfAborted();
+    const latestFrom = await this.agents.get(fromAgent.id);
+    const latestTo = await this.agents.get(toAgent.id);
+    const latestSession = await this.sessions.get(sessionId);
+    if (
+      !latestFrom ||
+      !latestTo ||
+      !latestSession ||
+      latestFrom.accountId !== fromAgent.accountId ||
+      latestFrom.provider !== fromAgent.provider ||
+      latestFrom.alias !== fromAlias ||
+      latestTo.accountId !== toAgent.accountId ||
+      latestTo.provider !== toAgent.provider ||
+      latestTo.alias !== toAlias ||
+      latestSession.workspacePath !== session.workspacePath ||
+      this.evaluateDelegationDecision(latestFrom, latestTo, latestSession) === 'deny'
+    )
+      throw new Error('Delegation identity, workspace or authorization changed during approval');
+    fromAgent = latestFrom;
+    toAgent = latestTo;
+    session = latestSession;
 
     // Connect only after authorization, so denied requests do not start a provider.
     const availability = await this.isProviderAvailable(toAgent);
@@ -603,6 +636,14 @@ export class Orchestration {
         active.writer = { path, unrestricted };
         this.repositoryWriters.set(task.id, active);
       }
+      if (
+        task.delegatedBy &&
+        agent.provider !== 'codex' &&
+        !adapter.canEnforceDelegation?.(permissions)
+      )
+        throw new Error(
+          'Receiving provider cannot enforce the inherited permission ceiling; delegation refused',
+        );
       task.permissionCeiling = permissions;
       await this.sessions.saveTask(sessionId, task);
       const { threadRef } = await untilAborted(

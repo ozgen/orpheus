@@ -146,6 +146,7 @@
     const isCodex = providerOf(accountId) === 'codex';
     byId('agent-permissionMode-field').hidden = !isCodex;
     byId('agent-approvalPolicy-field').hidden = !isCodex;
+    byId('agent-networkAccess-field').hidden = !isCodex;
   }
 
   function openAgentForm(agent) {
@@ -284,9 +285,11 @@
     );
     header.dataset.status = status;
     if (quota?.error && quota.error !== 'Provider disconnected') {
-      const reason = quota.error.includes('authentication required to read rate limits')
-        ? 'Quota is unavailable for this sign-in method in the current Codex runtime.'
-        : 'Quota refresh failed.';
+      const reason =
+        account.provider !== 'copilot' &&
+        quota.error.includes('authentication required to read rate limits')
+          ? 'Quota is unavailable for this sign-in method in the current Codex runtime.'
+          : 'Quota refresh failed.';
       quotaLine(group, reason).title = quota.error;
     }
     for (const bucket of info?.buckets || []) {
@@ -596,6 +599,7 @@
 
   function mechanismLabel(mechanism) {
     if (mechanism === 'mcp') return 'MCP (local server)';
+    if (mechanism === 'mcpPending') return 'MCP awaiting session bridge connection';
     if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';
     return 'Not yet connected';
   }
@@ -644,7 +648,7 @@
       if (account.mcpFailureReason) {
         const note = document.createElement('span');
         note.className = 'info-line';
-        note.textContent = `MCP failed to start: ${account.mcpFailureReason} — using dynamic tools instead.`;
+        note.textContent = `MCP failed: ${account.mcpFailureReason}${account.activeMechanism === 'dynamicTools' ? ' — using dynamic tools instead.' : ' — no dynamic-tools fallback for this provider.'}`;
         meta.append(note);
       }
 

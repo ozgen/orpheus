@@ -66,7 +66,7 @@ export function renderManagementHtml({
           <option value="never">Never ask</option>
         </select>
       </label>
-      <label><input type="checkbox" id="agent-networkAccess" /> Allow network access</label>
+      <label id="agent-networkAccess-field"><input type="checkbox" id="agent-networkAccess" /> Allow network access</label>
       <label>Delegation authorization (Orpheus's own — separate from Codex's approval policy above)
         <select id="agent-delegationAuthorization">
           <option value="">Ask before accepting a delegated task (default)</option>
@@ -89,7 +89,7 @@ export function renderManagementHtml({
 
   <section id="section-accounts" data-section="accounts" hidden>
     <div id="accounts-empty" class="empty-state" hidden>
-      <p>No accounts connected yet.</p>
+      <p>No accounts configured yet.</p>
     </div>
     <div id="accounts-list"></div>
     <button id="account-new">Add account</button>
@@ -121,12 +121,12 @@ export function renderManagementHtml({
   <section id="section-settings" data-section="settings" hidden>
     <label><input type="checkbox" id="setting-delegationEnabled" /> Allow agents to delegate tasks to other agents</label>
     <div class="info-line">User-level only: a workspace or folder (including an untrusted repository) cannot override this setting.</div>
-    <label><input type="checkbox" id="setting-mcpDelegationEnabled" /> Use an experimental local MCP server for delegation instead of dynamic tools</label>
-    <div class="info-line">Off by default. A connected account picks up a change here the next time it reconnects, not immediately.</div>
+    <label><input type="checkbox" id="setting-mcpDelegationEnabled" /> Use experimental MCP instead of dynamic tools for Codex accounts</label>
+    <div class="info-line">Codex reconnects to apply this choice. Copilot uses MCP only; its bridge starts with a native session.</div>
     <label>Default prompt behavior <select id="setting-defaultPromptSubmitMode"><option value="queue">Queue</option><option value="steer">Steer active turn</option></select></label>
     <h3>Collaboration mechanism by account</h3>
     <div id="settings-accounts-empty" class="empty-state" hidden>
-      <p>No accounts connected yet.</p>
+      <p>No accounts configured yet.</p>
     </div>
     <div id="settings-accounts"></div>
   </section>
