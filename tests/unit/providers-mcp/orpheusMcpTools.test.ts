@@ -485,3 +485,33 @@ test('get_plan reports a cancelled plan correctly, including the cancellation no
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('get_plan reports execution progress to the proposing agent', async () => {
+  const { dir, deps, sessions } = await setup();
+  try {
+    const proposeResult = await handleOrpheusMcpToolCall(
+      deps,
+      'acc-1',
+      'thread-caller',
+      'propose_plan',
+      {
+        objective: 'Ship it',
+        tasks: [{ id: 't1', description: 'a', acceptanceCriteria: 'b' }],
+      },
+    );
+    const { planId } = JSON.parse(textOf(proposeResult));
+    await sessions.decidePlan('session-1', planId, 1, 'approved');
+    await sessions.startPlanExecution('session-1', planId);
+    await sessions.recordPlanTaskDispatch('session-1', planId, 't1', 'session-task-1');
+
+    const result = await handleOrpheusMcpToolCall(deps, 'acc-1', 'thread-caller', 'get_plan', {
+      planId,
+    });
+    const parsed = JSON.parse(textOf(result));
+    assert.equal(parsed.execution.status, 'running');
+    assert.equal(parsed.execution.taskRuns.t1.status, 'dispatching');
+    assert.equal(parsed.execution.currentTaskId, 't1');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

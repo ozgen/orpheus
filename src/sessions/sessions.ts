@@ -2,7 +2,9 @@ import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts
 import type { Storage } from '../storage/storage.types.ts';
 import type {
   CollaborationPlan,
+  PlanExecutionState,
   PlanTask,
+  PlanTaskRun,
   Session,
   SessionHistoryEntry,
   SessionTask,
@@ -334,6 +336,19 @@ export class SessionStore {
           if (!task.dismissed && (abandoned || task.status === 'queued'))
             current.queuePaused = { ...current.queuePaused, [task.agentId]: true };
         }
+        // Reconcile plan-owned dispatches against the same restart: never auto-resume.
+        for (const plan of current.plans ?? []) {
+          const execution = plan.execution;
+          if (!execution || !['running', 'pausing', 'cancelling'].includes(execution.status))
+            continue;
+          for (const run of Object.values(execution.taskRuns)) {
+            if (run.status === 'dispatching' || run.status === 'running') {
+              run.status = 'interrupted';
+              run.finishedAt = new Date().toISOString();
+            }
+          }
+          execution.status = 'paused';
+        }
       });
       for (const task of (await this.get(session.id))?.tasks ?? []) {
         if (task.status === 'interrupted') await this.finishTask(session.id, task);
@@ -400,11 +415,20 @@ export class SessionStore {
     await this.mutate(sessionId, (session) => {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
-      if (plan.status !== 'pending') throw new Error('Only a pending plan can be edited');
+      const hasProgress = Object.values(plan.execution?.taskRuns ?? {}).some(
+        (run) => run.status !== 'pending',
+      );
+      if (plan.status !== 'pending' && !(plan.status === 'approved' && !hasProgress))
+        throw new Error('Only a pending plan, or an approved plan not yet executed, can be edited');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
       if (objective !== undefined) plan.objective = objective;
       plan.tasks = tasks;
+      // Editing is a material change: require re-approval before it can run again.
+      if (plan.status === 'approved') {
+        plan.status = 'pending';
+        plan.execution = undefined;
+      }
       plan.revision += 1;
     });
   }
@@ -440,6 +464,8 @@ export class SessionStore {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
       if (plan.status !== 'approved') throw new Error('Only an approved plan can be cancelled');
+      if (plan.execution?.status === 'running' || plan.execution?.status === 'pausing')
+        throw new Error('Stop execution before cancelling the plan');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
       plan.status = 'cancelled';
@@ -457,6 +483,128 @@ export class SessionStore {
       if (dismissed && plan.status === 'pending')
         throw new Error('A pending plan cannot be dismissed; decide it first');
       plan.dismissed = dismissed;
+    });
+  }
+
+  // Starts fresh or resumes; an interrupted task needs explicit retry confirmation.
+  async startPlanExecution(
+    sessionId: string,
+    planId: string,
+    retryInterruptedTaskId?: string,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const plan = session.plans?.find((p) => p.id === planId);
+      if (!plan) throw new Error('Unknown plan');
+      if (plan.status !== 'approved') throw new Error('Only an approved plan can be executed');
+      if (!plan.execution) {
+        const taskRuns: Record<string, PlanTaskRun> = {};
+        for (const task of plan.tasks) taskRuns[task.id] = { status: 'pending' };
+        plan.execution = { status: 'running', taskRuns, startedAt: new Date().toISOString() };
+        return;
+      }
+      const execution = plan.execution;
+      if (execution.status !== 'paused' && execution.status !== 'failed')
+        throw new Error(`Execution cannot be started from its current status: ${execution.status}`);
+      const interrupted = Object.entries(execution.taskRuns).find(
+        ([, run]) => run.status === 'interrupted',
+      );
+      if (interrupted && interrupted[0] !== retryInterruptedTaskId)
+        throw new Error(
+          `Task "${interrupted[0]}" was interrupted by a restart; explicit retry confirmation is required`,
+        );
+      for (const [taskId, run] of Object.entries(execution.taskRuns)) {
+        if (run.status === 'failed' || run.status === 'interrupted') {
+          run.previousAttempts = [...(run.previousAttempts ?? []), { ...run }];
+          execution.taskRuns[taskId] = {
+            status: 'pending',
+            previousAttempts: run.previousAttempts,
+          };
+        }
+      }
+      execution.status = 'running';
+      execution.finishedAt = undefined;
+    });
+  }
+
+  async pausePlanExecution(sessionId: string, planId: string): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const execution = session.plans?.find((p) => p.id === planId)?.execution;
+      if (execution?.status !== 'running') throw new Error('Execution is not running');
+      execution.status = 'pausing';
+    });
+  }
+
+  async requestCancelPlanExecution(sessionId: string, planId: string): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const execution = session.plans?.find((p) => p.id === planId)?.execution;
+      if (execution?.status !== 'running' && execution?.status !== 'pausing')
+        throw new Error('Execution is not running');
+      execution.status = 'cancelling';
+    });
+  }
+
+  // Only the execution loop itself calls this, once it has safely stopped.
+  async finishPlanExecutionTransition(
+    sessionId: string,
+    planId: string,
+    status: PlanExecutionState['status'],
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const execution = session.plans?.find((p) => p.id === planId)?.execution;
+      if (!execution) throw new Error('Plan is not executing');
+      if (!['running', 'pausing', 'cancelling'].includes(execution.status))
+        throw new Error(`Execution already finished: ${execution.status}`);
+      execution.status = status;
+      execution.finishedAt = new Date().toISOString();
+    });
+  }
+
+  // Establishes ownership before any provider dispatch; never discovered reactively.
+  async recordPlanTaskDispatch(
+    sessionId: string,
+    planId: string,
+    planTaskId: string,
+    sessionTaskId: string,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const execution = session.plans?.find((p) => p.id === planId)?.execution;
+      if (!execution) throw new Error('Plan is not executing');
+      execution.taskRuns[planTaskId] = {
+        status: 'dispatching',
+        sessionTaskId,
+        startedAt: new Date().toISOString(),
+        previousAttempts: execution.taskRuns[planTaskId]?.previousAttempts,
+      };
+      execution.currentTaskId = planTaskId;
+    });
+  }
+
+  async markPlanTaskRunning(sessionId: string, planId: string, planTaskId: string): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const run = session.plans?.find((p) => p.id === planId)?.execution?.taskRuns[planTaskId];
+      if (run?.status === 'dispatching') run.status = 'running';
+    });
+  }
+
+  async finishPlanTaskRun(
+    sessionId: string,
+    planId: string,
+    planTaskId: string,
+    outcome: {
+      status: 'completed' | 'failed' | 'interrupted' | 'cancelled';
+      resultSummary?: string;
+    },
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const execution = session.plans?.find((p) => p.id === planId)?.execution;
+      const run = execution?.taskRuns[planTaskId];
+      if (!execution || !run) throw new Error('Plan task run is not in progress');
+      execution.taskRuns[planTaskId] = {
+        ...run,
+        ...outcome,
+        finishedAt: new Date().toISOString(),
+      };
+      if (execution.currentTaskId === planTaskId) execution.currentTaskId = undefined;
     });
   }
 

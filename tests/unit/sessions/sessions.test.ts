@@ -394,12 +394,14 @@ test('collaboration plans persist, require matching revision to edit/decide, and
     await store.decidePlan('session-1', 'plan-1', 2, 'approved');
     assert.equal((await store.getPlan('session-1', 'plan-1'))?.status, 'approved');
 
+    // An approved plan with no execution progress can still be edited; it reverts
+    // to pending and requires re-approval.
+    await store.updatePlan('session-1', 'plan-1', 3, undefined, plan.tasks);
+    const reverted = await store.getPlan('session-1', 'plan-1');
+    assert.equal(reverted?.status, 'pending');
+    await store.decidePlan('session-1', 'plan-1', 4, 'approved');
     await assert.rejects(
-      () => store.updatePlan('session-1', 'plan-1', 3, undefined, plan.tasks),
-      /Only a pending plan can be edited/,
-    );
-    await assert.rejects(
-      () => store.decidePlan('session-1', 'plan-1', 3, 'rejected'),
+      () => store.decidePlan('session-1', 'plan-1', 5, 'rejected'),
       /Plan already decided/,
     );
 
@@ -408,7 +410,7 @@ test('collaboration plans persist, require matching revision to edit/decide, and
     const restored = await reopened.getPlan('session-1', 'plan-1');
     assert.equal(restored?.status, 'approved');
     assert.equal(restored?.objective, 'Ship the feature, revised');
-    assert.equal(restored?.revision, 3);
+    assert.equal(restored?.revision, 5);
   });
 });
 
@@ -494,7 +496,7 @@ test('cancelPlan only transitions an approved plan, preserves the original decis
     );
     await assert.rejects(
       () => store.updatePlan('session-1', 'plan-1', 3, undefined, plan.tasks),
-      /Only a pending plan can be edited/,
+      /can be edited/,
     );
     await assert.rejects(
       () => store.cancelPlan('session-1', 'plan-1', 3),
@@ -515,5 +517,132 @@ test('cancelPlan only transitions an approved plan, preserves the original decis
     const restored = await reopened.getPlan('session-1', 'plan-1');
     assert.equal(restored?.status, 'cancelled');
     assert.equal(restored?.cancellationReason, 'No longer needed');
+  });
+});
+
+test('plan execution: start/pause/cancel transitions, ownership, and restart reconciliation', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('session-1');
+    const plan = {
+      id: 'plan-1',
+      objective: 'Ship it',
+      proposedByAgentId: 'agent-1',
+      status: 'pending' as const,
+      tasks: [
+        {
+          id: 't1',
+          description: 'Implement',
+          acceptanceCriteria: 'x',
+          suggestedAssigneeAgentId: 'agent-2',
+        },
+        {
+          id: 't2',
+          description: 'Review',
+          acceptanceCriteria: 'y',
+          suggestedAssigneeAgentId: 'agent-2',
+          dependsOn: ['t1'],
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    };
+    await store.proposePlan('session-1', plan);
+    await store.decidePlan('session-1', 'plan-1', 1, 'approved');
+
+    await assert.rejects(() => store.pausePlanExecution('session-1', 'plan-1'), /not running/);
+    await store.startPlanExecution('session-1', 'plan-1');
+    const started = await store.getPlan('session-1', 'plan-1');
+    assert.equal(started?.execution?.status, 'running');
+    assert.deepEqual(Object.keys(started!.execution!.taskRuns).sort(), ['t1', 't2']);
+
+    await assert.rejects(
+      () => store.startPlanExecution('session-1', 'plan-1'),
+      /cannot be started from its current status: running/,
+    );
+
+    await store.recordPlanTaskDispatch('session-1', 'plan-1', 't1', 'session-task-1');
+    await store.markPlanTaskRunning('session-1', 'plan-1', 't1');
+    let plan1 = await store.getPlan('session-1', 'plan-1');
+    assert.equal(plan1?.execution?.taskRuns['t1'].status, 'running');
+    assert.equal(plan1?.execution?.currentTaskId, 't1');
+
+    await store.pausePlanExecution('session-1', 'plan-1');
+    plan1 = await store.getPlan('session-1', 'plan-1');
+    assert.equal(plan1?.execution?.status, 'pausing');
+    // Resume must not race past a pending pause request.
+    await assert.rejects(
+      () => store.startPlanExecution('session-1', 'plan-1'),
+      /cannot be started from its current status: pausing/,
+    );
+
+    await store.finishPlanTaskRun('session-1', 'plan-1', 't1', { status: 'completed' });
+    await store.finishPlanExecutionTransition('session-1', 'plan-1', 'paused');
+    plan1 = await store.getPlan('session-1', 'plan-1');
+    assert.equal(plan1?.execution?.status, 'paused');
+    assert.equal(plan1?.execution?.taskRuns['t1'].status, 'completed');
+    assert.equal(plan1?.execution?.currentTaskId, undefined);
+
+    // Resume, dispatch t2, then simulate a restart mid-flight.
+    await store.startPlanExecution('session-1', 'plan-1');
+    await store.recordPlanTaskDispatch('session-1', 'plan-1', 't2', 'session-task-2');
+    await store.markPlanTaskRunning('session-1', 'plan-1', 't2');
+
+    const reopened = new SessionStore(storage);
+    await reopened.recoverInterruptedTasks();
+    const recovered = await reopened.getPlan('session-1', 'plan-1');
+    assert.equal(recovered?.execution?.status, 'paused');
+    assert.equal(recovered?.execution?.taskRuns['t2'].status, 'interrupted');
+    assert.equal(recovered?.execution?.taskRuns['t1'].status, 'completed');
+
+    // Resuming without acknowledging the interrupted task is refused.
+    await assert.rejects(
+      () => reopened.startPlanExecution('session-1', 'plan-1'),
+      /Task "t2" was interrupted by a restart; explicit retry confirmation is required/,
+    );
+    await reopened.startPlanExecution('session-1', 'plan-1', 't2');
+    const resumed = await reopened.getPlan('session-1', 'plan-1');
+    assert.equal(resumed?.execution?.status, 'running');
+    assert.equal(resumed?.execution?.taskRuns['t2'].status, 'pending');
+    assert.equal(resumed?.execution?.taskRuns['t2'].previousAttempts?.length, 1);
+    assert.equal(resumed?.execution?.taskRuns['t2'].previousAttempts?.[0].status, 'interrupted');
+
+    // A completed execution cannot be silently restarted.
+    await reopened.recordPlanTaskDispatch('session-1', 'plan-1', 't2', 'session-task-3');
+    await reopened.finishPlanTaskRun('session-1', 'plan-1', 't2', { status: 'completed' });
+    await reopened.finishPlanExecutionTransition('session-1', 'plan-1', 'completed');
+    await assert.rejects(
+      () => reopened.startPlanExecution('session-1', 'plan-1'),
+      /cannot be started from its current status: completed/,
+    );
+  });
+});
+
+test('cancelPlan is refused while execution is running or pausing', async () => {
+  await withTempStorage(async (storage) => {
+    const store = new SessionStore(storage);
+    await store.create('session-1');
+    await store.proposePlan('session-1', {
+      id: 'plan-1',
+      objective: 'Ship it',
+      proposedByAgentId: 'agent-1',
+      status: 'pending',
+      tasks: [
+        {
+          id: 't1',
+          description: 'x',
+          acceptanceCriteria: 'y',
+          suggestedAssigneeAgentId: 'agent-2',
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      revision: 1,
+    });
+    await store.decidePlan('session-1', 'plan-1', 1, 'approved');
+    await store.startPlanExecution('session-1', 'plan-1');
+    await assert.rejects(
+      () => store.cancelPlan('session-1', 'plan-1', 2),
+      /Stop execution before cancelling the plan/,
+    );
   });
 });

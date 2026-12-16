@@ -1,4 +1,5 @@
 import type { Agent } from '../agents/agents.types.ts';
+import type { CollaborationPlan, PlanTask } from '../sessions/sessions.types.ts';
 
 export interface TeammateInfo {
   alias: string;
@@ -44,4 +45,18 @@ export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
 // Share only the task description and attribution, never the delegating agent's transcript.
 export function buildTaskRelevantSummary(fromAgent: Agent, taskDescription: string): string {
   return `Delegated by @${fromAgent.alias}:\n${taskDescription}`;
+}
+
+// Objective, this task, and completed prerequisite results only — never the full transcript.
+export function buildPlanTaskPrompt(task: PlanTask, plan: CollaborationPlan): string {
+  const lines = [
+    `Objective: ${plan.objective}`,
+    `Task: ${task.description}`,
+    `Acceptance criteria: ${task.acceptanceCriteria}`,
+  ];
+  for (const depId of task.dependsOn ?? []) {
+    const result = plan.execution?.taskRuns[depId]?.resultSummary;
+    if (result) lines.push('', `Prerequisite "${depId}" result:`, result);
+  }
+  return lines.join('\n');
 }

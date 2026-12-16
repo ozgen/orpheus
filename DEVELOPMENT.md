@@ -2,6 +2,16 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## Sequential execution of approved collaboration plans: 2026-12-19
+
+Approved plans can now actually run. `Orchestration.startPlanExecution` walks `PlanTask`s in dependency order, one at a time: a task assigned to the plan's own proposer runs as a direct turn (`enqueue`+`drainQueue`); any other assignee goes through the unmodified `delegate()` (one new optional `plannedTaskId` parameter lets the id be reserved before dispatch). Completed prerequisite results and the plan's objective are folded into each task's prompt (`context.ts`'s `buildPlanTaskPrompt`). First failure stops the run; nothing auto-retries.
+
+Ownership is established and persisted (`SessionStore.recordPlanTaskDispatch`) before any provider call, not discovered afterward from `activeTaskId`. Cancellation verifies that exact ownership before touching anything, and only ever calls the existing per-agent `cancel()` β€” unrelated agents/sessions are untouched. Pause/cancel go through explicit `pausing`/`cancelling` intermediate states; only the run loop itself commits the final `paused`/`cancelled` write, closing the race where a resume could start before the in-flight task actually stopped. Restart recovery (extending the existing `recoverInterruptedTasks`) marks any mid-flight task `interrupted` and the run `paused`; resuming past an `interrupted` task requires an explicit `retryInterruptedTaskId` (a native-confirmed UI action), never automatic. `completed`/`cancelled` runs refuse to restart. Editing an approved-but-not-yet-run plan reverts it to `pending` for re-approval (the fix for a bad/missing assignment found at start time).
+
+No change to delegation authorization, permission enforcement, or task persistence β€” every dispatch reuses them unchanged.
+
+Verification: compile/typecheck/lint/format and the full suite pass (434 tests, 3 existing skips; +15 new). F5 acceptance (a real multi-task plan, pause/resume, a real restart mid-run, cancellation) is open.
+
 ## Collaboration plan cancellation: 2026-12-18
 
 Added `cancelled` as a fourth plan status, reachable only from `approved`. `SessionStore.cancelPlan` is user-only (no `Orchestration`/MCP/agent path) and preserves the original approval (`decidedAt`/`decisionReason`) by recording `cancelledAt`/`cancellationReason` separately. The chat webview requires a native confirmation modal (same pattern as session delete) before sending `cancelPlan`; a cancelled plan auto-collapses and can be dismissed/reopened like any other decided plan. `get_plan` reports `cancelled` with its reason. Cancellation never touches delegation grants or unrelated agent executions, and does not cancel any running/queued task — no plan-to-task linkage exists yet, so this is the noted extension point, not implemented.

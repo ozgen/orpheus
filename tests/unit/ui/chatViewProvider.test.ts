@@ -1514,3 +1514,107 @@ test('cancelPlan requires native confirmation, cancels only an approved plan, an
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+async function seedExecutablePlan(sessions: SessionStore, sessionId: string, id = 'plan-1') {
+  const plan = {
+    id,
+    objective: 'Ship it',
+    proposedByAgentId: 'coder',
+    proposedByAlias: 'coder',
+    status: 'pending' as const,
+    tasks: [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'Tests pass',
+        suggestedAssigneeAgentId: 'coder',
+        suggestedAssigneeAlias: 'coder',
+      },
+    ],
+    createdAt: new Date().toISOString(),
+    revision: 1,
+  };
+  await sessions.proposePlan(sessionId, plan);
+  await sessions.decidePlan(sessionId, id, 1, 'approved');
+  return plan;
+}
+
+test('startPlanExecution runs a coordinator-self task to completion and streams progress into state', async () => {
+  const { dir, host, sessions, states } = await setup(false);
+  try {
+    await sessions.create('default');
+    const plan = await seedExecutablePlan(sessions, 'default');
+
+    await host.handleMessage({ type: 'startPlanExecution', sessionId: 'default', planId: plan.id });
+
+    const finished = states.at(-1)?.plans?.find((p) => p.id === plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+    assert.equal(finished?.execution?.taskRuns['t1'].status, 'completed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('pausePlanExecution and cancelPlanExecution are refused for a conversation other than the active one', async () => {
+  const { dir, host, sessions, states, warnings } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.create('other');
+    const plan = await seedExecutablePlan(sessions, 'other');
+    await sessions.startPlanExecution('other', plan.id);
+
+    const warningCountBefore = warnings.length;
+    await host.handleMessage({
+      type: 'pausePlanExecution',
+      sessionId: 'other',
+      planId: plan.id,
+    });
+    assert.match(states.at(-1)?.error ?? '', /active conversation changed/);
+    await host.handleMessage({
+      type: 'cancelPlanExecution',
+      sessionId: 'other',
+      planId: plan.id,
+    });
+    assert.match(states.at(-1)?.error ?? '', /active conversation changed/);
+    assert.equal(warnings.length, warningCountBefore);
+    assert.equal((await sessions.getPlan('other', plan.id))?.execution?.status, 'running');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resuming with an interrupted task requires native confirmation before retrying it', async () => {
+  const { dir, host, sessions, states, setWarningChoice } = await setup(false);
+  try {
+    await sessions.create('default');
+    const plan = await seedExecutablePlan(sessions, 'default');
+    await sessions.startPlanExecution('default', plan.id);
+    await sessions.recordPlanTaskDispatch('default', plan.id, 't1', 'session-task-1');
+    await sessions.markPlanTaskRunning('default', plan.id, 't1');
+    await sessions.recoverInterruptedTasks();
+    const paused = await sessions.getPlan('default', plan.id);
+    assert.equal(paused?.execution?.status, 'paused');
+    assert.equal(paused?.execution?.taskRuns['t1'].status, 'interrupted');
+
+    setWarningChoice('Cancel');
+    await host.handleMessage({
+      type: 'startPlanExecution',
+      sessionId: 'default',
+      planId: plan.id,
+      retryInterruptedTaskId: 't1',
+    });
+    assert.equal((await sessions.getPlan('default', plan.id))?.execution?.status, 'paused');
+
+    setWarningChoice('Retry and resume');
+    await host.handleMessage({
+      type: 'startPlanExecution',
+      sessionId: 'default',
+      planId: plan.id,
+      retryInterruptedTaskId: 't1',
+    });
+    const finished = states.at(-1)?.plans?.find((p) => p.id === plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

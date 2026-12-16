@@ -1104,6 +1104,16 @@ button[data-copy-state='copied'] {
   font-size: 11px;
   font-style: italic;
 }
+.plan-task-progress {
+  font-weight: 600;
+}
+.plan-task-progress-failed,
+.plan-task-progress-interrupted {
+  color: var(--vscode-errorForeground);
+}
+.plan-task-progress-completed {
+  color: var(--vscode-testing-iconPassed, inherit);
+}
 .plan-actions {
   display: flex;
   gap: 5px;

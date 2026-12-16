@@ -545,7 +545,13 @@
         depends.textContent = 'Depends on: ' + task.dependsOn.join(', ');
         meta.appendChild(depends);
       }
-      // Reserved slot for a future per-task execution-progress indicator; unused this pass.
+      const run = plan.execution?.taskRuns[task.id];
+      if (run) {
+        const progress = document.createElement('span');
+        progress.className = 'plan-task-progress plan-task-progress-' + run.status;
+        progress.textContent = PLAN_TASK_RUN_LABEL[run.status] || run.status;
+        meta.appendChild(progress);
+      }
       item.appendChild(meta);
       if (assignee?.reason) {
         const reason = document.createElement('div');
@@ -562,6 +568,24 @@
     approved: 'Approved',
     rejected: 'Rejected',
     cancelled: 'Cancelled',
+  };
+  const PLAN_TASK_RUN_LABEL = {
+    pending: 'Queued',
+    dispatching: 'Starting…',
+    running: 'Running',
+    completed: 'Completed',
+    failed: 'Failed',
+    interrupted: 'Interrupted',
+    cancelled: 'Cancelled',
+  };
+  const EXECUTION_STATUS_LABEL = {
+    running: 'Running',
+    pausing: 'Pausing…',
+    paused: 'Paused',
+    cancelling: 'Stopping…',
+    cancelled: 'Stopped',
+    completed: 'Execution completed',
+    failed: 'Execution failed',
   };
   function renderPlan(plan, sessionId) {
     const isNew = !planRows.has(plan.id);
@@ -589,9 +613,13 @@
     line.append(badge, objective);
     const meta = document.createElement('div');
     meta.className = 'plan-summary-meta';
+    const executionLabel = plan.execution
+      ? EXECUTION_STATUS_LABEL[plan.execution.status]
+      : undefined;
     meta.textContent =
       `${plan.tasks.length} task${plan.tasks.length === 1 ? '' : 's'} · ` +
-      planAssigneeSummary(plan);
+      planAssigneeSummary(plan) +
+      (executionLabel ? ` · ${executionLabel}` : '');
     summary.append(line, meta);
     row.appendChild(summary);
 
@@ -659,7 +687,7 @@
       note.className = 'plan-status-note';
       note.textContent =
         plan.status === 'approved'
-          ? 'Approved — this does not start execution or grant delegation authorization.'
+          ? 'Approved — approval alone does not start execution or grant delegation authorization.'
           : plan.status === 'cancelled'
             ? 'Cancelled' +
               (plan.cancellationReason ? `: ${plan.cancellationReason}` : '') +
@@ -671,9 +699,59 @@
       const actions = document.createElement('div');
       actions.className = 'plan-actions';
       if (plan.status === 'approved') {
+        const execStatus = plan.execution?.status;
+        if (execStatus === 'running' || execStatus === 'pausing') {
+          const pause = document.createElement('button');
+          pause.className = 'quiet';
+          pause.textContent = 'Pause';
+          pause.disabled = execStatus === 'pausing';
+          pause.addEventListener('click', () => {
+            pause.disabled = true;
+            vscode.postMessage({ type: 'pausePlanExecution', sessionId, planId: plan.id });
+          });
+          actions.appendChild(pause);
+        }
+        if (execStatus === 'running' || execStatus === 'pausing' || execStatus === 'cancelling') {
+          const stop = document.createElement('button');
+          stop.className = 'quiet';
+          stop.textContent = 'Stop';
+          stop.disabled = execStatus === 'cancelling';
+          stop.addEventListener('click', () => {
+            stop.disabled = true;
+            vscode.postMessage({ type: 'cancelPlanExecution', sessionId, planId: plan.id });
+          });
+          actions.appendChild(stop);
+        }
+        if (!execStatus || execStatus === 'paused' || execStatus === 'failed') {
+          const interrupted = Object.entries(plan.execution?.taskRuns ?? {}).find(
+            ([, run]) => run.status === 'interrupted',
+          );
+          const start = document.createElement('button');
+          start.className = 'approval-option';
+          start.textContent = interrupted
+            ? `Retry task "${interrupted[0]}" and resume`
+            : execStatus
+              ? 'Resume execution'
+              : 'Start execution';
+          start.addEventListener('click', () => {
+            start.disabled = true;
+            vscode.postMessage(
+              interrupted
+                ? {
+                    type: 'startPlanExecution',
+                    sessionId,
+                    planId: plan.id,
+                    retryInterruptedTaskId: interrupted[0],
+                  }
+                : { type: 'startPlanExecution', sessionId, planId: plan.id },
+            );
+          });
+          actions.appendChild(start);
+        }
         const cancel = document.createElement('button');
         cancel.className = 'quiet';
         cancel.textContent = 'Cancel plan';
+        cancel.disabled = execStatus === 'running' || execStatus === 'pausing';
         cancel.addEventListener('click', () => {
           cancel.disabled = true;
           vscode.postMessage({
@@ -738,7 +816,7 @@
       sessionId,
       [...planEditors.keys()],
       currentState.planPreviewToken,
-      visible.map((p) => [p.id, p.status, p.revision, p.objective, p.tasks]),
+      visible.map((p) => [p.id, p.status, p.revision, p.objective, p.tasks, p.execution]),
       dismissed.map((p) => [p.id, p.status, p.objective]),
     ]);
     if (signature === planSignature) return;

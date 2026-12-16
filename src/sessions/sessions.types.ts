@@ -66,6 +66,34 @@ export interface CollaborationPlan {
   dismissed?: boolean; // UI visibility only; a pending plan cannot be dismissed
   cancelledAt?: string; // kept separate from decidedAt/decisionReason, which stay as approved
   cancellationReason?: string;
+  execution?: PlanExecutionState;
+}
+
+// Snapshot of a PlanTaskRun before a retry resets it, mirroring TaskAttempt.
+export interface PlanTaskAttempt {
+  status: PlanTaskRun['status'];
+  sessionTaskId?: string;
+  resultSummary?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface PlanTaskRun {
+  status:
+    'pending' | 'dispatching' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
+  sessionTaskId?: string;
+  resultSummary?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  previousAttempts?: PlanTaskAttempt[];
+}
+
+export interface PlanExecutionState {
+  status: 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
+  taskRuns: Record<string, PlanTaskRun>; // keyed by PlanTask.id, one entry per task once started
+  currentTaskId?: string;
+  startedAt: string;
+  finishedAt?: string;
 }
 
 // Preserved on retry so recovery data is not overwritten.

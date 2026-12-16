@@ -339,3 +339,99 @@ test('a dismissed cancelled plan is listed with its correct status label in the 
     globalThis.document = previous;
   }
 });
+
+test('execution controls and per-task progress reflect the plan execution state', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const approved = basePlan({ status: 'approved', revision: 2 });
+    ui.state(baseState([approved]));
+    let [row] = findPlanCards(ui.doc);
+    row.open = true;
+    assert.ok(buttonByText(row, 'Start execution'));
+    assert.equal(buttonByText(row, 'Pause'), undefined);
+    assert.equal(buttonByText(row, 'Stop'), undefined);
+
+    const running = {
+      ...approved,
+      execution: {
+        status: 'running' as const,
+        taskRuns: { t1: { status: 'running' as const } },
+        currentTaskId: 't1',
+        startedAt: '2026-12-18T00:00:00Z',
+      },
+    };
+    ui.state(baseState([running]));
+    [row] = findPlanCards(ui.doc);
+    assert.ok(buttonByText(row, 'Pause'));
+    assert.ok(buttonByText(row, 'Stop'));
+    assert.equal(buttonByText(row, 'Start execution'), undefined);
+    const progress = descendants(row, (n) => n.className.startsWith('plan-task-progress'))[0];
+    assert.equal(progress.textContent, 'Running');
+    assert.match(descendants(row, (n) => n.tagName === 'summary')[0].textContent, /Running/);
+
+    buttonByText(row, 'Pause')!.dispatch('click');
+    assertMessage(ui.messages.at(-1), {
+      type: 'pausePlanExecution',
+      sessionId: 'session-1',
+      planId: 'plan-1',
+    });
+    buttonByText(row, 'Stop')!.dispatch('click');
+    assertMessage(ui.messages.at(-1), {
+      type: 'cancelPlanExecution',
+      sessionId: 'session-1',
+      planId: 'plan-1',
+    });
+
+    const paused = {
+      ...approved,
+      execution: {
+        status: 'paused' as const,
+        taskRuns: { t1: { status: 'completed' as const } },
+        startedAt: '2026-12-18T00:00:00Z',
+      },
+    };
+    ui.state(baseState([paused]));
+    [row] = findPlanCards(ui.doc);
+    const resume = buttonByText(row, 'Resume execution')!;
+    resume.dispatch('click');
+    assertMessage(ui.messages.at(-1), {
+      type: 'startPlanExecution',
+      sessionId: 'session-1',
+      planId: 'plan-1',
+    });
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('an interrupted task shows a distinct retry-and-resume action that names it', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const plan = {
+      ...basePlan({ status: 'approved', revision: 2 }),
+      execution: {
+        status: 'paused' as const,
+        taskRuns: { t1: { status: 'interrupted' as const } },
+        startedAt: '2026-12-18T00:00:00Z',
+      },
+    };
+    ui.state(baseState([plan]));
+    const [row] = findPlanCards(ui.doc);
+    row.open = true;
+    const retry = buttonByText(row, 'Retry task "t1" and resume')!;
+    assert.ok(retry);
+    retry.dispatch('click');
+    assertMessage(ui.messages.at(-1), {
+      type: 'startPlanExecution',
+      sessionId: 'session-1',
+      planId: 'plan-1',
+      retryInterruptedTaskId: 't1',
+    });
+  } finally {
+    globalThis.document = previous;
+  }
+});

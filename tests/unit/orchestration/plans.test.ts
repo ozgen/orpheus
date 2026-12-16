@@ -321,3 +321,322 @@ test('a cancelled plan can never be approved or rejected again through Orchestra
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+function orchestrationWithAdapter(
+  agents: AgentStore,
+  sessions: SessionStore,
+  hooks: { delegationEnabled?: () => boolean } = {},
+) {
+  const adapter = createFakeCodexAdapter();
+  const orchestration = new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+    async () => true,
+    hooks,
+  );
+  return { orchestration, adapter };
+}
+
+test('execution runs tasks in dependency order, including the objective and prerequisite results in each prompt', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship the feature', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+      {
+        id: 't2',
+        description: 'Review',
+        acceptanceCriteria: 'y',
+        suggestedAssigneeAlias: 'coder',
+        dependsOn: ['t1'],
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+
+    for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+      // drain
+    }
+
+    const finished = await sessions.getPlan('session-1', plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+    assert.equal(finished?.execution?.taskRuns['t1'].status, 'completed');
+    assert.equal(finished?.execution?.taskRuns['t2'].status, 'completed');
+    assert.equal(adapter.calls.length, 2);
+    assert.match(adapter.calls[0].prompt, /Objective: Ship the feature/);
+    assert.match(adapter.calls[0].prompt, /Task: Implement/);
+    assert.match(adapter.calls[1].prompt, /Prerequisite "t1" result:/);
+    assert.match(adapter.calls[1].prompt, /Hello from fake Codex/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a task assigned to the plan proposer runs as a direct turn and never touches an unrelated queued prompt', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration } = orchestrationWithAdapter(agents, sessions);
+    const unrelated = await orchestration.enqueue(
+      'session-1',
+      'agent-1',
+      'unrelated manual prompt',
+    );
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Do it myself',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'architect',
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+
+    for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+      // drain
+    }
+
+    const finished = await sessions.getPlan('session-1', plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+    const session = await sessions.get('session-1');
+    const dispatched = session?.tasks?.find(
+      (t) => t.id === finished?.execution?.taskRuns['t1'].sessionTaskId,
+    );
+    assert.equal(dispatched?.delegatedBy, undefined);
+    const unrelatedStored = await sessions.getTask('session-1', unrelated.id);
+    assert.equal(unrelatedStored?.status, 'queued');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the first task failure stops the whole run; resume retries only that task and preserves the attempt', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    let callCount = 0;
+    const baseStream = adapter.streamResponse.bind(adapter);
+    adapter.streamResponse = async function* (threadRef) {
+      callCount += 1;
+      if (callCount === 1) {
+        yield { type: 'error', message: 'boom' };
+        return;
+      }
+      yield* baseStream(threadRef);
+    };
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+      {
+        id: 't2',
+        description: 'Review',
+        acceptanceCriteria: 'y',
+        suggestedAssigneeAlias: 'coder',
+        dependsOn: ['t1'],
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+
+    await assert.rejects(async () => {
+      for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+        // drain
+      }
+    }, /boom/);
+
+    const afterFailure = await sessions.getPlan('session-1', plan.id);
+    assert.equal(afterFailure?.execution?.status, 'failed');
+    assert.equal(afterFailure?.execution?.taskRuns['t1'].status, 'failed');
+    assert.equal(afterFailure?.execution?.taskRuns['t2'].status, 'pending');
+
+    for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+      // drain
+    }
+    const finished = await sessions.getPlan('session-1', plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+    assert.equal(finished?.execution?.taskRuns['t1'].status, 'completed');
+    assert.equal(finished?.execution?.taskRuns['t1'].previousAttempts?.length, 1);
+    assert.equal(finished?.execution?.taskRuns['t1'].previousAttempts?.[0].status, 'failed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('starting execution refuses when a task has no assignee, naming it', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration } = orchestrationWithAdapter(agents, sessions);
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      { id: 't1', description: 'Implement', acceptanceCriteria: 'x' },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    await assert.rejects(async () => {
+      for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+        // drain
+      }
+    }, /Task "t1" has no assignee/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a plan cannot be executed twice concurrently', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'working' };
+      await pending;
+      yield { type: 'done' };
+    };
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    const first = orchestration.startPlanExecution('session-1', plan.id);
+    try {
+      await first.next();
+      await assert.rejects(async () => {
+        for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+          // drain
+        }
+      }, /already executing/);
+    } finally {
+      release();
+      for await (const _event of first) {
+        // drain
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('pause takes effect only after the in-flight task finishes, never mid-task, and resume continues', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'working' };
+      await pending;
+      yield { type: 'done' };
+    };
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+      {
+        id: 't2',
+        description: 'Review',
+        acceptanceCriteria: 'y',
+        suggestedAssigneeAlias: 'coder',
+        dependsOn: ['t1'],
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    const run = orchestration.startPlanExecution('session-1', plan.id);
+    await run.next();
+
+    await orchestration.pausePlanExecution('session-1', plan.id);
+    const mid = await sessions.getPlan('session-1', plan.id);
+    assert.equal(mid?.execution?.status, 'pausing');
+    assert.equal(mid?.execution?.taskRuns['t1'].status, 'running');
+
+    release();
+    for await (const _event of run) {
+      // drain to the paused stop
+    }
+
+    const paused = await sessions.getPlan('session-1', plan.id);
+    assert.equal(paused?.execution?.status, 'paused');
+    assert.equal(paused?.execution?.taskRuns['t1'].status, 'completed');
+    assert.equal(paused?.execution?.taskRuns['t2'].status, 'pending');
+
+    for await (const _event of orchestration.startPlanExecution('session-1', plan.id)) {
+      // drain
+    }
+    const finished = await sessions.getPlan('session-1', plan.id);
+    assert.equal(finished?.execution?.status, 'completed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('cancelling execution stops only the exact owned task, leaving an unrelated active agent untouched', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    await agents.create({
+      id: 'agent-3',
+      alias: 'reviewer',
+      accountId: 'acc-1',
+      provider: 'codex',
+    });
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'working' };
+      await pending;
+      yield { type: 'done' };
+    };
+    const unrelatedRun = orchestration.handlePrompt('session-1', 'reviewer', 'unrelated work');
+    await unrelatedRun.next();
+
+    const plan = await orchestration.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+    ]);
+    await orchestration.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    const run = orchestration.startPlanExecution('session-1', plan.id);
+    await run.next();
+
+    await orchestration.cancelPlanExecution('session-1', plan.id);
+    await assert.rejects(async () => {
+      for await (const _event of run) {
+        // drain
+      }
+    });
+
+    const cancelled = await sessions.getPlan('session-1', plan.id);
+    assert.equal(cancelled?.execution?.status, 'cancelled');
+    assert.equal(cancelled?.execution?.taskRuns['t1'].status, 'cancelled');
+    assert.ok(orchestration.isAliasActive('session-1', 'reviewer'));
+
+    release();
+    for await (const _event of unrelatedRun) {
+      // drain
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

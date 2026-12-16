@@ -231,6 +231,7 @@ export async function handleOrpheusMcpToolCall(
             decisionReason: plan.decisionReason,
             cancelledAt: plan.cancelledAt,
             cancellationReason: plan.cancellationReason,
+            execution: plan.execution,
             note:
               plan.status === 'approved'
                 ? 'Approved — this does not start execution or grant delegation authorization.'

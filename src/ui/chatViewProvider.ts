@@ -461,6 +461,42 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.postState();
         return;
       }
+      case 'startPlanExecution': {
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        if (message.retryInterruptedTaskId) {
+          const choice = await vscode.window.showWarningMessage(
+            `Retry task "${message.retryInterruptedTaskId}"? A restart left its outcome uncertain.`,
+            { modal: true, detail: 'It will be dispatched again; the previous attempt is kept.' },
+            'Retry and resume',
+          );
+          if (choice !== 'Retry and resume') return;
+        }
+        await this.runPlanExecution(
+          message.sessionId,
+          message.planId,
+          message.retryInterruptedTaskId,
+        );
+        return;
+      }
+      case 'pausePlanExecution':
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        await this.orchestration.pausePlanExecution(message.sessionId, message.planId);
+        await this.postState();
+        return;
+      case 'cancelPlanExecution':
+        if (message.sessionId !== this.sessionId) {
+          await this.postError('The active conversation changed; reopen this plan.');
+          return;
+        }
+        await this.orchestration.cancelPlanExecution(message.sessionId, message.planId);
+        await this.postState();
+        return;
     }
   }
 
@@ -1353,6 +1389,53 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   async previewDelegation(fromAlias: string, toAlias: string) {
     return this.orchestration.previewDelegation(this.sessionId, fromAlias, toAlias);
+  }
+
+  // Alias per event comes from getActivePlanTask (exact ownership), never a fixed value.
+  private async runPlanExecution(
+    sessionId: string,
+    planId: string,
+    retryInterruptedTaskId?: string,
+  ): Promise<void> {
+    if (this.busy) {
+      await this.postError('This conversation is currently busy');
+      return;
+    }
+    if (!vscode.workspace.isTrusted) {
+      await this.postError('Trust this workspace before running Codex');
+      return;
+    }
+    this.busy = true;
+    this.cancellationRequested = false;
+    this.executionSessionId = sessionId;
+    try {
+      await this.ensureSession(sessionId);
+      let state = await this.buildBaseState();
+      this.streamState = state;
+      for await (const event of this.orchestration.startPlanExecution(
+        sessionId,
+        planId,
+        retryInterruptedTaskId,
+      )) {
+        const active = this.orchestration.getActivePlanTask(sessionId, planId);
+        const refreshed = await this.buildBaseState();
+        state = { ...refreshed, streaming: state.streaming };
+        if (active) {
+          this.activeAlias = active.alias;
+          state = applyStreamEvent(state, active.alias, event);
+        }
+        this.streamState = state;
+        this.post({ type: 'state', state });
+      }
+    } catch (err) {
+      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+    } finally {
+      this.busy = false;
+      this.activeAlias = undefined;
+      await this.postState({ error: this.streamState?.error });
+      this.streamState = undefined;
+      void this.pumpQueue();
+    }
   }
 
   async requestDelegation(

@@ -133,4 +133,12 @@ export type WebviewMessage =
       tasks: PlanTaskInput[];
     }
   | { type: 'dismissPlan'; sessionId: string; planId: string; dismissed: boolean }
-  | { type: 'cancelPlan'; sessionId: string; planId: string; revision: number };
+  | { type: 'cancelPlan'; sessionId: string; planId: string; revision: number }
+  | {
+      type: 'startPlanExecution';
+      sessionId: string;
+      planId: string;
+      retryInterruptedTaskId?: string;
+    }
+  | { type: 'pausePlanExecution'; sessionId: string; planId: string }
+  | { type: 'cancelPlanExecution'; sessionId: string; planId: string };

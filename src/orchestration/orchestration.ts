@@ -21,9 +21,10 @@ import type {
   Session,
   SessionTask,
 } from '../sessions/sessions.types.ts';
-import type { ProviderAdapter, StreamEvent } from '../providers/provider.contract.ts';
+import type { ProviderAdapter, ResponsePart, StreamEvent } from '../providers/provider.contract.ts';
 import {
   buildAgentIntroduction,
+  buildPlanTaskPrompt,
   buildTaskRelevantSummary,
   type TeammateInfo,
 } from '../context/context.ts';
@@ -129,6 +130,11 @@ export class Orchestration {
   private readonly repositoryWriters = new Map<string, ActiveTask>();
   // sessionId:agentAlias of in-flight compact() calls; guards against the active map below too.
   private readonly compacting = new Set<string>();
+  // sessionId:planId of in-flight plan executions; `current` is the exact task owned right now.
+  private readonly planExecutions = new Map<
+    string,
+    { current?: { planTaskId: string; agentId: string; alias: string; sessionTaskId: string } }
+  >();
 
   constructor(
     agents: AgentStore,
@@ -598,12 +604,221 @@ export class Orchestration {
     }
   }
 
+  // Exact identity of the task a plan run is dispatching right now, for UI correlation
+  // and ownership-checked cancellation — never derived from mutable alias lookups.
+  getActivePlanTask(
+    sessionId: string,
+    planId: string,
+  ): { planTaskId: string; agentId: string; alias: string; sessionTaskId: string } | undefined {
+    return this.planExecutions.get(`${sessionId}:${planId}`)?.current;
+  }
+
+  // Reads the real outcome of a plan-dispatched task after a thrown error, cleaning up
+  // an orphaned row if the provider call never reserved it (e.g. admission denied).
+  private async resolveFailedPlanTaskOutcome(
+    sessionId: string,
+    sessionTaskId: string,
+    error: unknown,
+  ): Promise<{ status: 'failed' | 'cancelled' | 'interrupted'; resultSummary?: string }> {
+    const message = error instanceof Error ? error.message : String(error);
+    const task = await this.sessions.getTask(sessionId, sessionTaskId);
+    if (!task) return { status: 'failed', resultSummary: message };
+    if (task.status === 'queued') {
+      await this.sessions.manageQueue(sessionId, task.agentId, 'remove', [task.id]).catch(() => {});
+      return { status: 'failed', resultSummary: message };
+    }
+    if (task.status === 'dispatching') {
+      await this.sessions.finishTask(sessionId, {
+        ...task,
+        status: 'failed',
+        error: message,
+        finishedAt: new Date().toISOString(),
+      });
+      return { status: 'failed', resultSummary: message };
+    }
+    if (task.status === 'cancelled' || task.status === 'interrupted')
+      return { status: task.status, resultSummary: task.error ?? message };
+    return { status: 'failed', resultSummary: task.error ?? message };
+  }
+
+  // Sequential: one task at a time, in dependency order. Stops on the first failure.
+  async *startPlanExecution(
+    sessionId: string,
+    planId: string,
+    retryInterruptedTaskId?: string,
+  ): AsyncGenerator<StreamEvent> {
+    const key = `${sessionId}:${planId}`;
+    if (this.planExecutions.has(key)) throw new Error('This plan is already executing');
+    this.planExecutions.set(key, {});
+    try {
+      const session0 = await this.sessions.get(sessionId);
+      if (!session0) throw new Error('Plan session no longer exists');
+      const plan0 = session0.plans?.find((p) => p.id === planId);
+      if (!plan0) throw new Error('Unknown plan');
+      if (plan0.status !== 'approved') throw new Error('Only an approved plan can be executed');
+      const coordinator = await this.agents.get(plan0.proposedByAgentId);
+      if (!coordinator) throw new Error('The coordinating agent no longer exists');
+      await this.agents.validateBinding(coordinator);
+      for (const task of plan0.tasks) {
+        if (!task.suggestedAssigneeAgentId)
+          throw new Error(`Task "${task.id}" has no assignee; edit the plan before executing`);
+        if (!(await this.agents.get(task.suggestedAssigneeAgentId)))
+          throw new Error(`Assignee for task "${task.id}" is no longer a configured agent`);
+      }
+      await this.sessions.startPlanExecution(sessionId, planId, retryInterruptedTaskId);
+
+      for (;;) {
+        const session = await this.sessions.get(sessionId);
+        const plan = session?.plans?.find((p) => p.id === planId);
+        const execution = plan?.execution;
+        if (!plan || !execution) return;
+        if (execution.status === 'pausing') {
+          await this.sessions.finishPlanExecutionTransition(sessionId, planId, 'paused');
+          return;
+        }
+        if (execution.status === 'cancelling') {
+          await this.sessions.finishPlanExecutionTransition(sessionId, planId, 'cancelled');
+          return;
+        }
+        if (execution.status !== 'running') return;
+
+        const next = plan.tasks.find((task) => {
+          const run = execution.taskRuns[task.id];
+          return (
+            run?.status === 'pending' &&
+            (task.dependsOn ?? []).every((dep) => execution.taskRuns[dep]?.status === 'completed')
+          );
+        });
+        if (!next) {
+          const allCompleted = plan.tasks.every(
+            (task) => execution.taskRuns[task.id]?.status === 'completed',
+          );
+          await this.sessions.finishPlanExecutionTransition(
+            sessionId,
+            planId,
+            allCompleted ? 'completed' : 'failed',
+          );
+          return;
+        }
+
+        const assignee = await this.agents.get(next.suggestedAssigneeAgentId!);
+        if (!assignee) {
+          await this.sessions.finishPlanTaskRun(sessionId, planId, next.id, {
+            status: 'failed',
+            resultSummary: 'Assignee is no longer a configured agent',
+          });
+          await this.sessions.finishPlanExecutionTransition(sessionId, planId, 'failed');
+          return;
+        }
+        const sessionTaskId = randomUUID();
+        const prompt = buildPlanTaskPrompt(next, plan);
+        await this.sessions.recordPlanTaskDispatch(sessionId, planId, next.id, sessionTaskId);
+        this.planExecutions.set(key, {
+          current: {
+            planTaskId: next.id,
+            agentId: assignee.id,
+            alias: assignee.alias,
+            sessionTaskId,
+          },
+        });
+
+        let parts: ResponsePart[] = [];
+        let markedRunning = false;
+        try {
+          let iterator: AsyncGenerator<StreamEvent>;
+          if (assignee.id === plan.proposedByAgentId) {
+            await this.sessions.enqueue(sessionId, {
+              id: sessionTaskId,
+              agentId: assignee.id,
+              agentAlias: assignee.alias,
+              description: prompt,
+              status: 'queued',
+              startedAt: new Date().toISOString(),
+              partialResult: '',
+            });
+            iterator = this.drainQueue(sessionId, assignee.id, () => true, sessionTaskId);
+          } else {
+            await this.sessions.saveTask(sessionId, {
+              id: sessionTaskId,
+              agentId: assignee.id,
+              agentAlias: assignee.alias,
+              description: prompt,
+              status: 'dispatching',
+              startedAt: new Date().toISOString(),
+              partialResult: '',
+            });
+            iterator = this.delegate(
+              sessionId,
+              coordinator.alias,
+              assignee.alias,
+              prompt,
+              undefined,
+              sessionTaskId,
+            );
+          }
+          // Let the inner generator finish naturally; throwing mid-loop would close it
+          // early and skip its own final status write.
+          let failureMessage: string | undefined;
+          for await (const event of iterator) {
+            if (!markedRunning) {
+              markedRunning = true;
+              await this.sessions.markPlanTaskRunning(sessionId, planId, next.id);
+            }
+            parts = applyResponseEvent(parts, event);
+            yield event;
+            if (event.type === 'error') failureMessage = event.message;
+          }
+          if (failureMessage) throw new Error(failureMessage);
+          await this.sessions.finishPlanTaskRun(sessionId, planId, next.id, {
+            status: 'completed',
+            resultSummary: responseText(parts),
+          });
+        } catch (error) {
+          const outcome = await this.resolveFailedPlanTaskOutcome(sessionId, sessionTaskId, error);
+          await this.sessions.finishPlanTaskRun(sessionId, planId, next.id, outcome);
+          const latest = (await this.sessions.get(sessionId))?.plans?.find((p) => p.id === planId);
+          await this.sessions.finishPlanExecutionTransition(
+            sessionId,
+            planId,
+            latest?.execution?.status === 'cancelling' ? 'cancelled' : 'failed',
+          );
+          throw error;
+        }
+      }
+    } finally {
+      this.planExecutions.delete(key);
+    }
+  }
+
+  async pausePlanExecution(sessionId: string, planId: string): Promise<void> {
+    await this.sessions.pausePlanExecution(sessionId, planId);
+  }
+
+  // Cancels only the exact owned task (verified active or queued), never "whatever's
+  // active" for that agent; the loop itself commits the final 'cancelled' status.
+  async cancelPlanExecution(sessionId: string, planId: string): Promise<void> {
+    await this.sessions.requestCancelPlanExecution(sessionId, planId);
+    const current = this.planExecutions.get(`${sessionId}:${planId}`)?.current;
+    if (!current) return;
+    if (this.activeTaskId(sessionId, current.agentId) === current.sessionTaskId) {
+      await this.cancel(sessionId, current.alias).catch(() => {});
+      return;
+    }
+    const task = await this.sessions.getTask(sessionId, current.sessionTaskId);
+    if (task?.status === 'queued')
+      await this.sessions
+        .manageQueue(sessionId, current.agentId, 'remove', [task.id])
+        .catch(() => {});
+  }
+
   async *delegate(
     sessionId: string,
     fromAlias: string,
     toAlias: string,
     taskDescription: string,
     cwd?: string,
+    // Pre-reserved task id (plan execution only); must already exist with status 'dispatching'.
+    plannedTaskId?: string,
   ): AsyncGenerator<StreamEvent> {
     if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
       throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
@@ -678,7 +893,7 @@ export class Orchestration {
       fromAgent.id,
       parent,
       permissionCeiling,
-      undefined,
+      plannedTaskId ? ({ id: plannedTaskId, status: 'dispatching' } as SessionTask) : undefined,
       taskDescription,
     );
   }
