@@ -51,6 +51,24 @@ const fakeTokens: CodexTokens = {
   clientId: 'c',
 };
 
+for (const provider of ['claude', 'copilot'] as const)
+  test(`Codex reauthentication refuses ${provider} before touching credentials`, async () => {
+    const accounts = new AccountStore(createInMemoryStorage());
+    await accounts.create({ id: 'foreign', provider, label: 'Other', credentialHandle: {} });
+    const credentials = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Credential access is forbidden');
+        },
+      },
+    );
+    await assert.rejects(
+      performReauthentication({ accounts, credentials } as never, 'foreign'),
+      /requires a Codex account/,
+    );
+  });
+
 test('performSignIn creates an account, saves tokens, and connects', async () => {
   const accounts = new AccountStore(createInMemoryStorage());
   const credentials = new CodexCredentialStore(createFakeSecretStore());

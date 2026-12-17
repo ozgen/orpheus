@@ -72,6 +72,8 @@ export async function performReauthentication(
 ): Promise<void> {
   const account = await deps.accounts.get(accountId);
   if (!account) throw new Error(`Unknown account: ${accountId}`);
+  if (account.provider !== 'codex')
+    throw new Error('Codex reauthentication requires a Codex account');
 
   if (account.authenticationMethod === 'native') {
     throw new Error(NATIVE_AUTH_DISABLED_REASON);

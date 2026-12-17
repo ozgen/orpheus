@@ -1,3 +1,4 @@
+import { ClaudeAdapterRegistry } from '../../../src/providers/claude/claudeAdapterRegistry.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -153,6 +154,7 @@ async function setup(
     orchestration,
     registry,
     {} as unknown as CopilotAdapterRegistry,
+    new ClaudeAdapterRegistry(),
     {
       get: (_key: string, fallback: unknown) => fallback,
       update: async () => {},
@@ -177,6 +179,7 @@ async function setup(
   return {
     dir,
     repo,
+    accounts,
     sessions,
     agents,
     provider,
@@ -198,6 +201,34 @@ async function setup(
     },
   };
 }
+
+test('Claude chat, approvals and provider lookup fail closed without calling a working Codex adapter', async () => {
+  const t = await setup(false);
+  try {
+    await t.accounts.create({
+      id: 'claude',
+      provider: 'claude',
+      label: 'Offline',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'c', alias: 'claude', provider: 'claude', accountId: 'claude' });
+    await t.provider.refresh();
+    assert.match(t.states.at(-1)?.warning ?? '', /pending authorization/);
+    await assert.rejects(t.host.submitPrompt('claude', 'must not run'), /pending authorization/);
+    assert.equal(t.adapter.calls.length, 0);
+    assert.equal(
+      await t.provider.requestApproval('claude', {
+        method: 'item/commandExecution/requestApproval',
+        params: {},
+      }),
+      false,
+    );
+    const lookup = t.provider as unknown as { registryFor(provider: string): unknown };
+    assert.throws(() => lookup.registryFor('unknown'), /Unsupported provider/);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
 
 test('host persists the auto-selected repository and submitted message before a failed connection', async () => {
   const { dir, host, sessions, states, repo } = await setup();
@@ -852,6 +883,7 @@ test('host surfaces a chat banner when the account quota is exhausted', async ()
       orchestration,
       registry,
       {} as unknown as CopilotAdapterRegistry,
+      new ClaudeAdapterRegistry(),
       { get: (_key: string, fallback: unknown) => fallback, update: async () => {} } as never,
     );
     const host = provider as unknown as { view: unknown };

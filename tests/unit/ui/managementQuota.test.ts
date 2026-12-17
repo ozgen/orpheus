@@ -6,6 +6,63 @@ import { testDocument, descendants } from '../../fixtures/webview/dom.ts';
 
 const source = await readFile(new URL('../../../media/management.js', import.meta.url), 'utf8');
 
+test('Claude management and authentication are independent from inference readiness', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    claudeAccountManagementAvailable: true,
+    modelsByAccount: {},
+    accounts: [
+      {
+        id: 'c',
+        provider: 'claude',
+        label: 'Offline',
+        connected: false,
+        agentCount: 0,
+        claude: {
+          runtime: 'available',
+          version: '2.1.351 (Claude Code)',
+          authentication: 'authenticated',
+          authMethod: 'claude.ai',
+          inferenceReady: false,
+          inferenceReason: 'pending authorization review',
+          delegation: 'blocked',
+          delegationReason: 'Inference is blocked',
+        },
+        quota: { status: 'unavailable', refreshing: false },
+      },
+    ],
+  });
+  const list = ui.doc.getElementById('accounts-list');
+  assert.match(list.textContent, /Native authentication: authenticated \(claude.ai\)/);
+  assert.match(list.textContent, /Inference: blocked · pending authorization/);
+  assert.match(list.textContent, /2.1.351/);
+  assert.doesNotMatch(list.textContent, /SIWC|Native Codex/);
+  const buttons = descendants(list, (node) => node.tagName === 'button');
+  for (const name of ['Check authentication', 'Reauthenticate', 'Rename', 'Remove'])
+    assert.equal(buttons.find((button) => button.textContent === name)?.disabled, false);
+  const refreshBtn = buttons.find((button) => button.textContent === 'Refresh usage');
+  assert.equal(refreshBtn?.disabled, true);
+  assert.equal(refreshBtn?.hidden, true);
+  assert.doesNotMatch(list.textContent, /Usage unavailable|Quota refresh failed/);
+  ui.doc.getElementById('agent-new').dispatch('click');
+  const option = ui.doc
+    .getElementById('agent-accountId')
+    .children.find((node) => node.value === 'c');
+  assert.equal(option?.disabled, false);
+  assert.equal(ui.doc.getElementById('agent-model').disabled, true);
+  assert.equal(ui.doc.getElementById('agent-reasoningEffort').disabled, true);
+  ui.doc.getElementById('agent-alias').value = 'native';
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  const created = ui.messages
+    .slice()
+    .reverse()
+    .find((message) => message.type === 'createAgent')!;
+  assert.ok(created);
+  assert.equal((created.agent as { provider: string }).provider, 'claude');
+  assert.equal((created.agent as { networkAccess?: boolean }).networkAccess, undefined);
+});
+
 function mount() {
   const doc = testDocument();
   doc.body.dataset.initialSection = 'accounts';
@@ -50,6 +107,7 @@ function state(status = 'available') {
     accounts: [
       {
         id: 'one',
+        provider: 'codex',
         label: 'Primary account',
         connected: true,
         agentCount: 2,

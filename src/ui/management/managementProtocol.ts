@@ -8,12 +8,13 @@ import type { DelegationPreview } from '../../orchestration/orchestration.ts';
 import type { ModelInfo, QuotaState } from '../../providers/provider.contract.ts';
 import type { CodexAuthenticationMethod } from '../../accounts/accounts.types.ts';
 import type { ProviderId } from '../../accounts/accounts.types.ts';
+import type { ClaudeAccountStatus } from '../../providers/claude/claudeAdapterRegistry.ts';
 
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
 // Removed accounts require reassignment; disconnected accounts can reconnect lazily.
 export type AgentStatus =
-  'active' | 'accountDisconnected' | 'accountRemoved' | 'accountUnsupported';
+  'active' | 'accountDisconnected' | 'accountRemoved' | 'accountUnsupported' | 'executionBlocked';
 
 export interface AgentDetail {
   executionTimeoutSeconds?: number;
@@ -32,6 +33,7 @@ export interface AgentDetail {
   delegationAuthorization?: DelegationAuthorization;
   // Computed by the host; omitted from webview mutation messages.
   status?: AgentStatus;
+  blockingReason?: string;
 }
 
 export interface AccountDetail {
@@ -41,6 +43,7 @@ export interface AccountDetail {
   connected: boolean;
   agentCount: number;
   authenticationMethod?: CodexAuthenticationMethod;
+  claude?: ClaudeAccountStatus;
   quota?: Omit<QuotaState, 'info'> & { info?: Omit<NonNullable<QuotaState['info']>, 'raw'> };
 }
 
@@ -63,13 +66,15 @@ export interface AccountMechanismStatus {
   accountId: string;
   label: string;
   connected: boolean;
-  configuredMechanism: 'mcp' | 'dynamicTools';
+  configuredMechanism: 'mcp' | 'dynamicTools' | 'unavailable';
   activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' | 'mcpPending';
   mcpFailureReason?: string;
   reconnectRequired: boolean;
 }
 
 export interface ManagementRenderState {
+  claudeAvailable?: boolean;
+  claudeAccountManagementAvailable?: boolean;
   accounts: AccountDetail[];
   agents: AgentDetail[];
   modelsByAccount: Record<string, ModelInfo[]>;

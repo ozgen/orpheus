@@ -1,4 +1,4 @@
-export type ProviderId = 'codex' | 'copilot';
+export type ProviderId = 'codex' | 'copilot' | 'claude';
 export type CodexAuthenticationMethod = 'siwc' | 'native';
 
 export interface NativeCodexIdentity {

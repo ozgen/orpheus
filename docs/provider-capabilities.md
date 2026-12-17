@@ -1,6 +1,10 @@
 # Provider Capabilities Matrix
 
+**Claude reassessment (2026-12-16):** Read [Claude Code third-provider feasibility](claude-code-feasibility.md) before relying on §3, §4a's Claude conclusion, or the cross-cutting Anthropic flags below. Those findings predate consideration of the current original-runtime hosting conditions. The report distinguishes that path from the remaining SDK restriction and corrects the quota-event finding. Approved [native CLI preparation](claude-native-f5.md) reuses the offline adapter; authentication/subscription execution remain blocked. Version-only detection verified installed 2.1.351, while execution tests still use fake runtimes. Native mode requires per-turn confirmation, claims no filesystem/network confinement and refuses restricted ceilings. Claude is not yet a functional provider.
+
 Research method: documentation review only (official docs, official source repos, official changelogs). No installs, no CLI execution, no hands-on verification were performed in this phase; see `docs/technical-feasibility.md` §"What docs-only research cannot tell us" for what that implies.
+
+**Official Platform OAuth (2026-12-17):** [Assessment and design](claude-platform-oauth-feasibility.md) accepted; implementation deferred, including identity-only sign-in. A public desktop client can offer identity-only sign-in without a backend; this does not authorize inference or consume subscription allowances. Linked API billing requires a separate confidential-client arrangement and eligible API organizations. Its terms require authorization to power Claude Code. This qualifies earlier blanket statements about third-party login. Native CLI is the active track; the two potential methods remain independent, with no automatic paid API fallback. No OAuth implementation or infrastructure is approved.
 
 Tags used throughout: **[D]** Documented by an official source (cited). **[U]** Unsupported (the official source states or clearly implies absence. **[A]** Assumption / Unresolved) no authoritative source found either way; treated as unknown, never as a working feature.
 

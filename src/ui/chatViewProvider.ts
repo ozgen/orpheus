@@ -24,6 +24,7 @@ import type {
   DynamicToolCall,
   DynamicToolCallOutcome,
 } from '../providers/codex/codexAdapter.ts';
+import { CLAUDE_UNAVAILABLE_REASON } from '../providers/claude/claudeAdapterRegistry.ts';
 import type { AdapterRegistry } from '../providers/provider.contract.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
@@ -63,6 +64,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly orchestration: Orchestration;
   private readonly codexAdapters: CodexAdapterRegistry;
   private readonly copilotAdapters: CopilotAdapterRegistry;
+  private readonly claudeAdapters: AdapterRegistry;
+  private readonly claudeAvailable: () => boolean;
   private readonly ready: Promise<void>;
   private readonly onAgentChange: () => Promise<void>;
 
@@ -90,10 +93,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     orchestration: Orchestration,
     codexAdapters: CodexAdapterRegistry,
     copilotAdapters: CopilotAdapterRegistry,
+    claudeAdapters: AdapterRegistry,
     workspaceState: vscode.Memento,
     ready: Promise<void> = Promise.resolve(),
     onAgentChange: () => Promise<void> = async () => {},
     private readonly log: (message: string) => void = () => {},
+    claudeAvailable: () => boolean = () => false,
   ) {
     this.onAgentChange = onAgentChange;
     this.ready = ready;
@@ -106,10 +111,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.orchestration = orchestration;
     this.codexAdapters = codexAdapters;
     this.copilotAdapters = copilotAdapters;
+    this.claudeAdapters = claudeAdapters;
+    this.claudeAvailable = claudeAvailable;
   }
 
   private registryFor(provider: ProviderId): AdapterRegistry {
-    return provider === 'copilot' ? this.copilotAdapters : this.codexAdapters;
+    switch (provider) {
+      case 'codex':
+        return this.codexAdapters;
+      case 'copilot':
+        return this.copilotAdapters;
+      case 'claude':
+        return this.claudeAdapters;
+      default:
+        throw new Error(`Unsupported provider: ${String(provider)}`);
+    }
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -531,6 +547,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.sessions.get(this.sessionId),
     ]);
     const warnings = agents.flatMap((agent) => {
+      if (agent.provider === 'claude' && !this.claudeAvailable())
+        return [CLAUDE_UNAVAILABLE_REASON];
       const registry = this.registryFor(agent.provider);
       if (!registry.isConnected(agent.accountId)) return [];
       // collaborationWarning (experimental-API fallback) is Codex-specific; no
@@ -570,6 +588,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         `@${composerAgent.alias}'s queue is paused. Prompts are saved. Resume the queue or choose Run now for one prompt.`,
       );
     return {
+      claudeAvailable: this.claudeAvailable(),
       accounts: accounts.map((a) => ({
         id: a.id,
         label: a.label,
@@ -864,6 +883,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      this.registryFor(agent.provider);
+      if (agent.provider === 'claude') await this.claudeAdapters.ensureConnected(agent.accountId);
       const steering = message?.mode === 'steer';
       if (steering) {
         this.log(
@@ -999,6 +1020,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   // Deny if neither inline approval nor the native picker is available.
   async requestApproval(accountId: string, request: CodexApproval): Promise<boolean | string> {
     if (!vscode.workspace.isTrusted) return false;
+    if ((await this.accounts.get(accountId))?.provider !== 'codex') return false;
     const requestId = randomUUID();
     const context = await this.resolveApprovalContext(accountId, request.params);
     if (!context.sessionId) return false;
@@ -1077,6 +1099,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   ): Promise<DynamicToolCallOutcome> {
     if (!vscode.workspace.isTrusted)
       return { success: false, error: 'Workspace trust is required' };
+    if ((await this.accounts.get(accountId))?.provider !== 'codex')
+      return { success: false, error: 'Unsupported provider for Codex tools' };
     if (call.namespace !== null || call.tool !== 'delegate_to_agent') {
       return { success: false, error: `Unsupported tool: ${call.tool}` };
     }

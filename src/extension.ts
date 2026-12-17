@@ -14,7 +14,20 @@ import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts'
 import type { CodexAuthenticationMethod, ProviderId } from './accounts/accounts.types.ts';
 import { performSignIn } from './providers/codex/signInFlow.ts';
 import { CopilotAdapter } from './providers/copilot/copilotAdapter.ts';
+import { ClaudeAdapterRegistry } from './providers/claude/claudeAdapterRegistry.ts';
 import { CopilotAdapterRegistry } from './providers/copilot/copilotAdapterRegistry.ts';
+import { createClaudeAccount } from './providers/claude/signInFlow.ts';
+import {
+  assertClaudeDevelopmentAccess,
+  assertClaudeAccountAccess,
+  claudeDevelopmentAvailable,
+} from './providers/claude/claudeAccess.ts';
+import {
+  resolveClaudeExecutable,
+  readClaudeVersion,
+  AMBIENT_CREDENTIAL_ENV_VARS,
+} from './providers/claude/claudeRuntime.ts';
+import { ClaudeAdapter } from './providers/claude/claudeAdapter.ts';
 import { performCopilotSignIn } from './providers/copilot/signInFlow.ts';
 import type { AdapterRegistry, ProviderAdapter } from './providers/provider.contract.ts';
 import { ChatViewProvider } from './ui/chatViewProvider.ts';
@@ -64,7 +77,11 @@ export function activate(context: vscode.ExtensionContext): void {
           a.id !== excludingAgentId &&
           a.delegationAuthorization !== 'deny' &&
           account &&
-          account.authenticationMethod !== 'native'
+          account.authenticationMethod !== 'native' &&
+          (account.provider === 'codex' ||
+            account.provider === 'copilot' ||
+            (account.provider === 'claude' && claudeDevelopmentAvailable(claudeDevelopment))) &&
+          account.provider === a.provider
         );
       })
       .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
@@ -192,14 +209,141 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   );
 
-  const registryFor = (provider: ProviderId): AdapterRegistry =>
-    provider === 'copilot' ? copilotAdapters : codexAdapters;
+  const claudeDevelopment =
+    vscode.ExtensionMode !== undefined &&
+    context.extensionMode === vscode.ExtensionMode.Development;
+  const detectClaude = () =>
+    resolveClaudeExecutable({
+      executable: vscode.workspace
+        .getConfiguration('orpheus')
+        .inspect<string>('claudeExecutablePath')
+        ?.globalValue?.trim(),
+      log: (message) => output.appendLine(message),
+    });
+  const claudeAdapters = new ClaudeAdapterRegistry({
+    development: claudeDevelopment,
+    runtimeRoot: vscode.Uri.joinPath(context.globalStorageUri, 'claude').fsPath,
+    accounts,
+    requestTimeoutMs:
+      vscode.workspace
+        .getConfiguration?.('orpheus')
+        ?.get<number>('protocolRequestTimeoutSeconds', 0) * 1000 || 0,
+    selectExecutable: detectClaude,
+    interactiveLogin: async (handle, signal) => {
+      assertClaudeAccountAccess(claudeDevelopment);
+      if (!vscode.workspace.isTrusted)
+        throw new Error('Trust this workspace before Claude authentication');
+      if (
+        (await vscode.window.showWarningMessage(
+          'Open official Claude Code authentication? Sign-in stays in its native terminal and browser. This does not enable Orpheus inference or delegation. Select your own native account; its billing rules apply.',
+          { modal: true },
+          'Open native Claude Code',
+        )) !== 'Open native Claude Code'
+      )
+        throw new Error('Native Claude sign-in was not confirmed');
+      signal.throwIfAborted();
+      assertClaudeAccountAccess(claudeDevelopment);
+      if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
+      const terminal = vscode.window.createTerminal({
+        name: 'Orpheus: native Claude sign-in',
+        shellPath: handle.executable,
+        shellArgs: ['auth', 'login'],
+        cwd: handle.configDirectory,
+        // Terminal env merges with the inherited process env by default (no strictEnv), unlike
+        // the isolated spawn launcher; null out the same ambient credential vars explicitly so
+        // native sign-in isn't contaminated by a host-environment API key or billing backend.
+        env: {
+          CLAUDE_CONFIG_DIR: handle.configDirectory,
+          ...Object.fromEntries(AMBIENT_CREDENTIAL_ENV_VARS.map((key) => [key, null])),
+        },
+      });
+      terminal.show();
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => {
+          terminal.dispose();
+          reject(new Error('Native Claude authentication cancelled'));
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+      });
+      try {
+        const choice = await Promise.race([
+          vscode.window.showInformationMessage(
+            'Complete native Claude Code authentication in the terminal, then check its status. Orpheus inference remains separately gated.',
+            'Check native sign-in',
+          ),
+          cancelled,
+        ]);
+        if (choice !== 'Check native sign-in') throw new Error('Claude sign-in cancelled');
+      } finally {
+        signal.removeEventListener('abort', abort);
+        terminal.dispose();
+      }
+    },
+    confirmNativeExecution: async () => {
+      assertClaudeDevelopmentAccess(claudeDevelopment);
+      if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before execution');
+      const confirmed =
+        (await vscode.window.showWarningMessage(
+          'Run this turn in native Claude mode? It has no Orpheus filesystem or network sandbox. Native tools and hooks can access files, stored credentials and the network as your OS user. Native tool policy and your account billing apply; cross-agent delegation still needs separate authorization.',
+          { modal: true },
+          'Run in native mode',
+        )) === 'Run in native mode';
+      assertClaudeDevelopmentAccess(claudeDevelopment);
+      if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
+      return confirmed;
+    },
+    createMcp: async (accountId, threadId) => {
+      assertClaudeDevelopmentAccess(claudeDevelopment);
+      const host = createMcpServerHost(
+        accountId,
+        '',
+        {
+          agents,
+          sessions,
+          orchestration,
+          listAvailableTeammates,
+          refresh: () => chatViewProvider.refresh(),
+        },
+        (message) => output.appendLine(message),
+        threadId,
+      );
+      const { ipcPath, token } = await host.start();
+      return {
+        isReady: () => host.isConnected?.() ?? false,
+        servers: {
+          orpheus: {
+            type: 'stdio',
+            command: process.execPath,
+            args: [bridgeScriptPath, ipcPath],
+            env: { ELECTRON_RUN_AS_NODE: '1', ORPHEUS_MCP_TOKEN: token },
+          },
+        },
+        stop: () => host.stop(),
+      };
+    },
+    log: (message) => output.appendLine(message),
+  });
+  const registryFor = (provider: ProviderId): AdapterRegistry => {
+    switch (provider) {
+      case 'codex':
+        return codexAdapters;
+      case 'copilot':
+        return copilotAdapters;
+      case 'claude':
+        return claudeAdapters;
+      default:
+        throw new Error(`Unsupported provider: ${String(provider)}`);
+    }
+  };
 
   // Orchestration's AdapterResolver is synchronous (the adapter must already be
-  // connected); an account is only ever live in exactly one of the two registries.
+  // connected); an account is only ever live in exactly one supported registry.
   const resolveConnectedAdapter = (accountId: string): ProviderAdapter => {
     if (codexAdapters.isConnected(accountId)) return codexAdapters.resolve(accountId);
     if (copilotAdapters.isConnected(accountId)) return copilotAdapters.resolve(accountId);
+    if (claudeAdapters.isConnected(accountId)) return claudeAdapters.resolve(accountId);
     throw new Error(`Account ${accountId} is not connected — call ensureConnected() first`);
   };
 
@@ -217,8 +361,21 @@ export function activate(context: vscode.ExtensionContext): void {
         signal,
       ),
     {
-      delegationCeilingSupported: (agent, permissions) =>
-        agent.provider === 'codex' || CopilotAdapter.supportsDelegationCeiling(permissions),
+      delegationCeilingSupported: (agent, permissions) => {
+        switch (agent.provider) {
+          case 'codex':
+            return true;
+          case 'copilot':
+            return CopilotAdapter.supportsDelegationCeiling(permissions);
+          case 'claude':
+            return (
+              claudeDevelopmentAvailable(claudeDevelopment) &&
+              ClaudeAdapter.supportsDelegationCeiling(permissions)
+            );
+          default:
+            return false;
+        }
+      },
       prepare: async (sessionId, agent, signal) => {
         await chatViewProvider.refresh();
         signal.throwIfAborted();
@@ -280,10 +437,12 @@ export function activate(context: vscode.ExtensionContext): void {
     orchestration,
     codexAdapters,
     copilotAdapters,
+    claudeAdapters,
     context.workspaceState,
     ready,
     () => managementProvider.refresh(),
     (message) => output.appendLine(message),
+    () => claudeDevelopmentAvailable(claudeDevelopment),
   );
 
   const buildSignInDeps = () => ({
@@ -331,8 +490,18 @@ export function activate(context: vscode.ExtensionContext): void {
       [
         { label: 'ChatGPT (Codex)', provider: 'codex' as const },
         { label: 'GitHub (Copilot)', provider: 'copilot' as const },
+        ...(claudeDevelopment
+          ? [
+              {
+                label: 'Claude (native CLI; development)',
+                provider: 'claude' as const,
+                description:
+                  'Create a local account; authenticate separately. Inference readiness is checked independently.',
+              },
+            ]
+          : []),
       ],
-      { placeHolder: 'Select a provider to sign in to' },
+      { placeHolder: 'Select a provider for the account' },
     );
     return picked?.provider;
   };
@@ -378,11 +547,16 @@ export function activate(context: vscode.ExtensionContext): void {
       const account = await accounts.get(accountId);
       if (account?.provider === 'copilot') {
         await copilotAdapters.removeAccount(accountId);
-      } else if (account?.authenticationMethod === 'native') {
-        await codexAdapters.logoutNative(accountId);
-      } else {
-        await codexAdapters.shutdown(accountId);
-        await credentials.delete(accountId);
+      } else if (account?.provider === 'codex') {
+        if (account.authenticationMethod === 'native') await codexAdapters.logoutNative(accountId);
+        else {
+          await codexAdapters.shutdown(accountId);
+          await credentials.delete(accountId);
+        }
+      } else if (account?.provider === 'claude') {
+        await claudeAdapters.removeAccount(accountId);
+      } else if (account) {
+        await registryFor(account.provider).shutdown(accountId);
       }
       await accounts.remove(accountId);
     } finally {
@@ -397,8 +571,26 @@ export function activate(context: vscode.ExtensionContext): void {
     agents,
     codexAdapters,
     copilotAdapters,
+    claudeAdapters,
     chooseProvider,
     signInCopilot,
+    createClaudeAccount: (label) => createClaudeAccount({ accounts, claudeAdapters }, label),
+    reauthenticateClaude: async (accountId) => {
+      const release = await authorization.beginChange(
+        { accountId },
+        'Native Claude authentication requested',
+      );
+      try {
+        await claudeAdapters.shutdown(accountId);
+        for (const agent of await agents.list())
+          if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+        await claudeAdapters.signIn(accountId);
+      } finally {
+        release();
+      }
+    },
+    claudeAccountManagementAvailable: () => claudeDevelopment,
+    claudeAvailable: () => claudeDevelopmentAvailable(claudeDevelopment),
     credentials,
     buildSignInDeps,
     disconnectAccount: disconnectAccountFlow,
@@ -458,6 +650,7 @@ export function activate(context: vscode.ExtensionContext): void {
         orchestration.cancelAll();
         codexAdapters.disposeAll();
         copilotAdapters.disposeAll();
+        claudeAdapters.disposeAll();
         chatViewProvider.rejectAllApprovals();
         output.dispose();
       },
@@ -471,6 +664,20 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('orpheus.newChat', () => chatViewProvider.newChat()),
     vscode.commands.registerCommand('orpheus.history', () => chatViewProvider.showHistory()),
     vscode.commands.registerCommand('orpheus.settings', () => chatViewProvider.showSettings()),
+    vscode.commands.registerCommand('orpheus.checkClaudeRuntime', async () => {
+      try {
+        const executable = await detectClaude();
+        const version = await readClaudeVersion(executable);
+        output.appendLine(`[claude] ${version} executable=${executable}`);
+        void vscode.window.showInformationMessage(
+          `${version} detected. Configure and authenticate accounts in Management; inference readiness is separate. See Orpheus output for extension host PATH diagnostics.`,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        output.appendLine(`[claude] ${message}`);
+        void vscode.window.showErrorMessage(message);
+      }
+    }),
     vscode.window.registerWebviewViewProvider('orpheus.chatView', chatViewProvider),
 
     vscode.commands.registerCommand('orpheus.signIn', async () => {
@@ -479,6 +686,17 @@ export function activate(context: vscode.ExtensionContext): void {
       try {
         const provider = await chooseProvider();
         if (!provider) return;
+        if (provider === 'claude') {
+          const account = await createClaudeAccount({ accounts, claudeAdapters }, 'Claude account');
+          void vscode.window.showInformationMessage(
+            `Created ${account.label}. Use Management → Accounts to authenticate. Inference remains separately gated.`,
+          );
+          await chatViewProvider.refresh();
+          await managementProvider.refresh();
+          return;
+        }
+        if (provider !== 'codex' && provider !== 'copilot')
+          throw new Error(`Unsupported provider: ${String(provider)}`);
         const account =
           provider === 'copilot'
             ? await signInCopilot('GitHub Account')
@@ -515,7 +733,8 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       if (!picked) return;
       const account = all.find((a) => a.id === picked.accountId);
-      await registryFor(account?.provider ?? 'codex').shutdown(picked.accountId);
+      if (!account) throw new Error('Unknown account');
+      await registryFor(account.provider).shutdown(picked.accountId);
       chatViewProvider.rejectApprovalsForAccount(picked.accountId);
       await chatViewProvider.refresh();
       await managementProvider.refresh();

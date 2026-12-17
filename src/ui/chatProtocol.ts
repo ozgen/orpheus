@@ -27,6 +27,7 @@ export interface AgentSummary {
 }
 
 export interface ChatRenderState {
+  claudeAvailable?: boolean;
   accounts: AccountSummary[];
   agents: AgentSummary[];
   history: SessionHistoryEntry[];

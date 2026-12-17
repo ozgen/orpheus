@@ -1,5 +1,7 @@
 # Technical Feasibility
 
+**Claude reassessment (2026-12-16):** The Claude subscription and licensing conclusions below need the narrower interpretation in [Claude Code third-provider feasibility](claude-code-feasibility.md). This report records current hosting conditions, remaining approval questions and the smallest proposed adapter path. It does not authorize implementation or change the constitution's distribution constraint.
+
 Synthesis of `docs/provider-capabilities.md` against the functional requirements in the product brief. Each requirement is marked **Feasible now**, **Feasible with caveats**, or **Blocked/Unsupported today**.
 
 ## What docs-only research cannot tell us

@@ -31,3 +31,24 @@ test('workspace-free restrictions override full access and full access accuratel
     networkAccess: false,
   });
 });
+
+test('Claude native mode is reported unrestricted, while explicit ceilings and workspace-free policy are preserved for refusal', () => {
+  const claude: Agent = { ...agent, provider: 'claude' };
+  assert.deepEqual(effectiveAgentPermissions(claude), {
+    permissionMode: 'dangerFullAccess',
+    approvalPolicy: 'never',
+    networkAccess: true,
+  });
+  assert.deepEqual(
+    effectiveAgentPermissions(
+      { ...claude, networkAccess: false },
+      { permissionMode: 'readOnly', approvalPolicy: 'on-request' },
+    ),
+    { permissionMode: 'readOnly', approvalPolicy: 'on-request', networkAccess: false },
+  );
+  assert.deepEqual(effectiveAgentPermissions(claude, undefined, true), {
+    permissionMode: 'readOnly',
+    approvalPolicy: 'never',
+    networkAccess: false,
+  });
+});

@@ -54,6 +54,13 @@ export function effectiveAgentPermissions(
       approvalPolicy: 'never' as const,
       networkAccess: false,
     };
+  if (agent.provider === 'claude') {
+    return {
+      permissionMode: override?.permissionMode ?? agent.permissionMode ?? 'dangerFullAccess',
+      approvalPolicy: override?.approvalPolicy ?? agent.approvalPolicy ?? 'never',
+      networkAccess: agent.networkAccess ?? true,
+    };
+  }
   const permissionMode = override?.permissionMode ?? agent.permissionMode ?? 'readOnly';
   const approvalPolicy = override?.approvalPolicy ?? agent.approvalPolicy ?? 'on-request';
   if (

@@ -6,6 +6,13 @@
   let editingId = null; // null => creating a new agent
   let quotaResetTimer;
 
+  function providerAvailable(provider) {
+    return (
+      provider === 'codex' ||
+      provider === 'copilot' ||
+      (provider === 'claude' && currentState.claudeAvailable === true)
+    );
+  }
   function isAliasTaken(agents, alias, excludingId) {
     return agents.some((a) => a.id !== excludingId && a.alias === alias);
   }
@@ -34,9 +41,13 @@
     return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Account removed';
   }
 
-  function agentStatusLabel(status) {
+  function agentStatusLabel(status, provider) {
+    if (status === 'executionBlocked') return 'Configured · Execution blocked';
     if (status === 'accountRemoved') return 'Account removed';
-    if (status === 'accountUnsupported') return 'Native sign-in temporarily unsupported';
+    if (status === 'accountUnsupported')
+      return provider === 'claude'
+        ? 'Unavailable pending authorization review'
+        : 'Native sign-in temporarily unsupported';
     if (status === 'accountDisconnected') return 'Needs reauthentication';
     return '';
   }
@@ -58,8 +69,8 @@
         : `@${agent.alias}`;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      const statusLabel = agentStatusLabel(agent.status);
-      subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}${statusLabel ? ` · ${statusLabel}` : ''}`;
+      const statusLabel = agentStatusLabel(agent.status, agent.provider);
+      subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}${statusLabel ? ` · ${statusLabel}` : ''}${agent.blockingReason ? ` · ${agent.blockingReason}` : ''}`;
       meta.append(title, subtitle);
 
       const actions = document.createElement('div');
@@ -93,7 +104,13 @@
   }
 
   function providerLabel(provider) {
-    return provider === 'copilot' ? 'GitHub Copilot' : 'Codex';
+    return (
+      {
+        codex: 'Codex',
+        copilot: 'GitHub Copilot',
+        claude: 'Claude (native CLI)',
+      }[provider] || 'Unsupported provider'
+    );
   }
 
   function populateAccountOptions(agent) {
@@ -103,6 +120,10 @@
     for (const account of currentState.accounts) {
       const option = document.createElement('option');
       option.value = account.id;
+      option.disabled =
+        account.provider === 'claude'
+          ? !currentState.claudeAccountManagementAvailable
+          : !providerAvailable(account.provider);
       option.textContent = `${account.label} (${providerLabel(account.provider)})`;
       select.appendChild(option);
     }
@@ -144,6 +165,9 @@
   // rather than show controls that silently do nothing.
   function updateCapabilityFieldsVisibility(accountId) {
     const isCodex = providerOf(accountId) === 'codex';
+    const isClaude = providerOf(accountId) === 'claude';
+    byId('agent-model').disabled = isClaude;
+    byId('agent-reasoningEffort').disabled = isClaude;
     byId('agent-permissionMode-field').hidden = !isCodex;
     byId('agent-approvalPolicy-field').hidden = !isCodex;
     byId('agent-networkAccess-field').hidden = !isCodex;
@@ -223,6 +247,12 @@
           : Number(byId('agent-executionTimeoutSeconds').value),
       delegationAuthorization: byId('agent-delegationAuthorization').value || undefined,
     };
+    if (agent.provider === 'claude') {
+      const previous = currentState.agents.find((entry) => entry.id === editingId);
+      agent.permissionMode = previous?.provider === 'claude' ? previous.permissionMode : undefined;
+      agent.approvalPolicy = previous?.provider === 'claude' ? previous.approvalPolicy : undefined;
+      agent.networkAccess = previous?.provider === 'claude' ? previous.networkAccess : undefined;
+    }
     vscode.postMessage(editingId ? { type: 'updateAgent', agent } : { type: 'createAgent', agent });
   });
 
@@ -286,7 +316,7 @@
     header.dataset.status = status;
     if (quota?.error && quota.error !== 'Provider disconnected') {
       const reason =
-        account.provider !== 'copilot' &&
+        account.provider === 'codex' &&
         quota.error.includes('authentication required to read rate limits')
           ? 'Quota is unavailable for this sign-in method in the current Codex runtime.'
           : 'Quota refresh failed.';
@@ -381,14 +411,35 @@
       title.textContent = account.label;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      subtitle.textContent = `${account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
+      subtitle.textContent = `${account.provider === 'claude' ? 'Account configured' : account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
       subtitle.textContent +=
-        account.provider === 'copilot'
-          ? ' · GitHub Copilot'
-          : account.authenticationMethod === 'native'
-            ? ' · Native Codex'
-            : ' · SIWC';
+        account.provider === 'claude'
+          ? ' · Claude (native CLI)'
+          : account.provider === 'copilot'
+            ? ' · GitHub Copilot'
+            : account.provider === 'codex'
+              ? account.authenticationMethod === 'native'
+                ? ' · Native Codex'
+                : ' · SIWC'
+              : ' · Unsupported provider';
       meta.append(title, subtitle);
+      if (account.provider === 'claude') {
+        const status = account.claude;
+        const lines = [
+          `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
+          `Native authentication: ${status?.authentication || 'unchecked'}${status?.authMethod ? ` (${status.authMethod})` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
+          `Inference: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately from account configuration'}`,
+          `Delegation: ${status?.delegation || 'blocked'} · ${status?.delegationReason || 'Requires inference readiness, Orpheus authorization and a supported permission ceiling'}`,
+        ];
+        if (status?.executable) lines.push(`Executable: ${status.executable}`);
+        if (status?.configDirectory) lines.push(`Account directory: ${status.configDirectory}`);
+        for (const text of lines) {
+          const note = document.createElement('span');
+          note.className = 'info-line';
+          note.textContent = text;
+          meta.append(note);
+        }
+      }
       if (account.authenticationMethod === 'native') {
         const note = document.createElement('span');
         note.className = 'info-line';
@@ -396,13 +447,16 @@
           'Temporarily unsupported — reassign agents to a ChatGPT (SIWC) account. Credentials are preserved.';
         meta.append(note);
       }
-      renderQuota(meta, account);
+      // Quota monitoring is unsupported for Claude by design, not a transient failure; the
+      // status block above already covers it. Showing "Quota refresh failed" here would mislead.
+      if (account.provider !== 'claude') renderQuota(meta, account);
 
       const actions = document.createElement('div');
       actions.className = 'actions';
       const refreshBtn = document.createElement('button');
       refreshBtn.className = 'secondary';
       refreshBtn.textContent = 'Refresh usage';
+      refreshBtn.hidden = account.provider === 'claude';
       refreshBtn.disabled = !account.connected || !!account.quota?.refreshing;
       refreshBtn.addEventListener('click', () => {
         refreshBtn.disabled = true;
@@ -417,11 +471,16 @@
       });
       const reauthBtn = document.createElement('button');
       reauthBtn.className = 'secondary';
-      reauthBtn.textContent = 'Reauthenticate';
-      // No reauthentication flow exists yet for non-Codex providers; remove and
-      // re-add the account instead.
+      reauthBtn.textContent =
+        account.provider === 'claude' && account.claude?.authentication !== 'authenticated'
+          ? 'Authenticate'
+          : 'Reauthenticate';
       reauthBtn.disabled =
-        account.provider !== 'codex' || account.authenticationMethod === 'native';
+        account.provider === 'claude'
+          ? !currentState.claudeAccountManagementAvailable ||
+            account.claude?.runtime !== 'available' ||
+            account.claude?.authentication === 'inProgress'
+          : account.provider !== 'codex' || account.authenticationMethod === 'native';
       reauthBtn.addEventListener('click', () =>
         vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
       );
@@ -433,8 +492,18 @@
       });
       const connectionBtn = document.createElement('button');
       connectionBtn.className = 'secondary';
-      connectionBtn.textContent = account.connected ? 'Stop provider' : 'Reconnect';
-      connectionBtn.disabled = !account.connected && account.authenticationMethod === 'native';
+      connectionBtn.textContent =
+        account.provider === 'claude'
+          ? 'Check authentication'
+          : account.connected
+            ? 'Stop provider'
+            : 'Reconnect';
+      connectionBtn.disabled =
+        account.provider === 'claude'
+          ? !currentState.claudeAccountManagementAvailable ||
+            account.claude?.authentication === 'inProgress'
+          : !providerAvailable(account.provider) ||
+            (!account.connected && account.authenticationMethod === 'native');
       connectionBtn.addEventListener('click', () =>
         vscode.postMessage({
           type: account.connected ? 'stopAccountProvider' : 'connectAccount',
@@ -673,6 +742,7 @@
   });
 
   function mechanismLabel(mechanism) {
+    if (mechanism === 'unavailable') return 'Unavailable pending authorization review';
     if (mechanism === 'mcp') return 'MCP (local server)';
     if (mechanism === 'mcpPending') return 'MCP awaiting session bridge connection';
     if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';

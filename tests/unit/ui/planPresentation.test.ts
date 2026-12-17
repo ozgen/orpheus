@@ -9,6 +9,29 @@ import type { CollaborationPlan } from '../../../src/sessions/sessions.types.ts'
 
 const source = await readFile(new URL('../../../media/chat.js', import.meta.url), 'utf8');
 
+test('Claude composer remains unavailable and cannot submit through keyboard or button', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.state({
+      ...baseState([]),
+      agents: [{ id: 'c', alias: 'claude', accountId: 'c', provider: 'claude' }],
+    });
+    for (const name of ['send', 'model', 'reasoning', 'permissions', 'compact-context'])
+      assert.equal(ui.doc.getElementById(name).disabled, true, name);
+    assert.match(ui.doc.getElementById('agent-status').textContent, /Unavailable/);
+    ui.doc.getElementById('prompt').value = 'Do not run';
+    ui.doc.getElementById('send').dispatch('click');
+    assert.equal(
+      ui.messages.some((message) => message.type === 'submitPrompt'),
+      false,
+    );
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
 function mountPresentation() {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];

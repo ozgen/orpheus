@@ -1,3 +1,5 @@
+import { CLAUDE_UNAVAILABLE_REASON } from '../../providers/claude/claudeAdapterRegistry.ts';
+import type { ClaudeAccountStatus } from '../../providers/claude/claudeAdapterRegistry.ts';
 import type { DelegationAuthorization } from '../../permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
@@ -29,6 +31,11 @@ export interface ManagementPanelDeps {
   agents: AgentStore;
   codexAdapters: CodexAdapterRegistry;
   copilotAdapters: CopilotAdapterRegistry;
+  claudeAdapters: AdapterRegistry & {
+    collaborationFor?(accountId: string): { active: 'mcp' | 'mcpPending' | 'notConnected' };
+    statusFor?(accountId: string): ClaudeAccountStatus;
+    refreshAccount?(accountId: string): Promise<ClaudeAccountStatus>;
+  };
   buildSignInDeps: () => Omit<SignInFlowDeps, 'accounts' | 'credentials' | 'codexAdapters'>;
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
@@ -36,6 +43,10 @@ export interface ManagementPanelDeps {
   // Provider choice for a new account; Codex's own auth-method choice stays within buildSignInDeps.
   chooseProvider: () => Promise<ProviderId | undefined>;
   signInCopilot: (labelHint: string) => Promise<Account>;
+  createClaudeAccount?: (labelHint: string) => Promise<Account>;
+  reauthenticateClaude?: (accountId: string) => Promise<void>;
+  claudeAccountManagementAvailable?: () => boolean;
+  claudeAvailable?: () => boolean;
   /** Clears any stale provider thread reference left over from the agent's previous account. */
   clearAgentThreadRefs: (agentId: string) => Promise<void>;
   log?: (message: string) => void;
@@ -69,7 +80,16 @@ export class ManagementPanelProvider {
   }
 
   private registryFor(provider: ProviderId): AdapterRegistry {
-    return provider === 'copilot' ? this.deps.copilotAdapters : this.deps.codexAdapters;
+    switch (provider) {
+      case 'codex':
+        return this.deps.codexAdapters;
+      case 'copilot':
+        return this.deps.copilotAdapters;
+      case 'claude':
+        return this.deps.claudeAdapters;
+      default:
+        throw new Error(`Unsupported provider: ${String(provider)}`);
+    }
   }
 
   show(section?: ManagementSection): void {
@@ -250,6 +270,14 @@ export class ManagementPanelProvider {
           await this.afterChange();
           return;
         }
+        if (provider === 'claude') {
+          if (!this.deps.createClaudeAccount)
+            throw new Error('Claude account management is unavailable in this extension host');
+          await this.deps.createClaudeAccount('Claude account');
+          await this.afterChange();
+          return;
+        }
+        if (provider !== 'codex') throw new Error(`Unsupported provider: ${String(provider)}`);
         const deps = this.deps.buildSignInDeps();
         const method = deps.chooseAuthenticationMethod
           ? await deps.chooseAuthenticationMethod()
@@ -282,6 +310,22 @@ export class ManagementPanelProvider {
         return;
       }
       case 'reauthenticateAccount': {
+        const account = await this.deps.accounts.get(message.id);
+        if (!account) throw new Error('Unknown account');
+        if (account.provider === 'claude') {
+          if (!this.deps.reauthenticateClaude)
+            throw new Error(
+              'Native Claude authentication is not configured in this extension host',
+            );
+          try {
+            await this.deps.reauthenticateClaude(message.id);
+          } finally {
+            await this.afterChange();
+          }
+          return;
+        }
+        if (account.provider !== 'codex')
+          throw new Error('Reauthentication is unavailable for this provider');
         const release = await this.deps.authorization?.beginChange(
           { accountId: message.id },
           'Account reauthentication requested',
@@ -306,7 +350,9 @@ export class ManagementPanelProvider {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
         const choice = await vscode.window.showWarningMessage(
-          `Remove "${account.label}" and its saved sign-in? Its agents will need another account.`,
+          account.provider === 'claude'
+            ? `Remove "${account.label}" from Orpheus? Its agents will need another account. The native Claude authentication directory will be retained; this does not sign it out.`
+            : `Remove "${account.label}" and its saved sign-in? Its agents will need another account.`,
           { modal: true },
           'Remove',
         );
@@ -325,13 +371,20 @@ export class ManagementPanelProvider {
       case 'connectAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
-        await this.registryFor(account.provider).ensureConnected(message.id);
+        if (account.provider === 'claude') {
+          if (!this.deps.claudeAdapters.refreshAccount)
+            throw new Error('Native Claude account checks are not configured');
+          await this.deps.claudeAdapters.refreshAccount(message.id);
+        } else await this.registryFor(account.provider).ensureConnected(message.id);
         await this.afterChange();
         return;
       }
       case 'logoutAccount': {
         const account = await this.deps.accounts.get(message.id);
-        if (account?.authenticationMethod !== 'native') return;
+        if (account?.provider === 'claude') throw new Error(CLAUDE_UNAVAILABLE_REASON);
+        if (!account) return;
+        this.registryFor(account.provider);
+        if (account.provider !== 'codex' || account.authenticationMethod !== 'native') return;
         const choice = await vscode.window.showWarningMessage(
           `Sign out of "${account.label}"? The account and its agents will remain.`,
           { modal: true },
@@ -481,6 +534,10 @@ export class ManagementPanelProvider {
           authenticationMethod:
             account.provider === 'codex' ? (account.authenticationMethod ?? 'siwc') : undefined,
           connected,
+          claude:
+            account.provider === 'claude'
+              ? this.deps.claudeAdapters.statusFor?.(account.id)
+              : undefined,
           agentCount: agents.filter((a) => a.accountId === account.id).length,
           quota: { ...state, info },
         };
@@ -490,11 +547,14 @@ export class ManagementPanelProvider {
       const account = accounts.find((a) => a.id === agent.accountId);
       const status: AgentDetail['status'] = !account
         ? 'accountRemoved'
-        : account.authenticationMethod === 'native'
-          ? 'accountUnsupported'
-          : this.registryFor(agent.provider).isConnected(agent.accountId)
-            ? 'active'
-            : 'accountDisconnected';
+        : account.provider === 'claude' &&
+            !this.deps.claudeAdapters.statusFor?.(account.id).inferenceReady
+          ? 'executionBlocked'
+          : account.authenticationMethod === 'native'
+            ? 'accountUnsupported'
+            : this.registryFor(agent.provider).isConnected(agent.accountId)
+              ? 'active'
+              : 'accountDisconnected';
       return {
         id: agent.id,
         alias: agent.alias,
@@ -511,10 +571,30 @@ export class ManagementPanelProvider {
         executionTimeoutSeconds: agent.executionTimeoutSeconds,
         delegationAuthorization: agent.delegationAuthorization,
         status,
+        blockingReason:
+          account?.provider === 'claude'
+            ? (this.deps.claudeAdapters.statusFor?.(account.id).inferenceReason ??
+              CLAUDE_UNAVAILABLE_REASON)
+            : undefined,
       };
     });
     const settingsValues = this.deps.readOrpheusSettings();
     const accountMechanisms = accounts.map((account) => {
+      if (account.provider === 'claude')
+        return {
+          accountId: account.id,
+          label: account.label,
+          provider: account.provider,
+          connected: this.deps.claudeAdapters.isConnected(account.id),
+          configuredMechanism: this.deps.claudeAvailable?.()
+            ? ('mcp' as const)
+            : ('unavailable' as const),
+          activeMechanism:
+            this.deps.claudeAdapters.collaborationFor?.(account.id).active ??
+            ('notConnected' as const),
+          mcpFailureReason: this.deps.claudeAvailable?.() ? undefined : CLAUDE_UNAVAILABLE_REASON,
+          reconnectRequired: false,
+        };
       if (account.provider === 'copilot') {
         const status = this.deps.copilotAdapters.collaborationFor(account.id);
         return {
@@ -528,6 +608,8 @@ export class ManagementPanelProvider {
           reconnectRequired: false,
         };
       }
+      if (account.provider !== 'codex')
+        throw new Error(`Unsupported provider: ${String(account.provider)}`);
       const connected = this.deps.codexAdapters.isConnected(account.id);
       const mcpReady = this.deps.codexAdapters.mcpReadyFor(account.id);
       const activeMechanism: 'mcp' | 'dynamicTools' | 'notConnected' = !connected
@@ -550,6 +632,8 @@ export class ManagementPanelProvider {
       };
     });
     return {
+      claudeAvailable: this.deps.claudeAvailable?.() === true,
+      claudeAccountManagementAvailable: this.deps.claudeAccountManagementAvailable?.() === true,
       accounts: accountDetails,
       agents: agentDetails,
       modelsByAccount: Object.fromEntries(this.modelsByAccount),

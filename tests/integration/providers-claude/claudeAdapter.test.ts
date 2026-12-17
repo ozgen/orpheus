@@ -1,0 +1,412 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  ClaudeAdapter,
+  type ClaudeRuntimeLauncher,
+} from '../../../src/providers/claude/claudeAdapter.ts';
+import type { StreamEvent } from '../../../src/providers/provider.contract.ts';
+
+const fixture = fileURLToPath(new URL('../../fixtures/claude/fakeClaude.ts', import.meta.url));
+
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-claude-'));
+  const invocations: Parameters<ClaudeRuntimeLauncher>[0][] = [];
+  const children: ChildProcessWithoutNullStreams[] = [];
+  let bound = false;
+  const launch: ClaudeRuntimeLauncher = (invocation) => {
+    assert.equal(bound, true, 'identity must be persisted before launch');
+    invocations.push(invocation);
+    const child = spawn(
+      process.execPath,
+      ['--experimental-strip-types', fixture, ...invocation.args],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { CLAUDE_CONFIG_DIR: dir },
+      },
+    );
+    children.push(child);
+    return child;
+  };
+  const adapter = new ClaudeAdapter(launch);
+  await adapter.connect({ executable: '/not-an-installed-runtime', configDirectory: dir });
+  const bind = async () => {
+    bound = true;
+  };
+  const submit = (prompt: string, ref?: string) =>
+    adapter.submitPrompt(ref, prompt, {
+      onThreadReady: async () => {
+        bound = true;
+      },
+    });
+  return {
+    dir,
+    adapter,
+    invocations,
+    children,
+    launch,
+    bind,
+    submit,
+    cleanup: async () => {
+      await adapter.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function events(adapter: ClaudeAdapter, id: string): Promise<StreamEvent[]> {
+  const result: StreamEvent[] = [];
+  for await (const event of adapter.streamResponse(id)) result.push(event);
+  return result;
+}
+
+test('prepared native mode requires fresh consent for every turn and refuses restrictive ceilings before consent', async () => {
+  const t = await setup();
+  let confirmed = false;
+  let confirmations = 0;
+  const adapter = new ClaudeAdapter(t.launch, undefined, async () => {
+    confirmations++;
+    return confirmed;
+  });
+  const native = {
+    permissionMode: 'dangerFullAccess' as const,
+    approvalPolicy: 'never' as const,
+    networkAccess: true,
+    onThreadReady: t.bind,
+  };
+  try {
+    await adapter.connect({ executable: '/fake/claude', configDirectory: t.dir });
+    for (const policy of [
+      { ...native, permissionMode: 'readOnly' as const },
+      { ...native, permissionMode: 'workspaceWrite' as const },
+      { ...native, approvalPolicy: 'on-request' as const },
+      { ...native, networkAccess: false },
+      { ...native, workspaceFree: true },
+    ])
+      await assert.rejects(adapter.submitPrompt(undefined, 'normal', policy), /cannot enforce/);
+    assert.equal(confirmations, 0);
+    await assert.rejects(adapter.submitPrompt(undefined, 'normal', native), /not confirmed/);
+    assert.equal(t.invocations.length, 0);
+    confirmed = true;
+    const first = await adapter.submitPrompt(undefined, 'normal', native);
+    assert.equal((await events(adapter, first.threadRef)).at(-1)?.type, 'done');
+    confirmed = false;
+    await assert.rejects(adapter.submitPrompt(first.threadRef, 'normal', native), /not confirmed/);
+    assert.equal(t.invocations.length, 1);
+    assert.equal(confirmations, 3);
+    assert.equal(adapter.canEnforceDelegation(native), true);
+    for (const permissionMode of ['readOnly', 'workspaceWrite', 'dangerFullAccess'])
+      for (const approvalPolicy of ['untrusted', 'on-request', 'never'])
+        for (const networkAccess of [false, true])
+          assert.equal(
+            adapter.canEnforceDelegation({ permissionMode, approvalPolicy, networkAccess }),
+            permissionMode === 'dangerFullAccess' && approvalPolicy === 'never' && networkAccess,
+          );
+  } finally {
+    await adapter.shutdown();
+    await t.cleanup();
+  }
+});
+
+test('cancellation while native confirmation is open cannot launch after consent arrives', async () => {
+  let consent!: (answer: boolean) => void;
+  const controller = new AbortController();
+  const adapter = new ClaudeAdapter(
+    () => {
+      throw new Error('Must never launch');
+    },
+    undefined,
+    () =>
+      new Promise<boolean>((resolve) => {
+        consent = resolve;
+      }),
+  );
+  await adapter.connect({ executable: '/fake/claude', configDirectory: '/fake/config' });
+  const pending = adapter.submitPrompt(undefined, 'normal', {
+    permissionMode: 'dangerFullAccess',
+    approvalPolicy: 'never',
+    networkAccess: true,
+    signal: controller.signal,
+  });
+  controller.abort();
+  consent(true);
+  await assert.rejects(pending, /cancelled/);
+  await adapter.shutdown();
+});
+
+test('aborted old signals and late child events cannot cancel the next turn', async () => {
+  const t = await setup();
+  try {
+    const controller = new AbortController();
+    const first = await t.adapter.submitPrompt(undefined, 'normal', {
+      signal: controller.signal,
+      onThreadReady: t.bind,
+    });
+    await events(t.adapter, first.threadRef);
+    const next = await t.submit('hold', first.threadRef);
+    const stream = t.adapter.streamResponse(next.threadRef)[Symbol.asyncIterator]();
+    await stream.next();
+    controller.abort();
+    assert.equal(t.children[1].signalCode, null);
+    t.children[0].stdout.emit('data', Buffer.from('{"type":"system","session_id":"old"}\n'));
+    assert.equal(t.children[1].signalCode, null);
+    await t.adapter.cancel(next.threadRef);
+    await stream.return?.();
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('child error interrupts its own process and surfaces the failure', async () => {
+  const t = await setup();
+  try {
+    const { threadRef } = await t.submit('hold');
+    const stream = t.adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
+    await stream.next();
+    t.children[0].emit('error', new Error('Mock child failure'));
+    const terminal = await stream.next();
+    assert.equal(terminal.value?.type, 'error');
+    assert.match((terminal.value as { message: string }).message, /Mock child failure/);
+    await stream.return?.();
+  } finally {
+    await t.cleanup();
+  }
+});
+
+for (const prompt of ['normal', 'chunked', 'final-only', 'tools', 'subagent', 'stderr'])
+  test(`offline Claude ${prompt}: streams one answer and completes only after closure`, async () => {
+    const t = await setup();
+    try {
+      const { threadRef } = await t.submit(prompt);
+      const received = await events(t.adapter, threadRef);
+      assert.equal(received.filter((e) => e.type === 'done').length, 1);
+      assert.equal(received.at(-1)?.type, 'done');
+      assert.equal(
+        received
+          .filter((e) => e.type === 'delta' || e.type === 'message')
+          .map((e) => e.text)
+          .join(''),
+        'Hello 🌍',
+      );
+      assert.notEqual(t.children[0].exitCode, null);
+      if (prompt === 'tools')
+        assert.deepEqual(
+          received.filter((e) => e.type === 'activity').map((e) => e.activity.status),
+          ['running', 'completed'],
+        );
+      const args = t.invocations[0].args;
+      assert.ok(args.includes('--permission-prompts'));
+      assert.ok(!args.some((arg) => /skip-permissions|--bare|--continue/.test(arg)));
+    } finally {
+      await t.cleanup();
+    }
+  });
+
+for (const prompt of [
+  'mismatch',
+  'malformed',
+  'truncated',
+  'missing-result',
+  'invalid-result',
+  'permission-denied',
+  'result-error',
+  'exit-error',
+  'late-error',
+])
+  test(`offline Claude ${prompt} fails without a success event`, async () => {
+    const t = await setup();
+    try {
+      const { threadRef } = await t.submit(prompt);
+      const received = await events(t.adapter, threadRef);
+      assert.equal(received.filter((e) => e.type === 'error').length, 1);
+      assert.ok(!received.some((e) => e.type === 'done'));
+      if (prompt === 'missing-result') assert.equal(received[0].type, 'delta');
+    } finally {
+      await t.cleanup();
+    }
+  });
+
+test('native references resume across adapter restart; accounts and simultaneous sessions stay separate', async () => {
+  const a = await setup(),
+    b = await setup();
+  let restarted: ClaudeAdapter | undefined;
+  try {
+    const first = await a.submit('normal');
+    const second = await a.submit('tools');
+    const other = await b.submit('normal');
+    assert.notEqual(first.threadRef, second.threadRef);
+    assert.notEqual(a.invocations[0].configDirectory, b.invocations[0].configDirectory);
+    await Promise.all([
+      events(a.adapter, first.threadRef),
+      events(a.adapter, second.threadRef),
+      events(b.adapter, other.threadRef),
+    ]);
+    await a.adapter.shutdown();
+    restarted = new ClaudeAdapter(a.launch);
+    await restarted.connect({ executable: '/fake', configDirectory: a.dir });
+    const resumed = await restarted.submitPrompt(first.threadRef, 'normal', {
+      model: 'chosen-model',
+      reasoningEffort: 'high',
+      instructions: 'Project instructions',
+      teammatesContext: 'Current roster',
+    });
+    await events(restarted, resumed.threadRef);
+    const saved = JSON.parse(
+      await readFile(join(a.dir, `${first.threadRef}.fixture.json`), 'utf8'),
+    );
+    assert.equal(saved.id, first.threadRef);
+    assert.equal(saved.prompt, 'Current roster\n\nnormal');
+    assert.ok(saved.args.includes('--resume'));
+    assert.ok(!saved.args.includes('--session-id'));
+    assert.ok(saved.args.includes('chosen-model'));
+    assert.ok(saved.args.includes('--append-system-prompt'));
+    const unknown = await restarted.submitPrompt('00000000-0000-0000-0000-000000000000', 'normal');
+    assert.equal((await events(restarted, unknown.threadRef)).at(-1)?.type, 'error');
+  } finally {
+    await restarted?.shutdown();
+    await a.cleanup();
+    await b.cleanup();
+  }
+});
+
+test('cancellation is targeted, idempotent and preserves partial output before resume', async () => {
+  const t = await setup();
+  try {
+    const first = await t.submit('hold');
+    const other = await t.submit('normal');
+    const iterator = t.adapter.streamResponse(first.threadRef)[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).value?.type, 'delta');
+    await assert.rejects(t.submit('normal', first.threadRef), /active turn/);
+    await Promise.all([t.adapter.cancel(first.threadRef), t.adapter.cancel(first.threadRef)]);
+    const tail: StreamEvent[] = [];
+    for (;;) {
+      const item = await iterator.next();
+      if (item.done) break;
+      tail.push(item.value);
+    }
+    assert.equal(tail.at(-1)?.type, 'error');
+    assert.equal((tail.at(-1) as { cancelled: boolean }).cancelled, true);
+    assert.ok(!tail.some((e) => e.type === 'done'));
+    assert.equal((await events(t.adapter, other.threadRef)).at(-1)?.type, 'done');
+    const resumed = await t.submit('normal', first.threadRef);
+    assert.equal((await events(t.adapter, resumed.threadRef)).at(-1)?.type, 'done');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('abort before launch and failed identity persistence never call the launcher', async () => {
+  let launches = 0;
+  const adapter = new ClaudeAdapter(() => {
+    launches++;
+    throw new Error('must not launch');
+  });
+  await adapter.connect({ executable: '/fake', configDirectory: '/fake-home' });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    adapter.submitPrompt(undefined, 'test', { signal: controller.signal }),
+    /abort/i,
+  );
+  await assert.rejects(
+    adapter.submitPrompt(undefined, 'test', {
+      onThreadReady: async () => {
+        throw new Error('persistence failed');
+      },
+    }),
+    /persistence/,
+  );
+  for (const policy of [
+    { workspaceFree: true },
+    { permissionMode: 'readOnly' as const },
+    { approvalPolicy: 'never' as const },
+    { networkAccess: true },
+  ])
+    await assert.rejects(adapter.submitPrompt(undefined, 'test', policy), /cannot enforce/);
+  await assert.rejects(adapter.submitPrompt('not-a-uuid', 'test'), /identity/);
+  assert.equal(launches, 0);
+  assert.equal(adapter.canEnforceDelegation(), false);
+  assert.deepEqual(adapter.capabilities, {
+    cancel: true,
+    resumeSession: false,
+    resolvePermissionRequest: false,
+    readQuota: false,
+    listModels: false,
+    steer: false,
+    requestCompaction: false,
+  });
+  await adapter.shutdown();
+});
+
+test('abort during MCP setup cleans the late connection without submitting', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let stopped = 0,
+    launches = 0;
+  const controller = new AbortController();
+  const adapter = new ClaudeAdapter(
+    () => {
+      launches++;
+      throw new Error('must not launch');
+    },
+    async () => {
+      started();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        servers: {},
+        stop: async () => {
+          stopped++;
+        },
+      };
+    },
+  );
+  await adapter.connect({ executable: '/fake', configDirectory: '/fake-home' });
+  const submitted = adapter.submitPrompt(undefined, 'test', { signal: controller.signal });
+  const rejected = assert.rejects(submitted, /cancelled/);
+  await entered;
+  controller.abort();
+  release();
+  await rejected;
+  await adapter.shutdown();
+  assert.equal(stopped, 1);
+  assert.equal(launches, 0);
+});
+
+test('launcher failure surfaces and interruption failure rejects until the owned child closes', async () => {
+  const failed = new ClaudeAdapter(() => {
+    throw new Error('launch failed');
+  });
+  await failed.connect({ executable: '/fake', configDirectory: '/fake-home' });
+  await assert.rejects(failed.submitPrompt(undefined, 'test'), /launch failed/);
+  await failed.shutdown();
+  const t = await setup();
+  try {
+    const { threadRef } = await t.submit('hold');
+    const iterator = t.adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
+    await iterator.next();
+    const child = t.children[0],
+      kill = child.kill.bind(child);
+    child.kill = () => false;
+    await assert.rejects(t.adapter.cancel(threadRef), /not be confirmed/);
+    assert.equal((await iterator.next()).value?.type, 'error');
+    await assert.rejects(t.submit('normal', threadRef), /active turn/);
+    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+    kill('SIGINT');
+    await closed;
+    await iterator.return?.();
+    await assert.rejects(t.adapter.shutdown(), /not be confirmed/);
+  } finally {
+    for (const child of t.children)
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT');
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});

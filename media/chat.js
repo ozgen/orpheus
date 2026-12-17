@@ -13,6 +13,13 @@
   promptEl.value = saved.draft || '';
 
   // Mirrors src/ui/relativeTime.ts because the webview cannot import host modules.
+  function providerAvailable(provider) {
+    return (
+      provider === 'codex' ||
+      provider === 'copilot' ||
+      (provider === 'claude' && currentState.claudeAvailable === true)
+    );
+  }
   function formatRelativeTime(iso) {
     const then = new Date(iso).getTime();
     if (Number.isNaN(then)) return '';
@@ -76,6 +83,7 @@
     const preferred = byId('submit-mode').value || 'queue';
     const signature = JSON.stringify([
       agent?.id,
+      agent?.provider,
       working,
       execution,
       preferred,
@@ -92,11 +100,13 @@
       ? '@' +
         agent.alias +
         ' · ' +
-        (working
-          ? 'Working'
-          : currentState.queuePaused?.[agent.id]
-            ? 'Queue paused · Resume or Run now'
-            : 'Available')
+        (!providerAvailable(agent.provider)
+          ? 'Unavailable'
+          : working
+            ? 'Working'
+            : currentState.queuePaused?.[agent.id]
+              ? 'Queue paused · Resume or Run now'
+              : 'Available')
       : '';
     byId('stop').title = 'Stop @' + agentSelect.value;
     const setAction = (button, mode, primary) => {
@@ -110,7 +120,10 @@
       button.title =
         description + (primary ? ' (Enter; Cmd/Ctrl+Shift+Enter uses the other action)' : '');
       button.setAttribute('aria-label', description);
-      button.disabled = !agent || (working && mode === 'steer' && !execution?.canSteer);
+      button.disabled =
+        !agent ||
+        !providerAvailable(agent.provider) ||
+        (working && mode === 'steer' && !execution?.canSteer);
     };
     setAction(byId('send'), working ? preferred : 'queue', true);
   }
@@ -138,7 +151,7 @@
     }
     currentState.agents.forEach((agent, index) => {
       const option = agentSelect.children[index];
-      const label = `@${agent.alias} · ${isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
+      const label = `@${agent.alias} · ${!providerAvailable(agent.provider) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
       if (option.textContent !== label) option.textContent = label;
       const title = agent.provider === 'codex' ? 'Codex' : agent.provider;
       if (option.title !== title) option.title = title;
@@ -152,6 +165,9 @@
     }
   }
   function permissionLabel(agent) {
+    if (agent && !providerAvailable(agent.provider)) return 'Provider unavailable';
+    if (agent?.provider === 'claude')
+      return 'Native mode; no filesystem/network sandbox; each turn requires confirmation';
     if (agent?.provider === 'copilot')
       return 'Copilot tool approval policy; no Codex-equivalent OS or network sandbox guarantee';
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
@@ -183,29 +199,38 @@
       byId('model').textContent = agent?.model || 'Default model';
       byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
       const permission = byId('permissions');
-      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' ? '.' : '. Change for this conversation only.'}`;
+      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' || agent?.provider === 'claude' ? '.' : '. Change for this conversation only.'}`;
       permission.setAttribute('aria-label', permission.title);
       permission.dataset.mode =
-        agent?.provider === 'copilot'
+        agent?.provider === 'copilot' || agent?.provider === 'claude'
           ? 'provider'
           : currentState.workspaceFree
             ? 'conversation'
             : agent?.permissionMode || 'readOnly';
       byId('permission-label').textContent =
-        agent?.provider === 'copilot'
-          ? 'Tool approvals'
-          : currentState.workspaceFree
-            ? 'Chat only'
-            : {
-                readOnly: 'Read-only',
-                workspaceWrite: 'Workspace',
-                dangerFullAccess: 'Full access',
-              }[agent?.permissionMode] || 'Read-only';
+        agent && !providerAvailable(agent.provider)
+          ? 'Unavailable'
+          : agent?.provider === 'claude'
+            ? 'Native policy'
+            : agent?.provider === 'copilot'
+              ? 'Tool approvals'
+              : currentState.workspaceFree
+                ? 'Chat only'
+                : {
+                    readOnly: 'Read-only',
+                    workspaceWrite: 'Workspace',
+                    dangerFullAccess: 'Full access',
+                  }[agent?.permissionMode] || 'Read-only';
       const working = isWorking(agentSelect.value);
-      byId('compact-context').disabled = working;
+      byId('compact-context').disabled =
+        working || !agent || !providerAvailable(agent.provider) || agent.provider === 'claude';
       for (const id of ['permissions', 'model', 'reasoning'])
         byId(id).disabled =
-          working || !agent || (id === 'permissions' && agent.provider !== 'codex');
+          working ||
+          !agent ||
+          !providerAvailable(agent.provider) ||
+          (agent.provider === 'claude' && id !== 'permissions') ||
+          (id === 'permissions' && agent.provider !== 'codex');
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
           ? 'Available after this turn finishes; changes apply to the next turn'
@@ -1368,6 +1393,8 @@
     const text = promptEl.value.trim();
     if (!text || !agentSelect.value || pendingPrompt) return;
     const intendedAlias = text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    const intendedAgent = currentState.agents.find((a) => a.alias === intendedAlias);
+    if (!intendedAgent || !providerAvailable(intendedAgent.provider)) return;
     const execution = executionFor(intendedAlias);
     const submitMode =
       mode === 'steer'
@@ -1680,7 +1707,7 @@
         steer.appendChild(steerLabel);
         const run = button('Run now', () => action('run', [task.id]));
         run.hidden = isWorking(agent.alias);
-        run.disabled = isWorking(agent.alias);
+        run.disabled = isWorking(agent.alias) || !providerAvailable(agent.provider);
         const front = button('Move to front', () => {
           const ids = (currentState.tasks || [])
             .filter((t) => t.agentId === agent.id && t.status === 'queued' && !t.dismissed)

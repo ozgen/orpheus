@@ -8,6 +8,7 @@ import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
 import { FileStorage } from '../../../src/storage/storage.ts';
 import { AccountStore } from '../../../src/accounts/accounts.ts';
 import { AgentStore } from '../../../src/agents/agents.ts';
+import { ClaudeAdapterRegistry } from '../../../src/providers/claude/claudeAdapterRegistry.ts';
 import type { ManagementPanelDeps } from '../../../src/ui/management/managementPanelProvider.ts';
 import type {
   ManagementHostMessage,
@@ -18,6 +19,84 @@ import type {
 const entry = fileURLToPath(
   new URL('../../../src/ui/management/managementPanelProvider.ts', import.meta.url),
 );
+
+test('stored Claude accounts report execution blocked and missing management wiring never reaches other providers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-claude-management-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir)),
+      agents = new AgentStore(new FileStorage(dir), accounts);
+    await accounts.create({
+      id: 'claude',
+      provider: 'claude',
+      label: 'Offline',
+      credentialHandle: {},
+      authenticationMethod: 'native',
+    });
+    await agents.create({ id: 'c', alias: 'claude', provider: 'claude', accountId: 'claude' });
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {});
+    const unexpected = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Other provider or credential access');
+        },
+      },
+    );
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: unexpected,
+      copilotAdapters: unexpected,
+      claudeAdapters: new ClaudeAdapterRegistry(),
+      credentials: unexpected,
+      chooseProvider: async () => 'claude',
+      buildSignInDeps: () => {
+        throw new Error('Authentication must not start');
+      },
+      getDelegationContext: async () => ({ sessionId: 's', busy: false }),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage(message: ManagementWebviewMessage): Promise<void>;
+      registryFor(provider: string): unknown;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'ready' });
+    const state = (messages.at(-1) as { state: ManagementRenderState }).state;
+    assert.equal(state.agents[0].status, 'executionBlocked');
+    assert.match(state.agents[0].blockingReason!, /pending authorization/);
+    assert.equal(state.accounts[0].connected, false);
+    assert.equal(state.accounts[0].authenticationMethod, undefined);
+    assert.equal(state.accountMechanisms?.[0].configuredMechanism, 'unavailable');
+    await assert.rejects(
+      host.handleMessage({ type: 'createAccount' }),
+      /account management is unavailable/,
+    );
+    await assert.rejects(
+      host.handleMessage({ type: 'reauthenticateAccount', id: 'claude' }),
+      /authentication is not configured/,
+    );
+    await assert.rejects(
+      host.handleMessage({ type: 'logoutAccount', id: 'claude' }),
+      /pending authorization/,
+    );
+    await assert.rejects(
+      host.handleMessage({ type: 'connectAccount', id: 'claude' }),
+      /extension development host/,
+    );
+    await host.handleMessage({ type: 'loadModels', accountId: 'claude' });
+    await host.handleMessage({ type: 'refreshQuota', accountId: 'claude' });
+    assert.throws(() => host.registryFor('unknown'), /Unsupported provider/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('management host creates, edits, duplicates, deletes and renames with shared-view refresh', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));

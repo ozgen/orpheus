@@ -41,6 +41,10 @@
     },
     "commands": [
       {
+        "command": "orpheus.checkClaudeRuntime",
+        "title": "Orpheus: Check Claude Runtime"
+      },
+      {
         "command": "orpheus.signIn",
         "title": "Orpheus: Sign In"
       },
@@ -109,6 +113,12 @@
     "configuration": {
       "title": "Orpheus",
       "properties": {
+        "orpheus.claudeExecutablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "User-installed native Claude Code executable. Use an absolute path or ~/ path. Empty searches the extension host PATH and standard installation locations. Workspace settings cannot override this path. This does not authorize inference or delegation."
+        },
         "orpheus.delegationEnabled": {
           "type": "boolean",
           "default": true,
