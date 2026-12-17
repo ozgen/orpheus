@@ -22,9 +22,9 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 | ---------------- | ------------------------------------------------------------------------- |
 | OpenAI Codex     | Implemented (sign in with ChatGPT)                                        |
 | GitHub Copilot   | Implemented (device-code sign-in); currently requires running from source |
-| Anthropic Claude | Not implemented                                                           |
+| Anthropic Claude | Implemented (native CLI, dev host only)                                   |
 
-Each account signs in through that provider's own sanctioned flow; credentials are stored only in VS Code's `SecretStorage`, never read from disk or a browser session. Claude is unavailable because Anthropic's terms prohibit offering claude.ai login without prior approval; Orpheus will only add it via your own API key, once approved.
+Each account signs in through that provider's own sanctioned flow; credentials are stored only in VS Code's `SecretStorage`, never read from disk or a browser session. Claude is the exception: Orpheus launches your own installed Claude Code CLI and you sign in through its native terminal. No API key, no bundled binary, no Orpheus-side login. See [docs/claude-native-f5.md](docs/claude-native-f5.md) for the legal basis.
 
 ## Capabilities
 
@@ -35,12 +35,13 @@ Each account signs in through that provider's own sanctioned flow; credentials a
 - Agent-led collaboration planning: any eligible agent can propose a multi-task plan for you to edit, approve, or reject. Approval never starts execution by itself.
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
 - Account quota display, per-agent context-usage telemetry, manual context compaction, and persistent prompt queues with mid-turn steering.
+- Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. No Orpheus-level sandbox; runs under the CLI's own policy and billing.
 
 **Experimental:** an Orpheus-managed local MCP server as an alternate delegation transport for Codex (off by default); it's the only transport for Copilot.
 
-**Restricted:** native ChatGPT-session Codex accounts are implemented but disabled (breaks native execution under Orpheus's credential isolation); Codex-to-Copilot delegation only works at the most permissive permission tuple, which the UI doesn't yet expose.
+**Restricted:** native ChatGPT-session Codex accounts are implemented but disabled (breaks native execution under Orpheus's credential isolation); Codex-to-Copilot delegation only works at the most permissive permission tuple, which the UI doesn't yet expose; Claude is limited to the extension development host and has no quota/model/reasoning discovery.
 
-**Planned:** Claude via API key; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
+**Planned:** packaging Claude support for a non-development build; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
 
 ## Install and run (development preview)
 
@@ -57,7 +58,7 @@ Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:ch
 
 - VS Code Workspace Trust is required; Orpheus does not run in untrusted or virtual workspaces.
 - Delegation grants and credentials live in `SecretStorage`, not plain-JSON session files β€” this isn't a sandbox against another process running as the same OS user.
-- A packaged `.vsix` today would only include Codex: Copilot's SDK/CLI platform packages aren't yet bundled, pending an open licensing question (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
+- A packaged `.vsix` today would only include Codex: Copilot's SDK/CLI platform packages aren't yet bundled, pending an open licensing question (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude needs no bundling; it launches your own installed executable.
 
 ## License
 
