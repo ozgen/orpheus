@@ -92,7 +92,7 @@ else if (args.join(' ') === 'auth status') {
   };
 }
 
-test('real account management persists records, isolates native authentication, survives reload and never admits inference', async () => {
+test('real account management persists records, isolates native authentication, survives reload and admits inference only once authenticated', async () => {
   const t = await setupAccounts();
   try {
     const first = await t.create(),
@@ -118,10 +118,22 @@ test('real account management persists records, isolates native authentication, 
     await t.registry.signIn(first.id);
     assert.equal(t.registry.statusFor(first.id).authentication, 'authenticated');
     assert.equal((await t.registry.refreshAccount(second.id)).authentication, 'required');
-    assert.equal(t.registry.statusFor(first.id).inferenceReady, false);
-    assert.equal(t.registry.statusFor(first.id).delegation, 'blocked');
-    await assert.rejects(t.registry.ensureConnected(first.id), /pending authorization/);
-    assert.throws(() => t.registry.resolve(first.id), /pending authorization/);
+    assert.equal(t.registry.statusFor(first.id).inferenceReady, true);
+    assert.equal(t.registry.statusFor(first.id).delegation, 'requiresAuthorization');
+    assert.equal(t.registry.isConnected(first.id), false);
+    const adapter = await t.registry.ensureConnected(first.id);
+    assert.equal(t.registry.resolve(first.id), adapter);
+    assert.equal(t.registry.isConnected(first.id), true);
+    const reloadedDirect = new ClaudeAdapterRegistry(t.options);
+    assert.equal(reloadedDirect.statusFor(first.id).authentication, 'unchecked');
+    // A restart must not block a genuinely authenticated account just because its in-memory
+    // cache is empty: ensureConnected has nothing recorded to "drift" from yet, so it must
+    // connect directly rather than requiring a prior "Check authentication" in this session.
+    const reconnected = await reloadedDirect.ensureConnected(first.id);
+    assert.ok(reconnected);
+    assert.equal(reloadedDirect.statusFor(first.id).authentication, 'authenticated');
+    await reloadedDirect.shutdown(first.id);
+
     const reloaded = new ClaudeAdapterRegistry(t.options);
     assert.equal(reloaded.statusFor(first.id).authentication, 'unchecked');
     assert.equal((await reloaded.refreshAccount(first.id)).authentication, 'authenticated');
@@ -199,20 +211,154 @@ test('removing an account cancels its pending native authentication without laun
   }
 });
 
-test('inference still refuses before account, login, executable or MCP access', async () => {
+test('inference still refuses outside the development host before account, login, executable or MCP access', async () => {
   let touched = 0;
   const forbidden = async () => {
     touched++;
     throw new Error('Must not run');
   };
   const registry = new ClaudeAdapterRegistry({
-    development: true,
+    development: false,
     runtimeRoot: '/must-not-create',
     accounts: { get: forbidden } as never,
     selectExecutable: forbidden,
     interactiveLogin: forbidden,
   });
-  await assert.rejects(registry.ensureConnected('account'), /pending authorization/);
-  assert.throws(() => registry.resolve('account'), /pending authorization/);
+  await assert.rejects(registry.ensureConnected('account'), /extension development host/);
+  assert.throws(() => registry.resolve('account'), /extension development host/);
   assert.equal(touched, 0);
+});
+
+async function setupDynamicAccount(
+  confirmNativeExecution?: (
+    accountId: string,
+    context: { sessionId?: string; cwd?: string },
+  ) => Promise<boolean>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-dynamic-'));
+  const executable = join(dir, 'claude-fixture.cjs');
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2), home = process.env.CLAUDE_CONFIG_DIR;
+if (args.length === 1 && args[0] === '--version') console.log('2.1.351 (Claude Code)');
+else if (args.join(' ') === 'auth status') {
+  if (!fs.existsSync(path.join(home, 'fixture-login'))) { process.exitCode = 1; }
+  else {
+    const method = process.env.ORPHEUS_TEST_AUTH_METHOD || 'claude.ai';
+    const expires = process.env.ORPHEUS_TEST_LOGIN_EXPIRES_AT;
+    const body = { authMethod: method, configDirectory: home };
+    if (expires) body.loginExpiresAt = expires;
+    console.log(JSON.stringify(body));
+  }
+} else if (args.includes('-p')) {
+  const idx = args.includes('--resume') ? args.indexOf('--resume') : args.indexOf('--session-id');
+  const id = args[idx + 1];
+  process.stdin.resume();
+  process.stdin.on('end', () => {
+    console.log(JSON.stringify({ session_id: id, type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
+  });
+} else { process.exitCode = 2; }
+`,
+  );
+  await chmod(executable, 0o700);
+  const accounts = new AccountStore(new FileStorage(join(dir, 'data')));
+  const options = {
+    development: true,
+    accounts,
+    runtimeRoot: join(dir, 'native'),
+    selectExecutable: async () => executable,
+    interactiveLogin: async (handle: { configDirectory: string }) => {
+      await writeFile(join(handle.configDirectory, 'fixture-login'), 'test identity');
+    },
+    confirmNativeExecution,
+  };
+  const registry = new ClaudeAdapterRegistry(options);
+  const account = await createClaudeAccount(
+    { accounts, claudeAdapters: registry },
+    'Claude account',
+  );
+  await registry.signIn(account.id);
+  return {
+    dir,
+    options,
+    registry,
+    accountId: account.id,
+    cleanup: async () => {
+      registry.disposeAll();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('a genuine mid-session authentication-method change still refuses, preserving the billing safeguard', async () => {
+  const t = await setupDynamicAccount();
+  try {
+    await t.registry.shutdown(t.accountId);
+    const previous = process.env.ORPHEUS_TEST_AUTH_METHOD;
+    process.env.ORPHEUS_TEST_AUTH_METHOD = 'api_key';
+    try {
+      await assert.rejects(
+        t.registry.ensureConnected(t.accountId),
+        /authentication method changed/,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.ORPHEUS_TEST_AUTH_METHOD;
+      else process.env.ORPHEUS_TEST_AUTH_METHOD = previous;
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an expired stored login is surfaced distinctly but does not block a working connection', async () => {
+  const t = await setupDynamicAccount();
+  try {
+    const previous = process.env.ORPHEUS_TEST_LOGIN_EXPIRES_AT;
+    process.env.ORPHEUS_TEST_LOGIN_EXPIRES_AT = '2000-01-01T00:00:00.000Z';
+    try {
+      await t.registry.shutdown(t.accountId);
+      const adapter = await t.registry.ensureConnected(t.accountId);
+      assert.ok(adapter);
+      const status = t.registry.statusFor(t.accountId);
+      assert.equal(status.authentication, 'expired');
+      assert.match(status.authenticationReason!, /expected to end/);
+      assert.equal(status.inferenceReady, true);
+      assert.equal(status.delegation, 'requiresAuthorization');
+    } finally {
+      if (previous === undefined) delete process.env.ORPHEUS_TEST_LOGIN_EXPIRES_AT;
+      else process.env.ORPHEUS_TEST_LOGIN_EXPIRES_AT = previous;
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a real submitted turn passes the exact accountId, sessionId and cwd to confirmNativeExecution', async () => {
+  const received: { accountId: string; context: { sessionId?: string; cwd?: string } }[] = [];
+  const t = await setupDynamicAccount(async (accountId, context) => {
+    received.push({ accountId, context });
+    return true;
+  });
+  try {
+    const adapter = await t.registry.ensureConnected(t.accountId);
+    const { threadRef } = await adapter.submitPrompt(undefined, 'hello', {
+      sessionId: 'session-42',
+      cwd: t.dir,
+      permissionMode: 'dangerFullAccess',
+      approvalPolicy: 'never',
+      networkAccess: true,
+    });
+    const events = [];
+    for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+    assert.equal(events.at(-1)?.type, 'done');
+    assert.equal(received.length, 1);
+    assert.deepEqual(received[0], {
+      accountId: t.accountId,
+      context: { sessionId: 'session-42', cwd: t.dir },
+    });
+  } finally {
+    await t.cleanup();
+  }
 });

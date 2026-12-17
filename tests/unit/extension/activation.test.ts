@@ -216,15 +216,18 @@ test('bundled composition root registers sidebar and commands without connecting
   await waitFor(() => lastState()?.agents.length === 1);
   assert.equal(lastState()!.agents[0].status, 'executionBlocked');
   assert.equal(lastState()!.claudeAccountManagementAvailable, true);
-  assert.equal(lastState()!.claudeAvailable, false);
+  assert.equal(lastState()!.claudeAvailable, true);
   receiveManagement({ type: 'reauthenticateAccount', id: created[0].id });
   await waitFor(() => lastState()?.accounts[0]?.claude?.authentication === 'authenticated');
   assert.equal(nativeTerminals, 1);
   assert.equal(terminalDisposed, true);
   assert.deepEqual(JSON.parse(await readFile(marker, 'utf8')), ['auth', 'status']);
+  // Authenticated + runtime available + development host: inference is now ready and the
+  // agent becomes selectable, even though no turn has run yet to establish a live connection.
   assert.equal(lastState()!.accounts[0].connected, false);
-  assert.equal(lastState()!.accounts[0].claude!.inferenceReady, false);
-  assert.equal(lastState()!.accounts[0].claude!.delegation, 'blocked');
+  assert.equal(lastState()!.accounts[0].claude!.inferenceReady, true);
+  assert.equal(lastState()!.accounts[0].claude!.delegation, 'requiresAuthorization');
+  assert.equal(lastState()!.agents[0].status, 'accountDisconnected');
   receiveManagement({ type: 'disconnectAccount', id: created[0].id });
   await waitFor(() => lastState()?.accounts.length === 0);
   assert.equal(lastState()!.agents[0].status, 'accountRemoved');

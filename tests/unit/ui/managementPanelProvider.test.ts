@@ -70,7 +70,7 @@ test('stored Claude accounts report execution blocked and missing management wir
     await host.handleMessage({ type: 'ready' });
     const state = (messages.at(-1) as { state: ManagementRenderState }).state;
     assert.equal(state.agents[0].status, 'executionBlocked');
-    assert.match(state.agents[0].blockingReason!, /pending authorization/);
+    assert.match(state.agents[0].blockingReason!, /extension development host/);
     assert.equal(state.accounts[0].connected, false);
     assert.equal(state.accounts[0].authenticationMethod, undefined);
     assert.equal(state.accountMechanisms?.[0].configuredMechanism, 'unavailable');
@@ -84,7 +84,7 @@ test('stored Claude accounts report execution blocked and missing management wir
     );
     await assert.rejects(
       host.handleMessage({ type: 'logoutAccount', id: 'claude' }),
-      /pending authorization/,
+      /sign-out action/,
     );
     await assert.rejects(
       host.handleMessage({ type: 'connectAccount', id: 'claude' }),

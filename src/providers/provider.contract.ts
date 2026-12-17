@@ -28,6 +28,9 @@ export interface PromptOptions {
   model?: string;
   reasoningEffort?: string;
   instructions?: string;
+  // Scopes a Claude native-execution authorization grant to this conversation; unused by
+  // other providers.
+  sessionId?: string;
   cwd?: string;
   workspaceFree?: boolean;
   conversationDirectory?: string;

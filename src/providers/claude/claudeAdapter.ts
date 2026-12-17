@@ -83,12 +83,15 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   private readonly launch: ClaudeRuntimeLauncher;
   private readonly createMcp?: (threadId: string) => Promise<McpConnection>;
-  private readonly confirmNativeExecution?: () => Promise<boolean>;
+  private readonly confirmNativeExecution?: (context: {
+    sessionId?: string;
+    cwd?: string;
+  }) => Promise<boolean>;
 
   constructor(
     launch: ClaudeRuntimeLauncher,
     createMcp?: (threadId: string) => Promise<McpConnection>,
-    confirmNativeExecution?: () => Promise<boolean>,
+    confirmNativeExecution?: (context: { sessionId?: string; cwd?: string }) => Promise<boolean>,
   ) {
     if (typeof launch !== 'function') throw new Error('A runtime launcher is required');
     this.launch = launch;
@@ -192,7 +195,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     options.signal?.addEventListener('abort', abort, { once: true });
     turn.detachAbort = () => options.signal?.removeEventListener('abort', abort);
     try {
-      if (this.confirmNativeExecution && !(await this.confirmNativeExecution()))
+      if (
+        this.confirmNativeExecution &&
+        !(await this.confirmNativeExecution({ sessionId: options.sessionId, cwd: options.cwd }))
+      )
         throw new Error('Native Claude execution was not confirmed');
       this.assertRunning(turn);
       await options.onThreadReady?.(id);

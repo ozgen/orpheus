@@ -9,6 +9,7 @@ import type { ModelInfo, QuotaState } from '../../providers/provider.contract.ts
 import type { CodexAuthenticationMethod } from '../../accounts/accounts.types.ts';
 import type { ProviderId } from '../../accounts/accounts.types.ts';
 import type { ClaudeAccountStatus } from '../../providers/claude/claudeAdapterRegistry.ts';
+import type { NativeExecutionGrant } from '../../providers/claude/nativeExecutionAuthorization.ts';
 
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
@@ -88,6 +89,7 @@ export interface ManagementRenderState {
   settingsValues?: OrpheusSettingsValues;
   accountMechanisms?: AccountMechanismStatus[];
   delegationGrants?: DelegationGrant[];
+  nativeExecutionGrants?: NativeExecutionGrant[];
 }
 
 export type ManagementHostMessage =
@@ -106,6 +108,7 @@ export type ManagementWebviewMessage =
       bidirectional: boolean;
     }
   | { type: 'revokeDelegation'; id: string }
+  | { type: 'revokeNativeExecutionGrant'; id: string }
   | { type: 'refreshQuota'; accountId?: string }
   | { type: 'createAgent'; agent: Omit<AgentDetail, 'id'> }
   | { type: 'updateAgent'; agent: AgentDetail }

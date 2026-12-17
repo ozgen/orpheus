@@ -116,16 +116,17 @@ test('version validation refuses unknown programs, unsupported versions and fail
   );
 });
 
-test('development status cannot bypass unresolved provider authorization', () => {
-  for (const development of [false, true]) {
-    assert.equal(claudeDevelopmentAvailable(development), false);
-    const launch = createClaudeRuntimeLauncher(() => assertClaudeDevelopmentAccess(development));
-    assert.throws(
-      () =>
-        launch({ executable: '/must-not-execute', configDirectory: '/must-not-create', args: [] }),
-      /pending authorization/,
-    );
-  }
+test('execution requires the development host; non-development launches stay blocked', () => {
+  assert.equal(claudeDevelopmentAvailable(false), false);
+  assert.equal(claudeDevelopmentAvailable(true), true);
+  assert.throws(() => assertClaudeDevelopmentAccess(false), /extension development host/);
+  assert.doesNotThrow(() => assertClaudeDevelopmentAccess(true));
+  const launch = createClaudeRuntimeLauncher(() => assertClaudeDevelopmentAccess(false));
+  assert.throws(
+    () =>
+      launch({ executable: '/must-not-execute', configDirectory: '/must-not-create', args: [] }),
+    /extension development host/,
+  );
 });
 
 test('the launcher strips ambient Anthropic credential/billing env vars so only the isolated account directory can authenticate', async () => {
@@ -179,6 +180,7 @@ test('real subprocess launcher exercises native status and the existing adapter 
     assert.deepEqual(await readClaudeAuthStatus(handle, launch), {
       authMethod: 'claude.ai',
       configDirectory: dir,
+      loginExpiresAt: undefined,
     });
     for (const flag of ['--signed-out', '--invalid', '--unknown-method', '--wrong-home'])
       await assert.rejects(

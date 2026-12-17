@@ -124,6 +124,8 @@ export function createClaudeRuntimeLauncher(checkAccess: () => void): ClaudeRunt
 export interface ClaudeAuthStatus {
   authMethod: string;
   configDirectory: string;
+  // ISO-8601 upper bound on the stored login's remaining validity, or undefined if unknown.
+  loginExpiresAt?: string;
 }
 
 export class ClaudeAuthenticationRequiredError extends Error {}
@@ -164,6 +166,8 @@ export async function readClaudeAuthStatus(
     } catch {
       throw new Error('Claude Code returned an invalid authentication status');
     }
+    if (status?.authMethod === 'none')
+      throw new ClaudeAuthenticationRequiredError('Native Claude Code authentication is required');
     if (
       !status ||
       typeof status !== 'object' ||
@@ -175,7 +179,11 @@ export async function readClaudeAuthStatus(
         (await realpath(handle.configDirectory))
     )
       throw new Error('Claude Code did not confirm authentication in this account directory');
-    return { authMethod: String(status.authMethod), configDirectory: status.configDirectory };
+    return {
+      authMethod: String(status.authMethod),
+      configDirectory: status.configDirectory,
+      loginExpiresAt: typeof status.loginExpiresAt === 'string' ? status.loginExpiresAt : undefined,
+    };
   } finally {
     signal?.removeEventListener('abort', abort);
   }

@@ -1,4 +1,7 @@
-import { ClaudeAdapterRegistry } from '../../../src/providers/claude/claudeAdapterRegistry.ts';
+import {
+  ClaudeAdapterRegistry,
+  CLAUDE_UNAVAILABLE_REASON,
+} from '../../../src/providers/claude/claudeAdapterRegistry.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -27,6 +30,8 @@ async function setup(
   failConnection = true,
   isProviderAvailable?: ProviderAvailabilityCheck,
   approveDelegation: () => Promise<boolean> = async () => false,
+  claudeAdapters: ClaudeAdapterRegistry | Record<string, unknown> = new ClaudeAdapterRegistry(),
+  claudeAvailable: () => boolean = () => false,
 ) {
   const adapter = createFakeCodexAdapter();
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-host-'));
@@ -154,11 +159,15 @@ async function setup(
     orchestration,
     registry,
     {} as unknown as CopilotAdapterRegistry,
-    new ClaudeAdapterRegistry(),
+    claudeAdapters as never,
     {
       get: (_key: string, fallback: unknown) => fallback,
       update: async () => {},
     } as never,
+    undefined,
+    undefined,
+    undefined,
+    claudeAvailable,
   );
   const host = provider as unknown as {
     view: unknown;
@@ -213,8 +222,11 @@ test('Claude chat, approvals and provider lookup fail closed without calling a w
     });
     await t.agents.create({ id: 'c', alias: 'claude', provider: 'claude', accountId: 'claude' });
     await t.provider.refresh();
-    assert.match(t.states.at(-1)?.warning ?? '', /pending authorization/);
-    await assert.rejects(t.host.submitPrompt('claude', 'must not run'), /pending authorization/);
+    assert.match(t.states.at(-1)?.warning ?? '', new RegExp(CLAUDE_UNAVAILABLE_REASON));
+    await assert.rejects(
+      t.host.submitPrompt('claude', 'must not run'),
+      new RegExp(CLAUDE_UNAVAILABLE_REASON),
+    );
     assert.equal(t.adapter.calls.length, 0);
     assert.equal(
       await t.provider.requestApproval('claude', {
@@ -225,6 +237,34 @@ test('Claude chat, approvals and provider lookup fail closed without calling a w
     );
     const lookup = t.provider as unknown as { registryFor(provider: string): unknown };
     assert.throws(() => lookup.registryFor('unknown'), /Unsupported provider/);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('selecting a configured Claude agent automatically revalidates native authentication', async () => {
+  const refreshed: string[] = [];
+  const claudeAdapters = {
+    isConnected: () => false,
+    refreshAccount: async (accountId: string) => {
+      refreshed.push(accountId);
+      return { authentication: 'authenticated' } as never;
+    },
+  };
+  const t = await setup(true, undefined, undefined, claudeAdapters, () => true);
+  try {
+    await t.accounts.create({
+      id: 'claude',
+      provider: 'claude',
+      label: 'Offline',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'c', alias: 'claude', provider: 'claude', accountId: 'claude' });
+    await t.host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'claude' });
+    assert.deepEqual(refreshed, ['claude']);
+    // Selecting the pre-existing Codex agent must not trigger a Claude-specific check.
+    await t.host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'coder' });
+    assert.deepEqual(refreshed, ['claude']);
   } finally {
     await rm(t.dir, { recursive: true, force: true });
   }

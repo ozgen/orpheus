@@ -68,8 +68,10 @@ test('prepared native mode requires fresh consent for every turn and refuses res
   const t = await setup();
   let confirmed = false;
   let confirmations = 0;
-  const adapter = new ClaudeAdapter(t.launch, undefined, async () => {
+  const contexts: { sessionId?: string; cwd?: string }[] = [];
+  const adapter = new ClaudeAdapter(t.launch, undefined, async (context) => {
     confirmations++;
+    contexts.push(context);
     return confirmed;
   });
   const native = {
@@ -77,6 +79,8 @@ test('prepared native mode requires fresh consent for every turn and refuses res
     approvalPolicy: 'never' as const,
     networkAccess: true,
     onThreadReady: t.bind,
+    sessionId: 'session-1',
+    cwd: t.dir,
   };
   try {
     await adapter.connect({ executable: '/fake/claude', configDirectory: t.dir });
@@ -98,6 +102,7 @@ test('prepared native mode requires fresh consent for every turn and refuses res
     await assert.rejects(adapter.submitPrompt(first.threadRef, 'normal', native), /not confirmed/);
     assert.equal(t.invocations.length, 1);
     assert.equal(confirmations, 3);
+    assert.ok(contexts.every((c) => c.sessionId === 'session-1' && c.cwd === t.dir));
     assert.equal(adapter.canEnforceDelegation(native), true);
     for (const permissionMode of ['readOnly', 'workspaceWrite', 'dangerFullAccess'])
       for (const approvalPolicy of ['untrusted', 'on-request', 'never'])

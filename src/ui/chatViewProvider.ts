@@ -24,7 +24,10 @@ import type {
   DynamicToolCall,
   DynamicToolCallOutcome,
 } from '../providers/codex/codexAdapter.ts';
-import { CLAUDE_UNAVAILABLE_REASON } from '../providers/claude/claudeAdapterRegistry.ts';
+import {
+  CLAUDE_UNAVAILABLE_REASON,
+  type ClaudeAccountStatus,
+} from '../providers/claude/claudeAdapterRegistry.ts';
 import type { AdapterRegistry } from '../providers/provider.contract.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
@@ -64,7 +67,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly orchestration: Orchestration;
   private readonly codexAdapters: CodexAdapterRegistry;
   private readonly copilotAdapters: CopilotAdapterRegistry;
-  private readonly claudeAdapters: AdapterRegistry;
+  private readonly claudeAdapters: AdapterRegistry & {
+    refreshAccount?(accountId: string): Promise<ClaudeAccountStatus>;
+    statusFor?(accountId: string): ClaudeAccountStatus;
+  };
   private readonly claudeAvailable: () => boolean;
   private readonly ready: Promise<void>;
   private readonly onAgentChange: () => Promise<void>;
@@ -93,7 +99,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     orchestration: Orchestration,
     codexAdapters: CodexAdapterRegistry,
     copilotAdapters: CopilotAdapterRegistry,
-    claudeAdapters: AdapterRegistry,
+    claudeAdapters: AdapterRegistry & {
+      refreshAccount?(accountId: string): Promise<ClaudeAccountStatus>;
+      statusFor?(accountId: string): ClaudeAccountStatus;
+    },
     workspaceState: vscode.Memento,
     ready: Promise<void> = Promise.resolve(),
     onAgentChange: () => Promise<void> = async () => {},
@@ -376,11 +385,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (typeof message.sessionId === 'string' && typeof message.taskId === 'string')
           await this.retryTask(message.sessionId, message.taskId);
         return;
-      case 'composerAgentSelected':
+      case 'composerAgentSelected': {
         if (typeof message.agentAlias === 'string')
           this.composerSelections.set(this.sessionId, message.agentAlias);
+        // Revalidate native authentication on selection rather than relying on a possibly
+        // stale cached state (e.g. before any manual "Check authentication" since reload).
+        const selected =
+          typeof message.agentAlias === 'string'
+            ? await this.agents.resolve(message.agentAlias).catch(() => undefined)
+            : undefined;
+        if (selected?.provider === 'claude')
+          await this.claudeAdapters.refreshAccount?.(selected.accountId).catch(() => undefined);
         await this.postState();
         return;
+      }
       case 'requestSignIn':
         await vscode.commands.executeCommand('orpheus.signIn');
         return;
@@ -547,8 +565,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.sessions.get(this.sessionId),
     ]);
     const warnings = agents.flatMap((agent) => {
-      if (agent.provider === 'claude' && !this.claudeAvailable())
-        return [CLAUDE_UNAVAILABLE_REASON];
+      if (agent.provider === 'claude') {
+        if (!this.claudeAvailable()) return [CLAUDE_UNAVAILABLE_REASON];
+        const status = this.claudeAdapters.statusFor?.(agent.accountId);
+        if (status && !status.inferenceReady)
+          return [
+            status.authenticationReason ?? status.inferenceReason ?? CLAUDE_UNAVAILABLE_REASON,
+          ];
+        return [];
+      }
       const registry = this.registryFor(agent.provider);
       if (!registry.isConnected(agent.accountId)) return [];
       // collaborationWarning (experimental-API fallback) is Codex-specific; no

@@ -32,6 +32,32 @@ test('Claude composer remains unavailable and cannot submit through keyboard or 
   }
 });
 
+test('an available Claude agent is selectable and submits, while native-only controls stay disabled', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.state({
+      ...baseState([]),
+      claudeAvailable: true,
+      busy: false,
+      agents: [{ id: 'c', alias: 'claude', accountId: 'c', provider: 'claude' }],
+    });
+    assert.equal(ui.doc.getElementById('send').disabled, false);
+    for (const name of ['model', 'reasoning', 'permissions', 'compact-context'])
+      assert.equal(ui.doc.getElementById(name).disabled, true, name);
+    assert.match(ui.doc.getElementById('agent-status').textContent, /Available/);
+    ui.doc.getElementById('prompt').value = 'Run this';
+    ui.doc.getElementById('send').dispatch('click');
+    assert.equal(
+      ui.messages.some((message) => message.type === 'submitPrompt'),
+      true,
+    );
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
 function mountPresentation() {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];

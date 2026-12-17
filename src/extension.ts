@@ -18,6 +18,10 @@ import { ClaudeAdapterRegistry } from './providers/claude/claudeAdapterRegistry.
 import { CopilotAdapterRegistry } from './providers/copilot/copilotAdapterRegistry.ts';
 import { createClaudeAccount } from './providers/claude/signInFlow.ts';
 import {
+  NativeExecutionAuthorization,
+  nativeExecutionConfiguration,
+} from './providers/claude/nativeExecutionAuthorization.ts';
+import {
   assertClaudeDevelopmentAccess,
   assertClaudeAccountAccess,
   claudeDevelopmentAvailable,
@@ -50,9 +54,13 @@ export function activate(context: vscode.ExtensionContext): void {
   const agents = new AgentStore(storage, accounts);
   const sessions = new SessionStore(storage);
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
+  const nativeExecutionAuthorization = new NativeExecutionAuthorization(secrets);
   agents.beforeSecurityChange = (agentId, reason) => authorization.beginChange({ agentId }, reason);
-  accounts.beforeSecurityChange = (accountId, reason) =>
-    authorization.beginChange({ accountId }, reason);
+  accounts.beforeSecurityChange = async (accountId, reason) => {
+    const release = await authorization.beginChange({ accountId }, reason);
+    await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
+    return release;
+  };
   sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
     authorization.beginChange({ sessionId, agentId }, reason);
   const ready = sessions.recoverInterruptedTasks();
@@ -281,18 +289,43 @@ export function activate(context: vscode.ExtensionContext): void {
         terminal.dispose();
       }
     },
-    confirmNativeExecution: async () => {
+    confirmNativeExecution: async (accountId, promptContext) => {
       assertClaudeDevelopmentAccess(claudeDevelopment);
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before execution');
-      const confirmed =
-        (await vscode.window.showWarningMessage(
-          'Run this turn in native Claude mode? It has no Orpheus filesystem or network sandbox. Native tools and hooks can access files, stored credentials and the network as your OS user. Native tool policy and your account billing apply; cross-agent delegation still needs separate authorization.',
-          { modal: true },
-          'Run in native mode',
-        )) === 'Run in native mode';
+      const configuration = nativeExecutionConfiguration(claudeAdapters.statusFor(accountId));
+      if (
+        promptContext.sessionId &&
+        (await nativeExecutionAuthorization.isGranted(
+          promptContext.sessionId,
+          accountId,
+          promptContext.cwd,
+          configuration,
+        ))
+      )
+        return true;
+      const conversationOption = promptContext.sessionId
+        ? 'Allow for This Conversation'
+        : undefined;
+      const workspaceOption = promptContext.cwd ? 'Always Allow in This Workspace' : undefined;
+      const choice = await vscode.window.showWarningMessage(
+        'Run this turn in native Claude mode? It has no Orpheus filesystem or network sandbox. Native tools and hooks can access files, stored credentials and the network as your OS user. Native tool policy and your account billing apply; cross-agent delegation still needs separate authorization.',
+        { modal: true },
+        'Allow Once',
+        ...(conversationOption ? [conversationOption] : []),
+        ...(workspaceOption ? [workspaceOption] : []),
+      );
+      if (choice === conversationOption)
+        nativeExecutionAuthorization.allowSession(promptContext.sessionId!, accountId);
+      else if (choice === workspaceOption)
+        await nativeExecutionAuthorization.allowWorkspace(
+          accountId,
+          promptContext.cwd!,
+          configuration,
+        );
+      else if (choice !== 'Allow Once') return false;
       assertClaudeDevelopmentAccess(claudeDevelopment);
       if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
-      return confirmed;
+      return true;
     },
     createMcp: async (accountId, threadId) => {
       assertClaudeDevelopmentAccess(claudeDevelopment);
@@ -585,6 +618,10 @@ export function activate(context: vscode.ExtensionContext): void {
         for (const agent of await agents.list())
           if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
         await claudeAdapters.signIn(accountId);
+        await nativeExecutionAuthorization.invalidateAccount(
+          accountId,
+          'Native Claude authentication changed',
+        );
       } finally {
         release();
       }
@@ -598,6 +635,7 @@ export function activate(context: vscode.ExtensionContext): void {
     clearAgentThreadRefs: (agentId) => sessions.clearThreadRefsForAgent(agentId),
     log: (message) => output.appendLine(message),
     authorization,
+    nativeExecutionAuthorization,
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),

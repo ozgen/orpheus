@@ -25,13 +25,22 @@ export interface ClaudeAccountStatus {
   version?: string;
   runtime: 'unchecked' | 'available' | 'unavailable';
   runtimeReason?: string;
-  authentication: 'unchecked' | 'inProgress' | 'required' | 'authenticated' | 'error';
+  authentication: 'unchecked' | 'inProgress' | 'required' | 'authenticated' | 'expired' | 'error';
   authenticationReason?: string;
   authMethod?: string;
+  loginExpiresAt?: string;
   inferenceReady: boolean;
   inferenceReason?: string;
   delegation: 'blocked' | 'requiresAuthorization';
   delegationReason: string;
+}
+
+// loginExpiresAt is a documented upper bound, not a guarantee the CLI has actually stopped
+// honoring the credential — surface it as a warning rather than blocking a working connection.
+function isLoginExpired(loginExpiresAt?: string): boolean {
+  if (!loginExpiresAt) return false;
+  const expiry = Date.parse(loginExpiresAt);
+  return !Number.isNaN(expiry) && expiry <= Date.now();
 }
 
 interface ClaudeRegistryOptions {
@@ -40,7 +49,10 @@ interface ClaudeRegistryOptions {
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
   selectExecutable?(): Promise<string>;
-  confirmNativeExecution?(): Promise<boolean>;
+  confirmNativeExecution?(
+    accountId: string,
+    context: { sessionId?: string; cwd?: string },
+  ): Promise<boolean>;
   createMcp?: (
     accountId: string,
     threadId: string,
@@ -83,10 +95,18 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
 
   statusFor(accountId: string): ClaudeAccountStatus {
     const state = this.accountStates.get(accountId);
+    const development = this.options?.development === true;
     const inferenceReady =
-      claudeDevelopmentAvailable(this.options?.development === true) &&
+      claudeDevelopmentAvailable(development) &&
       state?.runtime === 'available' &&
-      state.authentication === 'authenticated';
+      (state.authentication === 'authenticated' || state.authentication === 'expired');
+    // Name the actual remaining restriction rather than a generic reason: once authorized and
+    // development-hosted, what's left is just runtime/authentication catching up.
+    const inferenceReason = inferenceReady
+      ? undefined
+      : !development
+        ? CLAUDE_UNAVAILABLE_REASON
+        : 'Requires an available runtime and completed native authentication';
     return {
       runtime: 'unchecked',
       runtimeReason: 'Check the installed Claude Code runtime',
@@ -94,7 +114,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
       authenticationReason: 'Native authentication has not been checked in this extension host',
       ...state,
       inferenceReady,
-      inferenceReason: inferenceReady ? undefined : CLAUDE_UNAVAILABLE_REASON,
+      inferenceReason,
       delegation: inferenceReady ? 'requiresAuthorization' : 'blocked',
       delegationReason: inferenceReady
         ? 'Requires Orpheus delegation authorization and a supported permission ceiling'
@@ -165,6 +185,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
         runtimeReason: error instanceof Error ? error.message : String(error),
         authentication: 'unchecked',
         authMethod: undefined,
+        loginExpiresAt: undefined,
         authenticationReason: 'Validate the runtime before checking native authentication',
       });
       throw error;
@@ -191,17 +212,22 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
         },
         signal,
       );
+      const expired = isLoginExpired(status.loginExpiresAt);
       this.accountStates.set(accountId, {
         ...this.accountStates.get(accountId),
-        authentication: 'authenticated',
+        authentication: expired ? 'expired' : 'authenticated',
         authMethod: status.authMethod,
-        authenticationReason: undefined,
+        loginExpiresAt: status.loginExpiresAt,
+        authenticationReason: expired
+          ? `Stored login was expected to end ${status.loginExpiresAt}; reauthenticate to be sure`
+          : undefined,
       });
     } catch (error) {
       this.accountStates.set(accountId, {
         ...this.accountStates.get(accountId),
         authentication: error instanceof ClaudeAuthenticationRequiredError ? 'required' : 'error',
         authMethod: undefined,
+        loginExpiresAt: undefined,
         authenticationReason: error instanceof Error ? error.message : String(error),
       });
       throw error;
@@ -285,16 +311,33 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
         { executable, configDirectory: handle.configDirectory },
         launch,
       );
-      if (this.statusFor(accountId).authMethod !== status.authMethod)
+      // Only refuse on an actual recorded change of method (e.g. the CLI silently switched
+      // payer on login expiry) — an empty/unchecked cache (first check this session, or after
+      // an extension-host restart) has nothing to drift from and must not block a genuinely
+      // authenticated account.
+      const recordedMethod = this.accountStates.get(accountId)?.authMethod;
+      if (recordedMethod !== undefined && recordedMethod !== status.authMethod)
         throw new Error(
           'Native Claude authentication method changed; review the account before execution',
         );
+      const expired = isLoginExpired(status.loginExpiresAt);
+      this.accountStates.set(accountId, {
+        ...this.accountStates.get(accountId),
+        runtime: 'available',
+        executable,
+        authentication: expired ? 'expired' : 'authenticated',
+        authMethod: status.authMethod,
+        loginExpiresAt: status.loginExpiresAt,
+        authenticationReason: expired
+          ? `Stored login was expected to end ${status.loginExpiresAt}; reauthenticate to be sure`
+          : undefined,
+      });
       const adapter = new ClaudeAdapter(
         launch,
         options.createMcp ? (threadId) => options.createMcp!(accountId, threadId) : undefined,
-        async () => {
+        async (context) => {
           this.checkAccess();
-          const confirmed = await options.confirmNativeExecution?.();
+          const confirmed = await options.confirmNativeExecution?.(accountId, context);
           this.checkAccess();
           return confirmed === true;
         },

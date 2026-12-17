@@ -1,6 +1,7 @@
 import { CLAUDE_UNAVAILABLE_REASON } from '../../providers/claude/claudeAdapterRegistry.ts';
 import type { ClaudeAccountStatus } from '../../providers/claude/claudeAdapterRegistry.ts';
 import type { DelegationAuthorization } from '../../permissions/delegationAuthorization.ts';
+import type { NativeExecutionAuthorization } from '../../providers/claude/nativeExecutionAuthorization.ts';
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import type { AccountStore } from '../../accounts/accounts.ts';
@@ -26,6 +27,7 @@ import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
   authorization?: DelegationAuthorization;
+  nativeExecutionAuthorization?: NativeExecutionAuthorization;
   extensionUri: vscode.Uri;
   accounts: AccountStore;
   agents: AgentStore;
@@ -216,6 +218,21 @@ export class ManagementPanelProvider {
         await this.afterChange();
         return;
       }
+      case 'revokeNativeExecutionGrant': {
+        if (!vscode.workspace.isTrusted || !this.deps.nativeExecutionAuthorization)
+          throw new Error('Authorization management requires workspace trust');
+        if (
+          (await vscode.window.showWarningMessage(
+            'Revoke this workspace’s native execution authorization? The next turn will ask again.',
+            { modal: true },
+            'Revoke',
+          )) !== 'Revoke'
+        )
+          return;
+        await this.deps.nativeExecutionAuthorization.revoke(message.id);
+        await this.afterChange();
+        return;
+      }
       case 'ready':
         await this.postState();
         return;
@@ -381,7 +398,10 @@ export class ManagementPanelProvider {
       }
       case 'logoutAccount': {
         const account = await this.deps.accounts.get(message.id);
-        if (account?.provider === 'claude') throw new Error(CLAUDE_UNAVAILABLE_REASON);
+        if (account?.provider === 'claude')
+          throw new Error(
+            'Claude accounts do not support this sign-out action; use Remove instead',
+          );
         if (!account) return;
         this.registryFor(account.provider);
         if (account.provider !== 'codex' || account.authenticationMethod !== 'native') return;
@@ -641,6 +661,7 @@ export class ManagementPanelProvider {
       settingsValues,
       accountMechanisms,
       delegationGrants: await this.deps.authorization?.list(),
+      nativeExecutionGrants: await this.deps.nativeExecutionAuthorization?.list(),
     };
   }
 

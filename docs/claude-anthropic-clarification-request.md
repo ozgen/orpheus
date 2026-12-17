@@ -2,6 +2,8 @@
 
 Send as-is through [Anthropic's contact channel](https://claude.com/contact-sales) or to an existing Anthropic representative. Not sent yet — this file is the ready-to-send text; background and implementation detail live in [claude-native-f5.md](claude-native-f5.md) and are intentionally not repeated here.
 
+Status update: `claude-native-f5.md`'s authorization boundary now cites Anthropic's published hosting-provision carve-out as the basis for enabling native execution, so sending this is no longer a precondition for that gate. It remains worth sending for an explicit, Orpheus-specific confirmation on the record.
+
 ---
 
 > Subject: Scope confirmation for a VS Code extension that launches the user's own Claude Code CLI
@@ -16,4 +18,4 @@ Send as-is through [Anthropic's contact channel](https://claude.com/contact-sale
 
 ---
 
-Record the written reply and any agreement it names before changing the authorization gate in `src/providers/claude/claudeAccess.ts`. No approval is inferred from silence or from how a third-party implementation behaves.
+Record the written reply and any agreement it names in `src/providers/claude/claudeAccess.ts`'s authorization comment alongside the existing citation. No approval is inferred from silence or from how a third-party implementation behaves.

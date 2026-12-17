@@ -41,13 +41,10 @@
     return currentState.accounts.find((a) => a.id === accountId)?.label ?? 'Account removed';
   }
 
-  function agentStatusLabel(status, provider) {
+  function agentStatusLabel(status) {
     if (status === 'executionBlocked') return 'Configured · Execution blocked';
     if (status === 'accountRemoved') return 'Account removed';
-    if (status === 'accountUnsupported')
-      return provider === 'claude'
-        ? 'Unavailable pending authorization review'
-        : 'Native sign-in temporarily unsupported';
+    if (status === 'accountUnsupported') return 'Native sign-in temporarily unsupported';
     if (status === 'accountDisconnected') return 'Needs reauthentication';
     return '';
   }
@@ -69,7 +66,7 @@
         : `@${agent.alias}`;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      const statusLabel = agentStatusLabel(agent.status, agent.provider);
+      const statusLabel = agentStatusLabel(agent.status);
       subtitle.textContent = `${accountLabel(agent.accountId)} · ${agent.model || 'default model'}${statusLabel ? ` · ${statusLabel}` : ''}${agent.blockingReason ? ` · ${agent.blockingReason}` : ''}`;
       meta.append(title, subtitle);
 
@@ -439,6 +436,21 @@
           note.textContent = text;
           meta.append(note);
         }
+        for (const grant of (currentState.nativeExecutionGrants || []).filter(
+          (g) => g.accountId === account.id && !g.revokedAt,
+        )) {
+          const row = document.createElement('span');
+          row.className = 'info-line';
+          row.textContent = `Native execution: trusted in ${grant.workspace} since ${new Date(grant.createdAt).toLocaleString()} `;
+          const revoke = document.createElement('button');
+          revoke.className = 'secondary';
+          revoke.textContent = 'Revoke';
+          revoke.addEventListener('click', () =>
+            vscode.postMessage({ type: 'revokeNativeExecutionGrant', id: grant.id }),
+          );
+          row.append(revoke);
+          meta.append(row);
+        }
       }
       if (account.authenticationMethod === 'native') {
         const note = document.createElement('span');
@@ -742,7 +754,7 @@
   });
 
   function mechanismLabel(mechanism) {
-    if (mechanism === 'unavailable') return 'Unavailable pending authorization review';
+    if (mechanism === 'unavailable') return 'Unavailable outside the extension development host';
     if (mechanism === 'mcp') return 'MCP (local server)';
     if (mechanism === 'mcpPending') return 'MCP awaiting session bridge connection';
     if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';

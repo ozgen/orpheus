@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClaudeAdapterRegistry } from '../../../src/providers/claude/claudeAdapterRegistry.ts';
+import {
+  ClaudeAdapterRegistry,
+  CLAUDE_UNAVAILABLE_REASON,
+} from '../../../src/providers/claude/claudeAdapterRegistry.ts';
 import { FileStorage } from '../../../src/storage/storage.ts';
 import { AccountStore } from '../../../src/accounts/accounts.ts';
 import { AgentStore } from '../../../src/agents/agents.ts';
@@ -42,12 +45,18 @@ test('direct, queued, retried and approved-plan Claude work all stop at the bloc
     };
     await assert.rejects(
       consume(orchestration.handlePrompt('s', 'claude', 'direct', dir)),
-      /pending authorization/,
+      new RegExp(CLAUDE_UNAVAILABLE_REASON),
     );
     const failed = (await sessions.get('s'))!.tasks![0];
-    await assert.rejects(consume(orchestration.retry('s', failed.id)), /pending authorization/);
+    await assert.rejects(
+      consume(orchestration.retry('s', failed.id)),
+      new RegExp(CLAUDE_UNAVAILABLE_REASON),
+    );
     await orchestration.enqueue('s', 'c', 'queued');
-    await assert.rejects(consume(orchestration.drainQueue('s', 'c')), /pending authorization/);
+    await assert.rejects(
+      consume(orchestration.drainQueue('s', 'c')),
+      new RegExp(CLAUDE_UNAVAILABLE_REASON),
+    );
     assert.equal((await sessions.get('s'))!.queuePaused?.c, true);
     const plan = await orchestration.proposePlan('s', 'claude', 'Offline plan', [
       {
@@ -60,7 +69,7 @@ test('direct, queued, retried and approved-plan Claude work all stop at the bloc
     await orchestration.decidePlan('s', plan.id, plan.revision, 'approved');
     await assert.rejects(
       consume(orchestration.startPlanExecution('s', plan.id)),
-      /pending authorization/,
+      new RegExp(CLAUDE_UNAVAILABLE_REASON),
     );
     assert.equal((await sessions.getPlan('s', plan.id))!.execution?.status, 'failed');
     assert.ok((await sessions.get('s'))!.tasks!.every((t) => t.status === 'failed'));

@@ -1131,6 +1131,7 @@ export class Orchestration {
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
           ...permissions,
+          sessionId,
           cwd: effectiveCwd,
           workspaceFree: !cwd,
           conversationDirectory,
