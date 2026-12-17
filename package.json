@@ -168,6 +168,12 @@
           "default": "queue",
           "scope": "application",
           "description": "Default composer behavior: queue a follow-up or steer the active turn."
+        },
+        "orpheus.antigravityExecutablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Native Antigravity executable (agy or agy.exe). Empty searches PATH and native installation locations. Only user settings apply. Uses normal native Google authentication; no API integration or credential isolation."
         }
       }
     }
@@ -183,6 +189,7 @@
     "package": "npm run compile && vsce package"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
     "@github/copilot": "1.0.127",
     "@microsoft/copilot-sdk": "2.0.14",
     "@modelcontextprotocol/sdk": "1.32.2",

@@ -1,0 +1,11 @@
+{
+  "name": "orpheus-antigravity-acp-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test runtime.test.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0"
+  }
+}

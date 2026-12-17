@@ -1,15 +1,30 @@
 import type { Storage } from '../storage/storage.types.ts';
 import type { Account } from './accounts.types.ts';
+import { ANTIGRAVITY_SINGLE_ACCOUNT_REASON } from './accounts.types.ts';
 
 export class AccountStore {
   beforeSecurityChange?: (id: string, reason: string) => Promise<() => void>;
   private readonly storage: Storage;
+  private antigravityCreation: Promise<void> = Promise.resolve();
 
   constructor(storage: Storage) {
     this.storage = storage;
   }
 
   async create(account: Account): Promise<void> {
+    if (account.provider === 'antigravity') {
+      const work = this.antigravityCreation.then(async () => {
+        if ((await this.list()).some((entry) => entry.provider === 'antigravity'))
+          throw new Error(ANTIGRAVITY_SINGLE_ACCOUNT_REASON);
+        await this.createRecord(account);
+      });
+      this.antigravityCreation = work.catch(() => {});
+      return work;
+    }
+    return this.createRecord(account);
+  }
+
+  private async createRecord(account: Account): Promise<void> {
     const existing = await this.storage.read<Account>(`accounts/${account.id}`);
     if (existing) throw new Error(`Account already exists: ${account.id}`);
     await this.storage.write(`accounts/${account.id}`, account);
@@ -38,5 +53,16 @@ export class AccountStore {
     const existing = await this.get(id);
     if (!existing) throw new Error(`Unknown account: ${id}`);
     await this.storage.write(`accounts/${id}`, { ...existing, label });
+  }
+
+  async updateCredentialHandle(id: string, credentialHandle: unknown): Promise<void> {
+    const release = await this.beforeSecurityChange?.(id, 'Native account binding changed');
+    try {
+      const account = await this.get(id);
+      if (!account) throw new Error('Unknown account');
+      await this.storage.write(`accounts/${id}`, { ...account, credentialHandle });
+    } finally {
+      release?.();
+    }
   }
 }

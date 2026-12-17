@@ -14,38 +14,53 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 ## Example
 
-`@architect` (Codex) is asked to add a feature. It discovers `@coder` (Copilot) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it β€” nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
+`@architect` (Codex) is asked to add a feature. It discovers `@coder` (Codex) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it; nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
 
 ## Supported providers
 
-| Provider         | Status                                                                    |
-| ---------------- | ------------------------------------------------------------------------- |
-| OpenAI Codex     | Implemented (sign in with ChatGPT)                                        |
-| GitHub Copilot   | Implemented (device-code sign-in); currently requires running from source |
-| Anthropic Claude | Implemented (native CLI, dev host only)                                   |
+| Provider             | Status                                                                    |
+| -------------------- | ------------------------------------------------------------------------- |
+| OpenAI Codex         | Implemented (sign in with ChatGPT)                                        |
+| GitHub Copilot       | Implemented (device-code sign-in); currently requires running from source |
+| Anthropic Claude     | Implemented (native CLI, dev host only)                                   |
+| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat)               |
 
-Each account signs in through that provider's own sanctioned flow; credentials are stored only in VS Code's `SecretStorage`, never read from disk or a browser session. Claude is the exception: Orpheus launches your own installed Claude Code CLI and you sign in through its native terminal. No API key, no bundled binary, no Orpheus-side login. See [docs/claude-native-f5.md](docs/claude-native-f5.md) for the legal basis.
+Each account uses its provider's supported authentication flow. Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](docs/claude-native-f5.md) and the [Antigravity integration scope](docs/antigravity-integration-plan.md).
+
+Gemini initially supports one native Google account with multiple independent agents and ACP sessions. Configure `orpheus.antigravityExecutablePath` if automatic detection cannot find `agy`/`agy.exe`. The verified profile uses CLI **1.5.32** and native **Starter Quota** on macOS. Windows/Ubuntu live verification remains outstanding. File, terminal, web, MCP and delegation tools, model tuning, steering and compaction remain disabled for this profile. Native capacity retries appear as progress activity. Existing Google authentication is retained when an Orpheus account is removed.
 
 ## Capabilities
 
 - Chat with a configured agent: streaming, cancellation, and persistence across restarts.
 - Multiple agent aliases on one account, each with independent instructions and threads.
-- Dynamic teammate discovery and manual delegation, same-provider or cross-provider.
-- Configurable delegation authorization: directed grants per conversation or workspace, batch selection, revocation β€” no more re-approving every repeat handoff.
+- Delegation-compatible teammate discovery and manual delegation, where the receiver can enforce the inherited permissions.
+- Configurable delegation authorization: directed grants per conversation or workspace, batch selection, revocation; no more re-approving every repeat handoff.
 - Agent-led collaboration planning: any eligible agent can propose a multi-task plan for you to edit, approve, or reject. Approval never starts execution by itself.
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
-- Account quota display, per-agent context-usage telemetry, manual context compaction, and persistent prompt queues with mid-turn steering.
+- Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
 - Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. No Orpheus-level sandbox; runs under the CLI's own policy and billing.
 
-**Experimental:** an Orpheus-managed local MCP server as an alternate delegation transport for Codex (off by default); it's the only transport for Copilot.
+## MCP, discovery and delegation
 
-**Restricted:** native ChatGPT-session Codex accounts are implemented but disabled (breaks native execution under Orpheus's credential isolation); Codex-to-Copilot delegation only works at the most permissive permission tuple, which the UI doesn't yet expose; Claude is limited to the extension development host and has no quota/model/reasoning discovery.
+The **Use experimental MCP instead of dynamic tools for Codex accounts** setting (`orpheus.mcpDelegationEnabled`) selects Codex's collaboration transport. It is off by default; Codex reconnects to apply changes. Copilot already uses MCP, and Claude uses its native MCP bridge in the development host. Gemini's production MCP/delegation support remains disabled.
+
+Enabling MCP does not make every configured agent discoverable or authorize every handoff. **Allow agents to delegate tasks** permits delegation evaluation; caller identity, directed authorization and permission compatibility still apply.
+
+Currently, `list_teammates` returns delegation-compatible candidates, excluding the caller. In the five-agent F5 example, `@rev` discovers only `@coder` and `@test`: Codex supports its read-only/no-network delegation ceiling, while Claude does not; Gemini delegation is disabled. Authentication or direct-chat readiness alone does not establish delegation compatibility. A returned candidate can still require approval, and a disconnected account is not automatically unavailable.
+
+**You do not need to recreate agents or repeat tool calls.** Existing agent records are reused. The current tool omits blocked candidates and does not return availability or exclusion fields. Generated teammate context now uses the same eligibility check as MCP.
+
+**Planned, not implemented:** separate authorized discovery of configured peers, with cached availability and delegation-blocking reasons. Visibility must not grant execution, and unauthorized agent information must remain undisclosed. The [F5 diagnostic report](docs/antigravity-f5-diagnostics.md) records the current filters, directional examples and proposed discovery boundary.
+
+## Current limitations
+
+**Restricted:** native ChatGPT-session Codex accounts are implemented but disabled (breaks native execution under Orpheus's credential isolation); Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude is limited to the extension development host and has no quota/model/reasoning discovery.
 
 **Planned:** packaging Claude support for a non-development build; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
 
 ## Install and run (development preview)
 
-Not yet published to the Marketplace β€” run from source. Requires VS Code **1.106+** and Node **22.6+**.
+Not yet published to the Marketplace; run from source. Requires VS Code **1.106+** and Node **22.6+**.
 
 1. `npm ci`, then press **F5** ("Run Orpheus Extension").
 2. Run **Orpheus: Open Chat** from the Command Palette (Secondary Side Bar by default).
@@ -57,15 +72,15 @@ Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:ch
 ## Security and limitations
 
 - VS Code Workspace Trust is required; Orpheus does not run in untrusted or virtual workspaces.
-- Delegation grants and credentials live in `SecretStorage`, not plain-JSON session files β€” this isn't a sandbox against another process running as the same OS user.
-- A packaged `.vsix` today would only include Codex: Copilot's SDK/CLI platform packages aren't yet bundled, pending an open licensing question (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude needs no bundling; it launches your own installed executable.
+- Delegation grants and Orpheus-managed credentials use `SecretStorage`; native runtimes manage their own credential storage. This does not isolate them from another process running as the same OS user.
+- Codex's native runtime is bundled. Copilot CLI platform packages are not included in the release package, so use Copilot from source for now (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude and Antigravity launch your own installed executables.
 
 ## License
 
-GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot CLI/SDK are proprietary and not currently bundled (see above). Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot CLI/SDK are proprietary; see the distribution limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Learn more
 
 - [docs/product-vision.md](docs/product-vision.md), [docs/architecture.md](docs/architecture.md), [docs/security.md](docs/security.md), [docs/provider-capabilities.md](docs/provider-capabilities.md)
 - [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/): feature spec, plan, and tasks (GitHub Spec Kit shape)
-- [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (the authoritative source β€” `docs/roadmap.md` predates several shipped features)
+- [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (the authoritative source; `docs/roadmap.md` predates several shipped features)

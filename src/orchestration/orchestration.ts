@@ -393,6 +393,20 @@ export class Orchestration {
     }
   }
 
+  async eligibleTeammates(
+    sessionId: string,
+    fromAlias: string,
+    candidates: TeammateInfo[],
+  ): Promise<TeammateInfo[]> {
+    const eligible = await Promise.all(
+      candidates.map(async (teammate) => {
+        const preview = await this.previewDelegation(sessionId, fromAlias, teammate.alias);
+        return !('error' in preview) && preview.decision !== 'deny';
+      }),
+    );
+    return candidates.filter((_, index) => eligible[index]);
+  }
+
   // Validates task structure and resolves each assignee alias to an immutable agent id.
   private async resolvePlanTasks(tasks: PlanTaskInput[]): Promise<PlanTask[]> {
     if (!tasks.length) throw new Error('A plan must include at least one task');
@@ -1064,13 +1078,23 @@ export class Orchestration {
       controller.signal.throwIfAborted();
       const adapter = this.getAdapter(agent.accountId);
       const existingThreadRef = await this.sessions.getThreadRef(sessionId, agent.id);
-      const teammates = await this.listAvailableTeammates(agent.id);
+      const sessionPermissions = (await this.sessions.get(sessionId))?.agentPermissions?.[agent.id];
+      const basePermissions = effectiveAgentPermissions(agent, sessionPermissions, !cwd);
+      const permissions = task.permissionCeiling
+        ? narrowPermissions(basePermissions, task.permissionCeiling)
+        : basePermissions;
+      task.permissionCeiling = permissions;
+      const teammates = await untilAborted(
+        this.eligibleTeammates(sessionId, agent.alias, await this.listAvailableTeammates(agent.id)),
+        controller.signal,
+      );
       const introduction = buildAgentIntroduction(agent, teammates);
       const instructions = existingThreadRef
         ? agent.instructions
         : agent.instructions
           ? `${introduction}\n\n${agent.instructions}`
           : introduction;
+      controller.signal.throwIfAborted();
       const conversationDirectory = await this.hooks.conversationDirectory?.(sessionId);
       const effectiveCwd = cwd ?? conversationDirectory;
       task.workspacePath = effectiveCwd;
@@ -1080,11 +1104,6 @@ export class Orchestration {
           executionTimedOut = true;
           controller.abort(new Error('Task execution timeout'));
         }, seconds * 1000);
-      const sessionPermissions = (await this.sessions.get(sessionId))?.agentPermissions?.[agent.id];
-      const basePermissions = effectiveAgentPermissions(agent, sessionPermissions, !cwd);
-      const permissions = task.permissionCeiling
-        ? narrowPermissions(basePermissions, task.permissionCeiling)
-        : basePermissions;
       if (permissions.permissionMode !== 'readOnly' && effectiveCwd) {
         const path = realpathSync(effectiveCwd);
         const unrestricted = permissions.permissionMode === 'dangerFullAccess';
@@ -1121,7 +1140,6 @@ export class Orchestration {
         throw new Error(
           'Receiving provider cannot enforce the inherited permission ceiling; delegation refused',
         );
-      task.permissionCeiling = permissions;
       await this.sessions.saveTask(sessionId, task);
       if (task.delegatedBy && this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
         throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');

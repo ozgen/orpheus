@@ -259,3 +259,73 @@ test('delegation authorization batch UI sends explicit identities, direction and
   assert.equal(request.bidirectional, true);
   assert.equal(request.sessionId, 's');
 });
+
+test('Gemini account management exposes native status, models and quota while agent tuning and delegation stay disabled', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    modelsByAccount: {},
+    accounts: [
+      {
+        id: 'g',
+        provider: 'antigravity',
+        label: 'Google',
+        connected: false,
+        agentCount: 0,
+        antigravity: {
+          runtime: 'available',
+          version: '1.5.32',
+          authentication: 'authenticated',
+          identity: 'fixture@example.invalid',
+          inferenceReady: true,
+          inferenceReason: 'Conversation only',
+          singleAccountExplanation: 'One native Google account supports multiple agents.',
+          executable: '/native/agy',
+          models: [{ id: 'gemini-4-hydrogen-high', displayName: 'Gemini 4 High' }],
+        },
+        quota: {
+          status: 'available',
+          refreshing: false,
+          info: {
+            observedAt: Date.now(),
+            buckets: [
+              {
+                name: 'Gemini Models · Weekly Limit Remaining',
+                primary: { remainingPercent: 75, usedPercent: 25 },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  const list = ui.doc.getElementById('accounts-list');
+  assert.match(list.textContent, /Gemini \(Antigravity\)/);
+  assert.match(list.textContent, /authenticated/);
+  assert.match(list.textContent, /Gemini 4 High/);
+  assert.match(list.textContent, /75%/);
+  assert.doesNotMatch(list.textContent, /Native Codex|SIWC/);
+  const buttons = descendants(list, (node) => node.tagName === 'button');
+  for (const name of [
+    'Check authentication',
+    'Reauthenticate',
+    'Refresh usage',
+    'Set executable path',
+  ])
+    assert.equal(buttons.find((node) => node.textContent === name)?.disabled, false);
+  buttons.find((node) => node.textContent === 'Set executable path')!.dispatch('click');
+  assert.equal(ui.messages.at(-1)?.type, 'configureAntigravityExecutable');
+  ui.doc.getElementById('agent-new').dispatch('click');
+  assert.equal(ui.doc.getElementById('agent-model').disabled, true);
+  assert.equal(ui.doc.getElementById('agent-reasoningEffort').disabled, true);
+  assert.equal(ui.doc.getElementById('agent-permissionMode-field').hidden, true);
+  ui.doc.getElementById('agent-alias').value = 'google';
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  const saved = ui.messages
+    .slice()
+    .reverse()
+    .find((message) => message.type === 'createAgent')?.agent as Record<string, unknown>;
+  assert.equal(saved.provider, 'antigravity');
+  assert.equal(saved.model, undefined);
+  assert.equal(saved.networkAccess, undefined);
+});

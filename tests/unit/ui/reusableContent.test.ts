@@ -956,3 +956,64 @@ test('Copilot composer presents tool approvals without claiming a Codex sandbox'
     globalThis.document = previous;
   }
 });
+
+test('Gemini hides unsupported steering and queues follow-ups despite a global Steer preference', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'g', alias: 'gem', accountId: 'google', provider: 'antigravity' }],
+      antigravityAvailable: true,
+      history: [],
+      pendingApprovals: [],
+      view: 'chat',
+      defaultSubmitMode: 'steer',
+      agentExecution: { g: { taskId: 'active', canSteer: false } },
+      tasks: [
+        {
+          id: 'queued',
+          agentId: 'g',
+          description: 'Later question',
+          status: 'queued',
+          queueOrder: 1,
+          startedAt: '2026-12-17',
+          partialResult: '',
+        },
+      ],
+    };
+    ui.send({ type: 'state', state });
+    assert.equal(ui.doc.getElementById('submit-mode').hidden, true);
+    assert.equal(ui.doc.getElementById('send').disabled, false);
+    assert.equal(ui.doc.getElementById('send').dataset.mode, 'queue');
+    assert.match(ui.doc.getElementById('send').title, /Queue: run after/);
+    assert.doesNotMatch(ui.doc.getElementById('send').title, /other action/);
+    const steer = descendants(
+      ui.doc.getElementById('queue-items'),
+      (node) => node.title === 'Steer now',
+    )[0];
+    assert.equal(steer.hidden, true);
+    const prompt = ui.doc.getElementById('prompt');
+    prompt.value = 'Follow up after this turn';
+    ui.doc.getElementById('send').dispatch('click');
+    const request = ui.messages.at(-1)!;
+    assert.equal(request.type, 'submitPrompt');
+    assert.equal(request.mode, 'queue');
+    ui.send({ type: 'promptAccepted', requestId: request.requestId });
+    prompt.value = 'Keep this draft';
+    prompt.listeners.get('keydown')![0]({
+      key: 'Enter',
+      metaKey: true,
+      shiftKey: true,
+      isComposing: false,
+      preventDefault() {},
+    } as never);
+    assert.equal(prompt.value, 'Keep this draft');
+    assert.match(ui.doc.getElementById('error').textContent, /steering is not verified/);
+    assert.equal(ui.messages.filter((message) => message.type === 'submitPrompt').length, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});

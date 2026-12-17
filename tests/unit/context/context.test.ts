@@ -39,3 +39,12 @@ test('buildTaskRelevantSummary contains the task and an attribution, nothing els
   assert.match(summary, /@coder/);
   assert.match(summary, /Review the auth changes/);
 });
+
+test('Gemini introduction does not advertise unavailable delegation tools or a teammate roster', () => {
+  const text = buildAgentIntroduction({ ...coder, provider: 'antigravity' }, [
+    { alias: 'reviewer' },
+  ]);
+  assert.match(text, /Gemini \(Antigravity\) conversation only/);
+  assert.match(text, /Implements features/);
+  assert.doesNotMatch(text, /delegate_to_agent|@reviewer|native Codex/);
+});

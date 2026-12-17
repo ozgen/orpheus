@@ -1,3 +1,9 @@
+import type { AntigravityAdapterRegistry } from '../providers/antigravity/antigravityAdapterRegistry.ts';
+import {
+  ANTIGRAVITY_EXECUTION_BLOCKED_REASON,
+  ANTIGRAVITY_STEERING_UNAVAILABLE_REASON,
+  assertAntigravityExecutionOptions,
+} from '../providers/antigravity/antigravityRuntime.ts';
 import { openNativeGitDiff } from './nativeGitDiff.ts';
 import { effectiveAgentPermissions } from '../permissions/agentPermissions.ts';
 import {
@@ -108,6 +114,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     onAgentChange: () => Promise<void> = async () => {},
     private readonly log: (message: string) => void = () => {},
     claudeAvailable: () => boolean = () => false,
+    private readonly antigravityAdapters?: AntigravityAdapterRegistry,
   ) {
     this.onAgentChange = onAgentChange;
     this.ready = ready;
@@ -132,6 +139,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return this.copilotAdapters;
       case 'claude':
         return this.claudeAdapters;
+      case 'antigravity':
+        if (!this.antigravityAdapters) throw new Error('Gemini (Antigravity) is unavailable');
+        return this.antigravityAdapters;
       default:
         throw new Error(`Unsupported provider: ${String(provider)}`);
     }
@@ -313,6 +323,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           return;
         }
         if (message.action === 'steer') {
+          if ((await this.agents.get(message.agentId))?.provider === 'antigravity')
+            throw new Error(ANTIGRAVITY_STEERING_UNAVAILABLE_REASON);
           this.log(
             `[steer-route] session=${message.sessionId} agent=${message.agentId} queued=${message.ids?.[0] ?? 'none'} requestedTask=${message.taskId ?? 'none'} actualTask=${this.orchestration.activeTaskId(message.sessionId, message.agentId) ?? 'none'} requestedTurn=${message.turnId ?? 'none'} actualTurn=${this.orchestration.activeTurnId(message.sessionId, message.agentId) ?? 'none'} thread=${(await this.sessions.getThreadRef(message.sessionId, message.agentId)) ?? 'none'}`,
           );
@@ -394,6 +406,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           typeof message.agentAlias === 'string'
             ? await this.agents.resolve(message.agentAlias).catch(() => undefined)
             : undefined;
+        if (selected?.provider === 'antigravity')
+          await this.antigravityAdapters?.refreshAccount(selected.accountId).catch(() => undefined);
         if (selected?.provider === 'claude')
           await this.claudeAdapters.refreshAccount?.(selected.accountId).catch(() => undefined);
         await this.postState();
@@ -565,6 +579,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.sessions.get(this.sessionId),
     ]);
     const warnings = agents.flatMap((agent) => {
+      if (
+        agent.provider === 'antigravity' &&
+        !this.antigravityAdapters?.statusFor(agent.accountId).inferenceReady
+      )
+        return [
+          this.antigravityAdapters?.statusFor(agent.accountId).authenticationReason ??
+            this.antigravityAdapters?.statusFor(agent.accountId).runtimeReason ??
+            this.antigravityAdapters?.statusFor(agent.accountId).inferenceReason ??
+            ANTIGRAVITY_EXECUTION_BLOCKED_REASON,
+        ];
       if (agent.provider === 'claude') {
         if (!this.claudeAvailable()) return [CLAUDE_UNAVAILABLE_REASON];
         const status = this.claudeAdapters.statusFor?.(agent.accountId);
@@ -614,6 +638,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
     return {
       claudeAvailable: this.claudeAvailable(),
+      antigravityAvailable: accounts.some(
+        (account) =>
+          account.provider === 'antigravity' &&
+          this.antigravityAdapters?.statusFor(account.id).inferenceReady,
+      ),
       accounts: accounts.map((a) => ({
         id: a.id,
         label: a.label,
@@ -621,16 +650,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       })),
       agents: agents
         .filter((a) => accounts.some((account) => account.id === a.accountId))
-        .map((a) => ({
-          id: a.id,
-          alias: a.alias,
-          accountId: a.accountId,
-          provider: a.provider,
-          model: a.model,
-          reasoningEffort: a.reasoningEffort,
-          ...effectiveAgentPermissions(a, session?.agentPermissions?.[a.id], workspaceFree),
-          permissionsOverridden: !!session?.agentPermissions?.[a.id],
-        })),
+        .map((a) => {
+          const permissions = effectiveAgentPermissions(
+            a,
+            session?.agentPermissions?.[a.id],
+            workspaceFree,
+          );
+          let executionBlockedReason: string | undefined;
+          if (a.provider === 'antigravity') {
+            const status = this.antigravityAdapters?.statusFor(a.accountId);
+            if (!status?.inferenceReady)
+              executionBlockedReason =
+                status?.authenticationReason ??
+                status?.runtimeReason ??
+                status?.inferenceReason ??
+                ANTIGRAVITY_EXECUTION_BLOCKED_REASON;
+            try {
+              assertAntigravityExecutionOptions({ ...a, ...permissions });
+            } catch (error) {
+              executionBlockedReason = (error as Error).message;
+              warnings.push(executionBlockedReason);
+            }
+          }
+          return {
+            id: a.id,
+            alias: a.alias,
+            accountId: a.accountId,
+            provider: a.provider,
+            executionBlockedReason,
+            model: a.model,
+            reasoningEffort: a.reasoningEffort,
+            ...permissions,
+            permissionsOverridden: !!session?.agentPermissions?.[a.id],
+          };
+        }),
       warning: [...new Set(warnings)].join(' '),
       busy:
         !!composerAgent &&
@@ -908,8 +961,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      if (agent.provider === 'antigravity' && message?.mode === 'steer')
+        throw new Error(ANTIGRAVITY_STEERING_UNAVAILABLE_REASON);
       this.registryFor(agent.provider);
       if (agent.provider === 'claude') await this.claudeAdapters.ensureConnected(agent.accountId);
+      if (agent.provider === 'antigravity')
+        await this.registryFor(agent.provider).ensureConnected(agent.accountId);
       const steering = message?.mode === 'steer';
       if (steering) {
         this.log(
@@ -1302,6 +1359,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (this.orchestration.isAliasActive(this.sessionId, alias) || this.busy) return;
     try {
       const agent = await this.agents.resolve(alias);
+      if (agent.provider === 'antigravity')
+        throw new Error(
+          'Gemini (Antigravity) uses native default model settings. Model tuning is not verified.',
+        );
       const adapter = await this.registryFor(agent.provider).ensureConnected(agent.accountId);
       if (!adapter.capabilities.listModels || !adapter.listModels) {
         await this.postError('This provider does not report a model catalog.');

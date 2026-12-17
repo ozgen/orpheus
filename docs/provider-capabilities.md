@@ -165,12 +165,67 @@ Not part of the original 20-dimension product-capability matrix (it's a scaffold
 
 ---
 
+## 6. Google Antigravity (CLI + ACP)
+
+Candidate fourth provider; full feasibility writeup in [`docs/antigravity-feasibility.md`](antigravity-feasibility.md). Research method: documentation review only (`antigravity.google/docs/cli/acp/`, `/docs/ide/extensions/acp/`, `/docs/cli/reference/`, `/docs/faq/`, `/terms/`, `/docs/cli/commands/usage`). No install, no CLI execution, no hands-on verification.
+
+**Headline, documented, and the opposite asymmetry from Claude (§3 above):** Antigravity's Terms explicitly permit "running the unmodified Antigravity harness through its supported interfaces — such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness," plus "custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions." **[D]** This resolves, in Orpheus's favor, the exact third-party-orchestration question that remains open for Claude.
+
+| #   | Dimension                            | Finding                                                                                                                                                                                                                                                                                                                 | Tag                                            |
+| --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| 1   | Auth                                 | `agy login` / `agy acp --login`: OAuth for personal Google Accounts and Gemini Enterprise; `GEMINI_API_KEY` env var or `modelProvider: "gemini"` setting as an alternate, non-subscription path; Gemini Enterprise also supports Application Default Credentials. Credentials cached and reused between CLI and ACP.    | D                                              |
+| 2   | Subscription compatibility           | Personal Google Accounts, including the free tier, can use Antigravity on any individual plan; Google One AI Pro/Ultra raise quota and unlock models. No API key required for subscription use.                                                                                                                         | D                                              |
+| 3   | Third-party integration/distribution | Explicitly permitted per the headline finding above. Prohibited: using Antigravity entitlements/credentials (e.g. OAuth tokens) directly inside third-party software outside the official runtime; modifying/bypassing the runtime or repurposing it as a raw model proxy; sharing, pooling, or reselling entitlements. | D                                              |
+| 4   | ACP editor integration               | `agy acp` starts a stdio JSON-RPC ACP server; "the agent, its tools, your sign-in, and your settings come from Antigravity CLI." JetBrains, Android Studio, and Zed support ACP natively with one-click install from the ACP Registry; the VS Code ACP client is **community-maintained, not Google's own**.            | D (channel exists) / A (exact RPC methods)     |
+| 5   | CLI                                  | Binary invoked as `agy`. Install/distribution method and binary license not stated on the fetched reference page.                                                                                                                                                                                                       | A                                              |
+| 6   | Programmatic prompt submission       | ACP `session/prompt`-style submission is implied by the ACP channel ("sends prompts, and renders the agent's replies"); no plain-CLI one-shot/headless prompt flag (an `agy exec`/`agy -p` equivalent) was found on the fetched pages.                                                                                  | A                                              |
+| 7   | Streaming                            | ACP renders "the agent's replies, tool calls, file diffs, and permission requests" in the editor's native UI; no event-name-level schema found on the fetched pages.                                                                                                                                                    | D (exists) / A (schema)                        |
+| 8   | Conversation create/resume           | ACP sessions "support loading, resuming, forking, and listing"; `--process-per-session` serves each session from an isolated worker process.                                                                                                                                                                            | D (exists) / A (exact RPC shape)               |
+| 9   | Multiple accounts                    | No documented per-account config/credentials-directory override (no `CLAUDE_CONFIG_DIR`/`CODEX_HOME` equivalent found); `--settings` only overrides in-memory settings keys for one session, not the credentials store at `~/.gemini/antigravity-cli/settings.json`.                                                    | A                                              |
+| 10  | Multiple logical agents per account  | Not addressed on any fetched page.                                                                                                                                                                                                                                                                                      | A                                              |
+| 11  | Model/reasoning config               | `agy models [--json]`; `--model` / `/model` (persists across sessions); `--effort low..max` (range depends on model) / `/effort`.                                                                                                                                                                                       | D                                              |
+| 12  | Delegation/tool registration         | `--ide-mcp-port` exposes the editor's own MCP server's tools to the agent (Orpheus-as-server, agent-as-client — matches Orpheus's existing MCP direction); custom agents/skills/rules/hooks/plugins permitted per the headline finding.                                                                                 | D                                              |
+| 13  | Usage/rate-limit monitoring          | `agy usage` / `agy quota` (alias `/usage`, `/quota`; `--json`, CLI v1.5.22+): one row per quota limit — model group, weekly + five-hour limits, remaining (percent or count), reset time. **Unavailable when signed in via `GEMINI_API_KEY`.** No JSON field-name schema shown on the fetched page.                     | D (exists) / A (JSON field names)              |
+| 14  | Native compaction                    | Not addressed on any fetched page.                                                                                                                                                                                                                                                                                      | A                                              |
+| 15  | Permission modes/approval events     | "CLI permission rules: actions that your rules already allow or deny don't prompt"; ACP renders permission requests in the editor's native UI; `--dangerously-skip-permissions` exists and is documented as discouraged outside sandboxed environments.                                                                 | D (exists) / A (exact request/response schema) |
+| 16  | Execution cancellation               | Not explicitly named on the fetched pages; standard ACP defines session cancellation, but this needs direct confirmation against Antigravity's own schema before relying on it.                                                                                                                                         | A                                              |
+| 17  | File/command execution               | Tool calls and file diffs are rendered in the editor UI; no sandbox-tier documentation (read-only/workspace-write/full-access, à la Codex) found on the fetched pages.                                                                                                                                                  | A                                              |
+| 18  | Parallel execution                   | `--process-per-session` implies concurrent isolated sessions are supported.                                                                                                                                                                                                                                             | D                                              |
+| 19  | Session persistence                  | Sessions "support loading, resuming, forking, and listing," implying persistence across restarts; storage location/format not confirmed.                                                                                                                                                                                | D (exists) / A (mechanism)                     |
+| 20  | License/GPLv3 compatibility          | `agy` binary license not stated on any fetched page: unresolved. Orpheus's existing posture (depend on the user's own separately-installed executable; never vendor/bundle) applies regardless of the outcome.                                                                                                          | A                                              |
+
+### Implementation verification: 2026-12-17
+
+The table above preserves the original documentation-only investigation. The
+[PoC report](antigravity-acp-poc.md) records direct verification against unmodified
+CLI 1.5.32 on macOS: Google OAuth persistence, Starter `free-tier` inference,
+streaming, independent sessions, native cancellation, restart/history recovery,
+structured context/quota and one explicitly approved read-only Orpheus MCP call.
+Supported discovery commands are plain `models` and `usage --json`;
+`models --json` is unsupported. The official ACP SDK 2.15.0 is used.
+
+The authorized production integration adds **Gemini (Antigravity)** account
+management and multiple agents under one native Google account. Only a native
+custom-agent conversation profile is enabled: file, terminal, web, MCP and
+delegation tools are removed. Strict process-only ACP settings did not enforce
+file-read approval; deny rules alone did not block web search. These are not
+verified offline/OS-sandbox ceilings. Broader permissions, tuning and collaboration
+remain disabled. Native execution settings disable credit overages and API model
+selection; fresh OAuth/quota and the verified entitlement gate every prompt.
+
+Independent credential isolation is unsupported. Windows/Ubuntu native live
+checks, other versions/tiers and actual quota exhaustion remain outstanding.
+No API integration, credential extraction or runtime redistribution is introduced.
+
+---
+
 ## Cross-cutting ToS/policy flags carried into `docs/security.md` and `docs/technical-feasibility.md`
 
 1. Anthropic: subscription/rate-limit orchestration in a third-party product requires prior approval; branding restrictions ("Claude Agent"/"Claude" OK, "Claude Code" not OK).
 2. OpenAI: SIWC ChatGPT-plan-usage is explicitly for open-source, locally-hosted apps (Orpheus qualifies as designed) but is in **preview** and requires app-managed token refresh + app-server restart on refresh.
 3. Admin kill-switches exist on the Claude side (`forceLoginMethod`, `forceLoginOrgUUID`, `allowedProviders`) that can block Orpheus-launched sessions on managed machines: expected and correct behavior, not a bug to work around.
-4. No official provider exposes a complete programmatic quota API except: Codex app-server's `account/rateLimits/read` (corrected finding above, with the SIWC-scoping caveat) and Copilot SDK's `account.getQuota`. Claude Code/Agent SDK expose only client-side cost _estimates_, never billing data, and no plan-quota read at all.
+4. No official provider exposes a complete programmatic quota API except: Codex app-server's `account/rateLimits/read` (corrected finding above, with the SIWC-scoping caveat), Copilot SDK's `account.getQuota`, and Google Antigravity's `agy usage`/`agy quota` (§6; JSON field names unverified). Claude Code/Agent SDK expose only client-side cost _estimates_, never billing data, and no plan-quota read at all.
+5. Google Antigravity's Terms are the clearest third-party-orchestration permission found across all four providers researched — explicitly naming ACP wrapping and agent-to-agent subagent use as permitted (§6) — unlike Claude's still-open SDK-vs-hosting classification (§3) or Copilot's unresolved Marketplace/Generative-AI-Services-Terms text (§4a).
 
 ## Implementation verification addendum: 2026-12-13
 

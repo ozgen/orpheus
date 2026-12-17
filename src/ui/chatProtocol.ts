@@ -14,6 +14,7 @@ export interface AccountSummary {
 }
 
 export interface AgentSummary {
+  executionBlockedReason?: string;
   model?: string;
   reasoningEffort?: string;
   id: string;
@@ -28,6 +29,7 @@ export interface AgentSummary {
 
 export interface ChatRenderState {
   claudeAvailable?: boolean;
+  antigravityAvailable?: boolean;
   accounts: AccountSummary[];
   agents: AgentSummary[];
   history: SessionHistoryEntry[];

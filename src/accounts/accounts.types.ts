@@ -1,4 +1,6 @@
-export type ProviderId = 'codex' | 'copilot' | 'claude';
+export type ProviderId = 'codex' | 'copilot' | 'claude' | 'antigravity';
+export const ANTIGRAVITY_SINGLE_ACCOUNT_REASON =
+  'Orpheus initially supports one native Google account for Gemini (Antigravity). Use this account for multiple agents. Independent account credential isolation is not supported.';
 export type CodexAuthenticationMethod = 'siwc' | 'native';
 
 export interface NativeCodexIdentity {

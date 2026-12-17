@@ -515,3 +515,72 @@ test('get_plan reports execution progress to the proposing agent', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a five-agent roster lists only receivers compatible with the inherited ceiling, without granting execution', async () => {
+  const t = await setup();
+  try {
+    const testAgent = (await t.agents.get('agent-2'))!;
+    await t.agents.update({ ...testAgent, alias: 'test', delegationAuthorization: undefined });
+    for (const [alias, provider] of [
+      ['rev', 'copilot'],
+      ['cla', 'claude'],
+      ['gem', 'antigravity'],
+    ] as const) {
+      await t.accounts.create({ id: alias, provider, label: alias, credentialHandle: {} });
+      await t.agents.create({ id: alias, alias, provider, accountId: alias });
+    }
+    await t.sessions.setWorkspacePath('session-1', t.dir);
+    const { CopilotAdapter } = await import('../../../src/providers/copilot/copilotAdapter.ts');
+    const { ClaudeAdapter } = await import('../../../src/providers/claude/claudeAdapter.ts');
+    let connections = 0;
+    const orchestration = new Orchestration(
+      t.agents,
+      t.sessions,
+      () => {
+        connections++;
+        throw new Error('Discovery must not connect a provider');
+      },
+      t.deps.listAvailableTeammates,
+      async () => false,
+      {
+        delegationCeilingSupported: (agent, ceiling) =>
+          agent.provider === 'codex' ||
+          (agent.provider === 'copilot' && CopilotAdapter.supportsDelegationCeiling(ceiling)) ||
+          (agent.provider === 'claude' && ClaudeAdapter.supportsDelegationCeiling(ceiling)),
+      },
+      undefined,
+      () => false,
+    );
+    const visible = await handleOrpheusMcpToolCall(
+      { ...t.deps, orchestration },
+      'acc-1',
+      'thread-caller',
+      'list_teammates',
+      {},
+    );
+    assert.deepEqual(JSON.parse(textOf(visible)), [{ alias: 'test' }]);
+    for (const alias of ['rev', 'cla', 'gem'])
+      assert.match(
+        ((await orchestration.previewDelegation('session-1', 'coder', alias)) as { error: string })
+          .error,
+        /cannot enforce the inherited permission ceiling/,
+      );
+    const preview = await orchestration.previewDelegation('session-1', 'coder', 'test');
+    assert.ok(!('error' in preview));
+    assert.equal(preview.decision, 'ask', 'discovery must not silently authorize a handoff');
+    assert.equal(
+      preview.providerConnected,
+      false,
+      'disconnected is a hint, not a discovery denial',
+    );
+    assert.deepEqual(preview.permissionCeiling, {
+      permissionMode: 'readOnly',
+      approvalPolicy: 'on-request',
+      networkAccess: false,
+    });
+    assert.equal(connections, 0);
+    assert.equal((await t.sessions.get('session-1'))?.tasks?.length ?? 0, 0);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});

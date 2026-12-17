@@ -22,6 +22,7 @@ test('prepared runtime code is guarded and does not bundle Claude Code or the SD
   assert.ok(inputs.some((name) => name.endsWith('/claude/claudeAdapterRegistry.ts')));
   assert.ok(inputs.some((name) => name.endsWith('/claude/claudeAccess.ts')));
   assert.ok(!inputs.some((name) => name.includes('@anthropic-ai')));
+  assert.ok(inputs.some((name) => name.includes('@agentclientprotocol/sdk')));
 });
 
 test('bundled composition root registers sidebar and commands without connecting a provider', async () => {
@@ -101,6 +102,10 @@ test('bundled composition root registers sidebar and commands without connecting
           const claude = items.find((item) => item.provider === 'claude');
           assert.ok(claude);
           assert.match(claude.label, /native CLI/);
+          assert.equal(
+            items.find((item) => item.provider === 'antigravity')?.label,
+            'Gemini (Antigravity)',
+          );
           return claude;
         },
         showErrorMessage: async (message: string) => {

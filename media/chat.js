@@ -17,8 +17,12 @@
     return (
       provider === 'codex' ||
       provider === 'copilot' ||
-      (provider === 'claude' && currentState.claudeAvailable === true)
+      (provider === 'claude' && currentState.claudeAvailable === true) ||
+      (provider === 'antigravity' && currentState.antigravityAvailable === true)
     );
+  }
+  function agentAvailable(agent) {
+    return !!agent && providerAvailable(agent.provider) && !agent.executionBlockedReason;
   }
   function formatRelativeTime(iso) {
     const then = new Date(iso).getTime();
@@ -80,10 +84,12 @@
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const preferred = byId('submit-mode').value || 'queue';
+    const steeringSupported = agent?.provider !== 'antigravity';
+    const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
       agent?.provider,
+      agentAvailable(agent),
       working,
       execution,
       preferred,
@@ -91,7 +97,7 @@
     ]);
     if (signature === executionControlsSignature) return;
     executionControlsSignature = signature;
-    byId('submit-mode').hidden = !working;
+    byId('submit-mode').hidden = !working || !steeringSupported;
     byId('submit-mode').title =
       'Queue runs later; Steer adds instructions to the current turn. Cmd/Ctrl+Shift+Enter uses the other mode.';
     byId('stop').hidden = !working;
@@ -100,7 +106,7 @@
       ? '@' +
         agent.alias +
         ' · ' +
-        (!providerAvailable(agent.provider)
+        (!agentAvailable(agent)
           ? 'Unavailable'
           : working
             ? 'Working'
@@ -118,12 +124,15 @@
           ? 'Steer: add instructions to this agent’s active turn'
           : 'Queue: run after this agent finishes';
       button.title =
-        description + (primary ? ' (Enter; Cmd/Ctrl+Shift+Enter uses the other action)' : '');
+        description +
+        (primary
+          ? steeringSupported
+            ? ' (Enter; Cmd/Ctrl+Shift+Enter uses the other action)'
+            : ' (Enter)'
+          : '');
       button.setAttribute('aria-label', description);
       button.disabled =
-        !agent ||
-        !providerAvailable(agent.provider) ||
-        (working && mode === 'steer' && !execution?.canSteer);
+        !agent || !agentAvailable(agent) || (working && mode === 'steer' && !execution?.canSteer);
     };
     setAction(byId('send'), working ? preferred : 'queue', true);
   }
@@ -151,9 +160,14 @@
     }
     currentState.agents.forEach((agent, index) => {
       const option = agentSelect.children[index];
-      const label = `@${agent.alias} · ${!providerAvailable(agent.provider) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
+      const label = `@${agent.alias} · ${!agentAvailable(agent) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
       if (option.textContent !== label) option.textContent = label;
-      const title = agent.provider === 'codex' ? 'Codex' : agent.provider;
+      const title =
+        agent.provider === 'antigravity'
+          ? 'Gemini (Antigravity)'
+          : agent.provider === 'codex'
+            ? 'Codex'
+            : agent.provider;
       if (option.title !== title) option.title = title;
     });
   }
@@ -165,7 +179,11 @@
     }
   }
   function permissionLabel(agent) {
-    if (agent && !providerAvailable(agent.provider)) return 'Provider unavailable';
+    if (agent && !agentAvailable(agent)) return 'Provider unavailable';
+    if (agent?.provider === 'antigravity')
+      return (
+        agent.executionBlockedReason || 'Conversation only · native tools and delegation disabled'
+      );
     if (agent?.provider === 'claude')
       return 'Native mode; no filesystem/network sandbox; each turn requires confirmation';
     if (agent?.provider === 'copilot')
@@ -192,6 +210,7 @@
       currentState.sessionId,
       agent,
       currentState.workspaceFree,
+      agentAvailable(agent),
       isWorking(agentSelect.value),
     ]);
     if (signature !== selectionSignature) {
@@ -199,37 +218,44 @@
       byId('model').textContent = agent?.model || 'Default model';
       byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
       const permission = byId('permissions');
-      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' || agent?.provider === 'claude' ? '.' : '. Change for this conversation only.'}`;
+      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' || agent?.provider === 'claude' || agent?.provider === 'antigravity' ? '.' : '. Change for this conversation only.'}`;
       permission.setAttribute('aria-label', permission.title);
       permission.dataset.mode =
-        agent?.provider === 'copilot' || agent?.provider === 'claude'
+        agent?.provider === 'copilot' ||
+        agent?.provider === 'claude' ||
+        agent?.provider === 'antigravity'
           ? 'provider'
           : currentState.workspaceFree
             ? 'conversation'
             : agent?.permissionMode || 'readOnly';
       byId('permission-label').textContent =
-        agent && !providerAvailable(agent.provider)
+        agent && !agentAvailable(agent)
           ? 'Unavailable'
-          : agent?.provider === 'claude'
-            ? 'Native policy'
-            : agent?.provider === 'copilot'
-              ? 'Tool approvals'
-              : currentState.workspaceFree
-                ? 'Chat only'
-                : {
-                    readOnly: 'Read-only',
-                    workspaceWrite: 'Workspace',
-                    dangerFullAccess: 'Full access',
-                  }[agent?.permissionMode] || 'Read-only';
+          : agent?.provider === 'antigravity'
+            ? 'Conversation only'
+            : agent?.provider === 'claude'
+              ? 'Native policy'
+              : agent?.provider === 'copilot'
+                ? 'Tool approvals'
+                : currentState.workspaceFree
+                  ? 'Chat only'
+                  : {
+                      readOnly: 'Read-only',
+                      workspaceWrite: 'Workspace',
+                      dangerFullAccess: 'Full access',
+                    }[agent?.permissionMode] || 'Read-only';
       const working = isWorking(agentSelect.value);
       byId('compact-context').disabled =
-        working || !agent || !providerAvailable(agent.provider) || agent.provider === 'claude';
+        working ||
+        !agent ||
+        !agentAvailable(agent) ||
+        ['claude', 'antigravity'].includes(agent.provider);
       for (const id of ['permissions', 'model', 'reasoning'])
         byId(id).disabled =
           working ||
           !agent ||
-          !providerAvailable(agent.provider) ||
-          (agent.provider === 'claude' && id !== 'permissions') ||
+          !agentAvailable(agent) ||
+          (['claude', 'antigravity'].includes(agent.provider) && id !== 'permissions') ||
           (id === 'permissions' && agent.provider !== 'codex');
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
@@ -1394,7 +1420,13 @@
     if (!text || !agentSelect.value || pendingPrompt) return;
     const intendedAlias = text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
     const intendedAgent = currentState.agents.find((a) => a.alias === intendedAlias);
-    if (!intendedAgent || !providerAvailable(intendedAgent.provider)) return;
+    if (!intendedAgent || !agentAvailable(intendedAgent)) return;
+    if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
+      byId('error').textContent =
+        'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
+      byId('error').hidden = false;
+      return;
+    }
     const execution = executionFor(intendedAlias);
     const submitMode =
       mode === 'steer'
@@ -1700,14 +1732,14 @@
           }),
         );
         steer.disabled = !execution?.canSteer || !taskId || !turnId;
-        steer.hidden = !isWorking(agent.alias);
+        steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
         steerLabel.textContent = 'Steer now';
         steer.appendChild(steerLabel);
         const run = button('Run now', () => action('run', [task.id]));
         run.hidden = isWorking(agent.alias);
-        run.disabled = isWorking(agent.alias) || !providerAvailable(agent.provider);
+        run.disabled = isWorking(agent.alias) || !agentAvailable(agent);
         const front = button('Move to front', () => {
           const ids = (currentState.tasks || [])
             .filter((t) => t.agentId === agent.id && t.status === 'queued' && !t.dismissed)
@@ -1867,7 +1899,8 @@
       !event.isComposing
     ) {
       event.preventDefault();
-      const mode = byId('submit-mode').value;
+      const selectedAgent = currentState.agents.find((agent) => agent.alias === agentSelect.value);
+      const mode = selectedAgent?.provider === 'antigravity' ? 'queue' : byId('submit-mode').value;
       submitComposer(
         isWorking(agentSelect.value) ? (mode === 'queue' ? 'steer' : 'queue') : 'queue',
       );

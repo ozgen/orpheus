@@ -10,6 +10,7 @@
     return (
       provider === 'codex' ||
       provider === 'copilot' ||
+      provider === 'antigravity' ||
       (provider === 'claude' && currentState.claudeAvailable === true)
     );
   }
@@ -106,6 +107,7 @@
         codex: 'Codex',
         copilot: 'GitHub Copilot',
         claude: 'Claude (native CLI)',
+        antigravity: 'Gemini (Antigravity)',
       }[provider] || 'Unsupported provider'
     );
   }
@@ -162,7 +164,7 @@
   // rather than show controls that silently do nothing.
   function updateCapabilityFieldsVisibility(accountId) {
     const isCodex = providerOf(accountId) === 'codex';
-    const isClaude = providerOf(accountId) === 'claude';
+    const isClaude = ['claude', 'antigravity'].includes(providerOf(accountId));
     byId('agent-model').disabled = isClaude;
     byId('agent-reasoningEffort').disabled = isClaude;
     byId('agent-permissionMode-field').hidden = !isCodex;
@@ -244,11 +246,14 @@
           : Number(byId('agent-executionTimeoutSeconds').value),
       delegationAuthorization: byId('agent-delegationAuthorization').value || undefined,
     };
-    if (agent.provider === 'claude') {
+    if (agent.provider === 'claude' || agent.provider === 'antigravity') {
       const previous = currentState.agents.find((entry) => entry.id === editingId);
-      agent.permissionMode = previous?.provider === 'claude' ? previous.permissionMode : undefined;
-      agent.approvalPolicy = previous?.provider === 'claude' ? previous.approvalPolicy : undefined;
-      agent.networkAccess = previous?.provider === 'claude' ? previous.networkAccess : undefined;
+      agent.permissionMode =
+        previous?.provider === agent.provider ? previous.permissionMode : undefined;
+      agent.approvalPolicy =
+        previous?.provider === agent.provider ? previous.approvalPolicy : undefined;
+      agent.networkAccess =
+        previous?.provider === agent.provider ? previous.networkAccess : undefined;
     }
     vscode.postMessage(editingId ? { type: 'updateAgent', agent } : { type: 'createAgent', agent });
   });
@@ -408,17 +413,19 @@
       title.textContent = account.label;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      subtitle.textContent = `${account.provider === 'claude' ? 'Account configured' : account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
+      subtitle.textContent = `${account.provider === 'claude' || account.provider === 'antigravity' ? 'Account configured' : account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
       subtitle.textContent +=
-        account.provider === 'claude'
-          ? ' · Claude (native CLI)'
-          : account.provider === 'copilot'
-            ? ' · GitHub Copilot'
-            : account.provider === 'codex'
-              ? account.authenticationMethod === 'native'
-                ? ' · Native Codex'
-                : ' · SIWC'
-              : ' · Unsupported provider';
+        account.provider === 'antigravity'
+          ? ' · Gemini (Antigravity)'
+          : account.provider === 'claude'
+            ? ' · Claude (native CLI)'
+            : account.provider === 'copilot'
+              ? ' · GitHub Copilot'
+              : account.provider === 'codex'
+                ? account.authenticationMethod === 'native'
+                  ? ' · Native Codex'
+                  : ' · SIWC'
+                : ' · Unsupported provider';
       meta.append(title, subtitle);
       if (account.provider === 'claude') {
         const status = account.claude;
@@ -459,6 +466,25 @@
           'Temporarily unsupported — reassign agents to a ChatGPT (SIWC) account. Credentials are preserved.';
         meta.append(note);
       }
+      if (account.provider === 'antigravity') {
+        const status = account.antigravity;
+        for (const text of [
+          status?.singleAccountExplanation || 'One native Google account; multiple agents.',
+          `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
+          `Native Google authentication: ${status?.authentication || 'unchecked'}${status?.identity ? ` · ${status.identity}` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
+          `Chat: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately.'}`,
+          'Delegation and unverified permission modes are disabled.',
+          status?.executable
+            ? `Executable: ${status.executable}`
+            : 'Set a native executable path if automatic detection fails.',
+          `Available models: ${(status?.models || []).map((model) => model.displayName || model.id).join(', ') || 'Not yet discovered'}${status?.modelError ? ` · ${status.modelError}` : ''}`,
+        ]) {
+          const note = document.createElement('span');
+          note.className = 'info-line';
+          note.textContent = text;
+          meta.append(note);
+        }
+      }
       // Quota monitoring is unsupported for Claude by design, not a transient failure; the
       // status block above already covers it. Showing "Quota refresh failed" here would mislead.
       if (account.provider !== 'claude') renderQuota(meta, account);
@@ -469,7 +495,10 @@
       refreshBtn.className = 'secondary';
       refreshBtn.textContent = 'Refresh usage';
       refreshBtn.hidden = account.provider === 'claude';
-      refreshBtn.disabled = !account.connected || !!account.quota?.refreshing;
+      refreshBtn.disabled =
+        (account.provider === 'antigravity'
+          ? account.antigravity?.authentication !== 'authenticated'
+          : !account.connected) || !!account.quota?.refreshing;
       refreshBtn.addEventListener('click', () => {
         refreshBtn.disabled = true;
         vscode.postMessage({ type: 'refreshQuota', accountId: account.id });
@@ -484,15 +513,20 @@
       const reauthBtn = document.createElement('button');
       reauthBtn.className = 'secondary';
       reauthBtn.textContent =
-        account.provider === 'claude' && account.claude?.authentication !== 'authenticated'
+        (account.provider === 'claude' && account.claude?.authentication !== 'authenticated') ||
+        (account.provider === 'antigravity' &&
+          account.antigravity?.authentication !== 'authenticated')
           ? 'Authenticate'
           : 'Reauthenticate';
       reauthBtn.disabled =
-        account.provider === 'claude'
-          ? !currentState.claudeAccountManagementAvailable ||
-            account.claude?.runtime !== 'available' ||
-            account.claude?.authentication === 'inProgress'
-          : account.provider !== 'codex' || account.authenticationMethod === 'native';
+        account.provider === 'antigravity'
+          ? account.antigravity?.runtime !== 'available' ||
+            account.antigravity?.authentication === 'inProgress'
+          : account.provider === 'claude'
+            ? !currentState.claudeAccountManagementAvailable ||
+              account.claude?.runtime !== 'available' ||
+              account.claude?.authentication === 'inProgress'
+            : account.provider !== 'codex' || account.authenticationMethod === 'native';
       reauthBtn.addEventListener('click', () =>
         vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
       );
@@ -505,24 +539,38 @@
       const connectionBtn = document.createElement('button');
       connectionBtn.className = 'secondary';
       connectionBtn.textContent =
-        account.provider === 'claude'
+        account.provider === 'claude' || account.provider === 'antigravity'
           ? 'Check authentication'
           : account.connected
             ? 'Stop provider'
             : 'Reconnect';
       connectionBtn.disabled =
-        account.provider === 'claude'
-          ? !currentState.claudeAccountManagementAvailable ||
-            account.claude?.authentication === 'inProgress'
-          : !providerAvailable(account.provider) ||
-            (!account.connected && account.authenticationMethod === 'native');
+        account.provider === 'antigravity'
+          ? account.antigravity?.authentication === 'inProgress'
+          : account.provider === 'claude'
+            ? !currentState.claudeAccountManagementAvailable ||
+              account.claude?.authentication === 'inProgress'
+            : !providerAvailable(account.provider) ||
+              (!account.connected && account.authenticationMethod === 'native');
       connectionBtn.addEventListener('click', () =>
         vscode.postMessage({
-          type: account.connected ? 'stopAccountProvider' : 'connectAccount',
+          type:
+            account.provider !== 'antigravity' && account.connected
+              ? 'stopAccountProvider'
+              : 'connectAccount',
           id: account.id,
         }),
       );
       actions.append(refreshBtn, renameBtn, reauthBtn, connectionBtn);
+      if (account.provider === 'antigravity') {
+        const pathButton = document.createElement('button');
+        pathButton.className = 'secondary';
+        pathButton.textContent = 'Set executable path';
+        pathButton.addEventListener('click', () =>
+          vscode.postMessage({ type: 'configureAntigravityExecutable' }),
+        );
+        actions.append(pathButton);
+      }
       if (account.authenticationMethod === 'native') {
         const logoutBtn = document.createElement('button');
         logoutBtn.className = 'secondary';
@@ -554,7 +602,10 @@
     const fromSelect = byId('delegation-fromAlias');
     const toSelect = byId('delegation-toAlias');
     const selectable = currentState.agents.filter(
-      (a) => a.status !== 'accountRemoved' && a.status !== 'accountUnsupported',
+      (a) =>
+        a.status !== 'accountRemoved' &&
+        a.status !== 'accountUnsupported' &&
+        a.provider !== 'antigravity',
     );
     const previousFrom = fromSelect.value;
     fromSelect.replaceChildren();

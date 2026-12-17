@@ -470,3 +470,207 @@ test('history titles retain full tooltips and compact native buttons preserve ac
     globalThis.document = previous;
   }
 });
+
+test('Gemini chat exposes only conversation execution and preserves other providers', () => {
+  const doc = testDocument();
+  const previous = globalThis.document;
+  globalThis.document = doc as unknown as Document;
+  let receive!: (event: unknown) => void;
+  try {
+    runInNewContext(source, {
+      document: doc,
+      window: {
+        addEventListener: (_name: string, handler: typeof receive) => {
+          receive = handler;
+        },
+      },
+      setInterval: () => 0,
+      OrpheusMarkdown: markdown,
+      acquireVsCodeApi: () => ({ getState: () => ({}), setState() {}, postMessage() {} }),
+    });
+    const state = {
+      sessionId: 's',
+      accounts: [],
+      agents: [
+        {
+          id: 'g',
+          alias: 'google',
+          provider: 'antigravity',
+          permissionMode: 'readOnly',
+          approvalPolicy: 'never',
+          networkAccess: false,
+          executionBlockedReason: undefined as string | undefined,
+        },
+      ],
+      antigravityAvailable: true,
+      history: [],
+      tasks: [],
+      pendingApprovals: [],
+      busy: false,
+      view: 'chat',
+      composerAgentAlias: 'google',
+    };
+    receive({ data: { type: 'state', state } });
+    assert.equal(doc.getElementById('agent-select').children[0].title, 'Gemini (Antigravity)');
+    for (const id of ['permissions', 'model', 'reasoning', 'compact-context'])
+      assert.equal(doc.getElementById(id).disabled, true);
+    assert.match(doc.getElementById('permission-label').textContent, /Conversation/);
+    state.agents[0].executionBlockedReason = 'Unverified permission configuration';
+    receive({ data: { type: 'state', state } });
+    assert.match(doc.getElementById('agent-select').textContent, /Unavailable/);
+    state.antigravityAvailable = false;
+    receive({ data: { type: 'state', state } });
+    assert.match(doc.getElementById('agent-select').textContent, /Unavailable/);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Gemini readiness changes refresh the composer without switching agents or losing the draft', () => {
+  const doc = testDocument();
+  const previous = globalThis.document;
+  globalThis.document = doc as unknown as Document;
+  const messages: Record<string, unknown>[] = [];
+  let receive!: (event: unknown) => void;
+  try {
+    runInNewContext(source, {
+      document: doc,
+      window: {
+        addEventListener: (_name: string, handler: typeof receive) => {
+          receive = handler;
+        },
+      },
+      setInterval: () => 0,
+      OrpheusMarkdown: markdown,
+      acquireVsCodeApi: () => ({
+        getState: () => ({ agent: 'gem', draft: 'My existing draft' }),
+        setState() {},
+        postMessage: (message: Record<string, unknown>) => messages.push(message),
+      }),
+    });
+    const state = {
+      sessionId: 'session',
+      accounts: [{ id: 'google', connected: false }],
+      agents: [
+        {
+          id: 'gem-agent',
+          alias: 'gem',
+          accountId: 'google',
+          provider: 'antigravity',
+          executionBlockedReason: 'Authentication has not been checked' as string | undefined,
+        },
+      ],
+      antigravityAvailable: false,
+      history: [],
+      tasks: [],
+      pendingApprovals: [],
+      busy: false,
+      view: 'chat',
+    };
+    const update = () =>
+      receive({ data: { type: 'state', state: JSON.parse(JSON.stringify(state)) } });
+    update();
+    assert.equal(doc.getElementById('agent-select').value, 'gem');
+    assert.equal(doc.getElementById('send').disabled, true);
+    assert.match(doc.getElementById('agent-status').textContent, /Unavailable/);
+    state.antigravityAvailable = true;
+    state.agents[0].executionBlockedReason = undefined;
+    update();
+    assert.equal(doc.getElementById('agent-select').value, 'gem');
+    assert.equal(doc.getElementById('send').disabled, false);
+    assert.match(doc.getElementById('agent-status').textContent, /Available/);
+    assert.equal(doc.getElementById('prompt').disabled, false);
+    assert.equal(doc.getElementById('prompt').value, 'My existing draft');
+    for (const id of ['permissions', 'model', 'reasoning', 'compact-context'])
+      assert.equal(doc.getElementById(id).disabled, true);
+    doc.getElementById('send').dispatch('click');
+    assert.equal(messages.at(-1)?.type, 'submitPrompt');
+    assert.equal(messages.at(-1)?.agentId, 'gem-agent');
+    assert.equal(messages.at(-1)?.text, 'My existing draft');
+    state.agents[0].executionBlockedReason = 'Unsupported permission configuration';
+    update();
+    assert.equal(doc.getElementById('send').disabled, true);
+    state.agents[0].executionBlockedReason = undefined;
+    update();
+    assert.equal(doc.getElementById('send').disabled, false);
+    state.antigravityAvailable = false;
+    update();
+    assert.equal(doc.getElementById('send').disabled, true);
+    assert.equal(
+      messages.filter((message) => message.type === 'composerAgentSelected').length,
+      1,
+      'readiness updates must not require another selection',
+    );
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Gemini capacity progress renders before response text and settles without duplicating activity', () => {
+  const previous = globalThis.document;
+  const ui = mountPresentation();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const activity = {
+      type: 'activity',
+      id: 'native-request',
+      kind: 'providerRequest',
+      title: 'Waiting for Gemini model capacity',
+      status: 'inProgress',
+      detail: 'Native runtime reported HTTP 503. Retry 1 waits 18s.',
+    };
+    const state = {
+      sessionId: 's',
+      accounts: [],
+      agents: [{ id: 'g', alias: 'gem', provider: 'antigravity' }],
+      antigravityAvailable: true,
+      history: [{ taskId: 'task', agentId: 'g', role: 'user', content: 'Question' }],
+      tasks: [
+        {
+          id: 'task',
+          agentId: 'g',
+          status: 'running',
+          partialResult: '',
+          startedAt: '2026-12-17T16:01:34Z',
+          responseParts: [activity],
+        },
+      ],
+      pendingApprovals: [],
+      view: 'chat',
+      busy: true,
+    };
+    ui.state(state);
+    const history = ui.doc.getElementById('history');
+    assert.match(history.textContent, /Waiting for Gemini model capacity/);
+    assert.match(history.textContent, /HTTP 503/);
+    state.tasks[0].status = 'completed';
+    state.tasks[0].responseParts = [
+      {
+        ...activity,
+        title: 'Gemini request completed',
+        status: 'completed',
+        detail: 'Native stop reason: end_turn.',
+      },
+    ];
+    ui.state({
+      ...state,
+      busy: false,
+      history: [
+        ...state.history,
+        {
+          taskId: 'task',
+          agentId: 'g',
+          role: 'assistant',
+          content: '',
+          responseParts: state.tasks[0].responseParts,
+          timestamp: '2026-12-17T16:05:13Z',
+        },
+      ],
+    });
+    assert.match(history.textContent, /Gemini request completed/);
+    assert.doesNotMatch(history.textContent, /Waiting for Gemini model capacity/);
+    assert.equal(descendants(history, (node) => node.className === 'execution-activity').length, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});

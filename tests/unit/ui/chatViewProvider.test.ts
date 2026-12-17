@@ -1690,3 +1690,48 @@ test('resuming with an interrupted task requires native confirmation before retr
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Gemini steering is rejected before connecting or mutating queued prompts', async () => {
+  const t = await setup(false);
+  try {
+    await t.accounts.create({
+      id: 'google',
+      label: 'Google',
+      provider: 'antigravity',
+      credentialHandle: { kind: 'native' },
+    });
+    await t.agents.create({
+      id: 'gem',
+      alias: 'gem',
+      accountId: 'google',
+      provider: 'antigravity',
+    });
+    await assert.rejects(
+      t.host.handleMessage({
+        type: 'submitPrompt',
+        mode: 'steer',
+        agentAlias: 'gem',
+        agentId: 'gem',
+        text: 'Keep my draft',
+      }),
+      /steering is not verified.*Queue a follow-up/,
+    );
+    await assert.rejects(
+      t.host.handleMessage({
+        type: 'queueAction',
+        action: 'steer',
+        sessionId: 'default',
+        agentId: 'gem',
+        ids: ['queued'],
+        taskId: 'active',
+        turnId: 'native',
+      }),
+      /steering is not verified.*Queue a follow-up/,
+    );
+    assert.equal(t.adapter.calls.length, 0);
+    assert.equal((await t.sessions.get('default'))?.tasks?.length ?? 0, 0);
+    assert.equal((await t.sessions.get('default'))?.history.length, 0);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});

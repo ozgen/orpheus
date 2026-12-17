@@ -1157,3 +1157,145 @@ test('directed batch grants require trusted, current user confirmation and expos
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Gemini Add account uses native management, supports multiple agents and rejects unsupported configuration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-gemini-management-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir)),
+      agents = new AgentStore(new FileStorage(dir), accounts);
+    const { AntigravityAdapterRegistry } =
+      await import('../../../src/providers/antigravity/antigravityAdapterRegistry.ts');
+    const calls: string[][] = [];
+    let logins = 0,
+      paths = 0;
+    const native = new AntigravityAdapterRegistry({
+      accounts,
+      runtimeRoot: dir,
+      selectExecutable: async () => process.execPath,
+      interactiveLogin: async () => {
+        logins++;
+      },
+      run: async (_exe, args) => {
+        calls.push(args);
+        const stdout =
+          args[0] === '--version'
+            ? '1.5.33'
+            : args[0] === 'login'
+              ? 'Signed in as fixture@example.invalid (Google OAuth).'
+              : args[0] === 'models'
+                ? 'gemini-4-hydrogen-high\tGemini 4 High'
+                : JSON.stringify({
+                    status: 'SUCCESS',
+                    command: {
+                      name: 'usage',
+                      data: {
+                        groups: [
+                          {
+                            name: 'Gemini Models',
+                            buckets: [
+                              {
+                                id: 'weekly',
+                                remaining_fraction: 0.75,
+                                reset_time: '2026-12-24T11:45:54Z',
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  });
+        return { code: 0, stdout, stderr: '' };
+      },
+    });
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, { window: { showWarningMessage: async (...args: unknown[]) => args.at(-1) } });
+    const unexpected = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Other provider or credential access');
+        },
+      },
+    );
+    const messages: ManagementHostMessage[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      antigravityAdapters: native,
+      codexAdapters: unexpected,
+      copilotAdapters: unexpected,
+      claudeAdapters: unexpected,
+      credentials: unexpected,
+      chooseProvider: async () => 'antigravity',
+      getDelegationContext: async () => ({ sessionId: 's', busy: false }),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      onChange: async () => {},
+      configureAntigravityExecutable: async () => {
+        paths++;
+      },
+      reauthenticateAntigravity: (id: string) => native.signIn(id),
+      disconnectAccount: async (id: string) => {
+        await native.shutdown(id);
+        await accounts.remove(id);
+      },
+      clearAgentThreadRefs: async () => {},
+    } as unknown as ManagementPanelDeps);
+    const host = provider as unknown as {
+      panel: unknown;
+      handleMessage(message: ManagementWebviewMessage): Promise<void>;
+    };
+    host.panel = {
+      webview: { postMessage: (message: ManagementHostMessage) => messages.push(message) },
+    };
+    await host.handleMessage({ type: 'createAccount' });
+    const account = (await accounts.list())[0];
+    assert.equal(account.provider, 'antigravity');
+    await assert.rejects(
+      host.handleMessage({ type: 'createAccount' }),
+      /one native Google account/,
+    );
+    for (const alias of ['first', 'second'])
+      await host.handleMessage({
+        type: 'createAgent',
+        agent: { alias, provider: 'antigravity', accountId: account.id },
+      });
+    await host.handleMessage({ type: 'loadModels', accountId: account.id });
+    const state = (messages.at(-1) as { state: ManagementRenderState }).state;
+    assert.equal(state.agents.length, 2);
+    assert.equal(state.agents[0].status, 'executionBlocked');
+    assert.equal(state.accounts[0].antigravity?.authentication, 'authenticated');
+    assert.equal(state.modelsByAccount[account.id][0].id, 'gemini-4-hydrogen-high');
+    await assert.rejects(
+      host.handleMessage({
+        type: 'createAgent',
+        agent: {
+          alias: 'unsafe',
+          provider: 'antigravity',
+          accountId: account.id,
+          permissionMode: 'workspaceWrite',
+        },
+      }),
+      /conversation-only/,
+    );
+    await assert.rejects(
+      host.handleMessage({
+        type: 'updateAgent',
+        agent: { ...(await agents.list())[0], networkAccess: true },
+      }),
+      /conversation-only/,
+    );
+    await host.handleMessage({ type: 'configureAntigravityExecutable' });
+    assert.equal(paths, 1);
+    await host.handleMessage({ type: 'reauthenticateAccount', id: account.id });
+    assert.equal(logins, 1);
+    await host.handleMessage({ type: 'disconnectAccount', id: account.id });
+    assert.equal((await accounts.list()).length, 0);
+    assert.ok(
+      calls.every((args) => ['--version', 'login', 'models', 'usage'].includes(args[0])),
+      'no native logout or ACP execution',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

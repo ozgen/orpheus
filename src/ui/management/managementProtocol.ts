@@ -1,3 +1,4 @@
+import type { AntigravityAccountStatus } from '../../providers/antigravity/antigravityAdapterRegistry.ts';
 import type { DelegationGrant } from '../../permissions/delegationAuthorization.ts';
 import type {
   ApprovalPolicy,
@@ -45,6 +46,7 @@ export interface AccountDetail {
   agentCount: number;
   authenticationMethod?: CodexAuthenticationMethod;
   claude?: ClaudeAccountStatus;
+  antigravity?: AntigravityAccountStatus;
   quota?: Omit<QuotaState, 'info'> & { info?: Omit<NonNullable<QuotaState['info']>, 'raw'> };
 }
 
@@ -115,6 +117,7 @@ export type ManagementWebviewMessage =
   | { type: 'duplicateAgent'; id: string }
   | { type: 'deleteAgent'; id: string }
   | { type: 'createAccount' }
+  | { type: 'configureAntigravityExecutable' }
   | { type: 'renameAccount'; id: string }
   | { type: 'reauthenticateAccount'; id: string }
   | { type: 'disconnectAccount'; id: string }

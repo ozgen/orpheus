@@ -32,6 +32,12 @@ import {
   AMBIENT_CREDENTIAL_ENV_VARS,
 } from './providers/claude/claudeRuntime.ts';
 import { ClaudeAdapter } from './providers/claude/claudeAdapter.ts';
+import { AntigravityAdapterRegistry } from './providers/antigravity/antigravityAdapterRegistry.ts';
+import {
+  ANTIGRAVITY_SETTINGS,
+  antigravityEnvironment,
+  resolveAntigravityExecutable,
+} from './providers/antigravity/antigravityRuntime.ts';
 import { performCopilotSignIn } from './providers/copilot/signInFlow.ts';
 import type { AdapterRegistry, ProviderAdapter } from './providers/provider.contract.ts';
 import { ChatViewProvider } from './ui/chatViewProvider.ts';
@@ -59,6 +65,9 @@ export function activate(context: vscode.ExtensionContext): void {
   accounts.beforeSecurityChange = async (accountId, reason) => {
     const release = await authorization.beginChange({ accountId }, reason);
     await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
+    if ((await accounts.get(accountId))?.provider === 'antigravity')
+      for (const agent of await agents.list())
+        if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
     return release;
   };
   sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
@@ -358,6 +367,113 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     log: (message) => output.appendLine(message),
   });
+  const antigravityAdapters = new AntigravityAdapterRegistry({
+    accounts,
+    log: (message) => output.appendLine(message),
+    runtimeRoot: vscode.Uri.joinPath(context.globalStorageUri, 'antigravity').fsPath,
+    checkAccess: () => {
+      if (!vscode.workspace.isTrusted)
+        throw new Error('Workspace trust is required for Gemini (Antigravity)');
+    },
+    onContext: (accountId, threadId, usage) => {
+      void (async () => {
+        for (const match of await resolveThreadIdentity(agents, sessions, accountId, threadId)) {
+          const agent = await agents.get(match.agentId);
+          if (agent)
+            await sessions.setContextUsage(match.sessionId, match.agentId, {
+              ...usage,
+              threadRef: threadId,
+              model: agent.model,
+            });
+        }
+        await chatViewProvider.refresh();
+      })().catch((error: Error) =>
+        output.appendLine(`Antigravity context update failed: ${error.message}`),
+      );
+    },
+    selectExecutable: () =>
+      resolveAntigravityExecutable(
+        vscode.workspace
+          .getConfiguration('orpheus')
+          .inspect<string>('antigravityExecutablePath')
+          ?.globalValue?.trim(),
+      ),
+    confirmBindingChange: async (previous, current) =>
+      (await vscode.window.showWarningMessage(
+        `Link Gemini (Antigravity) to ${current} instead of ${previous}? Existing Orpheus thread bindings and delegation grants will be invalidated.`,
+        { modal: true },
+        'Link native account',
+      )) === 'Link native account',
+    interactiveLogin: async (executable, signal) => {
+      if (!vscode.workspace.isTrusted)
+        throw new Error('Trust this workspace before native Google authentication');
+      if (
+        (await vscode.window.showWarningMessage(
+          'Open native Google authentication for Gemini (Antigravity)? It uses your normal OS account and credential store. Choose your personal Google plan; do not select API-key or Cloud project billing. Orpheus does not receive credentials or change saved settings.',
+          { modal: true },
+          'Open native Google authentication',
+        )) !== 'Open native Google authentication'
+      )
+        throw new Error('Native Google authentication was not confirmed');
+      signal.throwIfAborted();
+      if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
+      const terminal = vscode.window.createTerminal({
+        name: 'Orpheus: Gemini (Antigravity) authentication',
+        shellPath: executable,
+        shellArgs: ['--settings', JSON.stringify(ANTIGRAVITY_SETTINGS), 'login'],
+        strictEnv: true,
+        env: antigravityEnvironment(),
+      });
+      terminal.show();
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => {
+          terminal.dispose();
+          reject(new Error('Native Google authentication cancelled'));
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+      });
+      try {
+        const choice = await Promise.race([
+          vscode.window.showInformationMessage(
+            'Complete Google sign-in in the native terminal, then check authentication. Keep authorization codes in that terminal.',
+            'Check native sign-in',
+          ),
+          cancelled,
+        ]);
+        if (choice !== 'Check native sign-in')
+          throw new Error('Native Google authentication cancelled');
+      } finally {
+        signal.removeEventListener('abort', abort);
+        terminal.dispose();
+      }
+    },
+    onChange: () => {
+      void Promise.all([managementProvider?.refresh(), chatViewProvider?.refresh()]).catch(
+        (error: Error) =>
+          output.appendLine(`Antigravity account view refresh failed: ${error.message}`),
+      );
+    },
+  });
+  const configureAntigravityExecutable = async () => {
+    const value = await vscode.window.showInputBox({
+      prompt:
+        'Absolute path to the native Antigravity executable (agy or agy.exe). Leave empty for automatic detection.',
+      value:
+        vscode.workspace.getConfiguration('orpheus').inspect<string>('antigravityExecutablePath')
+          ?.globalValue ?? '',
+    });
+    if (value === undefined) return;
+    if (value.trim()) await resolveAntigravityExecutable(value.trim());
+    // The onDidChangeConfiguration handler below reacts to this update: it invalidates
+    // and re-checks each Antigravity account. Re-checking here too would race it and
+    // lose, leaving the account stuck unchecked (both sides call the registry
+    // concurrently for the same account).
+    await vscode.workspace
+      .getConfiguration('orpheus')
+      .update('antigravityExecutablePath', value.trim(), vscode.ConfigurationTarget.Global);
+  };
   const registryFor = (provider: ProviderId): AdapterRegistry => {
     switch (provider) {
       case 'codex':
@@ -366,6 +482,8 @@ export function activate(context: vscode.ExtensionContext): void {
         return copilotAdapters;
       case 'claude':
         return claudeAdapters;
+      case 'antigravity':
+        return antigravityAdapters;
       default:
         throw new Error(`Unsupported provider: ${String(provider)}`);
     }
@@ -377,6 +495,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (codexAdapters.isConnected(accountId)) return codexAdapters.resolve(accountId);
     if (copilotAdapters.isConnected(accountId)) return copilotAdapters.resolve(accountId);
     if (claudeAdapters.isConnected(accountId)) return claudeAdapters.resolve(accountId);
+    if (antigravityAdapters.isConnected(accountId)) return antigravityAdapters.resolve(accountId);
     throw new Error(`Account ${accountId} is not connected — call ensureConnected() first`);
   };
 
@@ -476,6 +595,7 @@ export function activate(context: vscode.ExtensionContext): void {
     () => managementProvider.refresh(),
     (message) => output.appendLine(message),
     () => claudeDevelopmentAvailable(claudeDevelopment),
+    antigravityAdapters,
   );
 
   const buildSignInDeps = () => ({
@@ -523,6 +643,11 @@ export function activate(context: vscode.ExtensionContext): void {
       [
         { label: 'ChatGPT (Codex)', provider: 'codex' as const },
         { label: 'GitHub (Copilot)', provider: 'copilot' as const },
+        {
+          label: 'Gemini (Antigravity)',
+          provider: 'antigravity' as const,
+          description: 'One native Google account; multiple agents. No Gemini API key.',
+        },
         ...(claudeDevelopment
           ? [
               {
@@ -605,6 +730,22 @@ export function activate(context: vscode.ExtensionContext): void {
     codexAdapters,
     copilotAdapters,
     claudeAdapters,
+    antigravityAdapters,
+    configureAntigravityExecutable,
+    reauthenticateAntigravity: async (accountId) => {
+      const release = await authorization.beginChange(
+        { accountId },
+        'Native Google authentication requested',
+      );
+      try {
+        await antigravityAdapters.shutdown(accountId);
+        for (const agent of await agents.list())
+          if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+        await antigravityAdapters.signIn(accountId);
+      } finally {
+        release();
+      }
+    },
     chooseProvider,
     signInCopilot,
     createClaudeAccount: (label) => createClaudeAccount({ accounts, claudeAdapters }, label),
@@ -662,6 +803,29 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   const authorizationSettings = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration('orpheus.antigravityExecutablePath')) {
+      void (async () => {
+        for (const account of await accounts.list()) {
+          if (account.provider !== 'antigravity') continue;
+          const release = await authorization.beginChange(
+            { accountId: account.id },
+            'Antigravity executable changed',
+          );
+          try {
+            await antigravityAdapters.shutdown(account.id);
+            for (const agent of await agents.list())
+              if (agent.accountId === account.id) await sessions.clearThreadRefsForAgent(agent.id);
+            await antigravityAdapters.refreshAccount(account.id, true);
+          } finally {
+            release();
+          }
+        }
+        await managementProvider.refresh();
+        await chatViewProvider.refresh();
+      })().catch((error: Error) =>
+        output.appendLine(`Antigravity executable change failed: ${error.message}`),
+      );
+    }
     if (
       event.affectsConfiguration('orpheus.delegationEnabled') &&
       !vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true)
@@ -689,6 +853,7 @@ export function activate(context: vscode.ExtensionContext): void {
         codexAdapters.disposeAll();
         copilotAdapters.disposeAll();
         claudeAdapters.disposeAll();
+        antigravityAdapters.disposeAll();
         chatViewProvider.rejectAllApprovals();
         output.dispose();
       },
@@ -724,6 +889,12 @@ export function activate(context: vscode.ExtensionContext): void {
       try {
         const provider = await chooseProvider();
         if (!provider) return;
+        if (provider === 'antigravity') {
+          await antigravityAdapters.createAccount('Gemini (Antigravity)');
+          await chatViewProvider.refresh();
+          await managementProvider.refresh();
+          return;
+        }
         if (provider === 'claude') {
           const account = await createClaudeAccount({ accounts, claudeAdapters }, 'Claude account');
           void vscode.window.showInformationMessage(

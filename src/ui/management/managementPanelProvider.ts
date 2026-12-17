@@ -1,3 +1,5 @@
+import type { AntigravityAdapterRegistry } from '../../providers/antigravity/antigravityAdapterRegistry.ts';
+import { assertAntigravityExecutionOptions } from '../../providers/antigravity/antigravityRuntime.ts';
 import { CLAUDE_UNAVAILABLE_REASON } from '../../providers/claude/claudeAdapterRegistry.ts';
 import type { ClaudeAccountStatus } from '../../providers/claude/claudeAdapterRegistry.ts';
 import type { DelegationAuthorization } from '../../permissions/delegationAuthorization.ts';
@@ -38,6 +40,9 @@ export interface ManagementPanelDeps {
     statusFor?(accountId: string): ClaudeAccountStatus;
     refreshAccount?(accountId: string): Promise<ClaudeAccountStatus>;
   };
+  antigravityAdapters?: AntigravityAdapterRegistry;
+  configureAntigravityExecutable?: () => Promise<void>;
+  reauthenticateAntigravity?: (accountId: string) => Promise<void>;
   buildSignInDeps: () => Omit<SignInFlowDeps, 'accounts' | 'credentials' | 'codexAdapters'>;
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
@@ -89,6 +94,9 @@ export class ManagementPanelProvider {
         return this.deps.copilotAdapters;
       case 'claude':
         return this.deps.claudeAdapters;
+      case 'antigravity':
+        if (!this.deps.antigravityAdapters) throw new Error('Gemini (Antigravity) is unavailable');
+        return this.deps.antigravityAdapters;
       default:
         throw new Error(`Unsupported provider: ${String(provider)}`);
     }
@@ -249,11 +257,15 @@ export class ManagementPanelProvider {
         return;
       }
       case 'createAgent':
+        if (message.agent.provider === 'antigravity')
+          assertAntigravityExecutionOptions(message.agent);
         await this.deps.agents.create({ ...message.agent, id: randomUUID() } as Agent);
         this.post({ type: 'agentSaved' });
         await this.afterChange();
         return;
       case 'updateAgent': {
+        if (message.agent.provider === 'antigravity')
+          assertAntigravityExecutionOptions(message.agent);
         const previous = await this.deps.agents.get(message.agent.id);
         await this.deps.agents.update(message.agent as Agent);
         if (previous && previous.accountId !== message.agent.accountId)
@@ -279,9 +291,20 @@ export class ManagementPanelProvider {
         await this.afterChange();
         return;
       }
+      case 'configureAntigravityExecutable':
+        await this.deps.configureAntigravityExecutable?.();
+        await this.afterChange();
+        return;
       case 'createAccount': {
         const provider = await this.deps.chooseProvider();
         if (!provider) return;
+        if (provider === 'antigravity') {
+          if (!this.deps.antigravityAdapters)
+            throw new Error('Gemini (Antigravity) is unavailable');
+          await this.deps.antigravityAdapters.createAccount('Gemini (Antigravity)');
+          await this.afterChange();
+          return;
+        }
         if (provider === 'copilot') {
           await this.deps.signInCopilot('GitHub Account');
           await this.afterChange();
@@ -329,6 +352,16 @@ export class ManagementPanelProvider {
       case 'reauthenticateAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) throw new Error('Unknown account');
+        if (account.provider === 'antigravity') {
+          if (!this.deps.reauthenticateAntigravity)
+            throw new Error('Native Google authentication is unavailable');
+          try {
+            await this.deps.reauthenticateAntigravity(message.id);
+          } finally {
+            await this.afterChange();
+          }
+          return;
+        }
         if (account.provider === 'claude') {
           if (!this.deps.reauthenticateClaude)
             throw new Error(
@@ -367,9 +400,11 @@ export class ManagementPanelProvider {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
         const choice = await vscode.window.showWarningMessage(
-          account.provider === 'claude'
-            ? `Remove "${account.label}" from Orpheus? Its agents will need another account. The native Claude authentication directory will be retained; this does not sign it out.`
-            : `Remove "${account.label}" and its saved sign-in? Its agents will need another account.`,
+          account.provider === 'antigravity'
+            ? `Remove "${account.label}" from Orpheus? Native Google authentication will be retained. Its agents will need another account.`
+            : account.provider === 'claude'
+              ? `Remove "${account.label}" from Orpheus? Its agents will need another account. The native Claude authentication directory will be retained; this does not sign it out.`
+              : `Remove "${account.label}" and its saved sign-in? Its agents will need another account.`,
           { modal: true },
           'Remove',
         );
@@ -388,7 +423,9 @@ export class ManagementPanelProvider {
       case 'connectAccount': {
         const account = await this.deps.accounts.get(message.id);
         if (!account) return;
-        if (account.provider === 'claude') {
+        if (account.provider === 'antigravity') {
+          await this.deps.antigravityAdapters?.refreshAccount(message.id, true);
+        } else if (account.provider === 'claude') {
           if (!this.deps.claudeAdapters.refreshAccount)
             throw new Error('Native Claude account checks are not configured');
           await this.deps.claudeAdapters.refreshAccount(message.id);
@@ -398,6 +435,10 @@ export class ManagementPanelProvider {
       }
       case 'logoutAccount': {
         const account = await this.deps.accounts.get(message.id);
+        if (account?.provider === 'antigravity')
+          throw new Error(
+            'Remove the Gemini (Antigravity) account from Orpheus without signing out the shared native Google account.',
+          );
         if (account?.provider === 'claude')
           throw new Error(
             'Claude accounts do not support this sign-out action; use Remove instead',
@@ -504,6 +545,7 @@ export class ManagementPanelProvider {
   private async duplicateAgent(id: string): Promise<void> {
     const source = await this.deps.agents.get(id);
     if (!source) return;
+    if (source.provider === 'antigravity') assertAntigravityExecutionOptions(source);
     let alias = `${source.alias}-copy`;
     const existing = await this.deps.agents.list();
     while (existing.some((a) => a.alias === alias)) alias = `${alias}-2`;
@@ -514,6 +556,15 @@ export class ManagementPanelProvider {
     try {
       const account = await this.deps.accounts.get(accountId);
       if (!account) throw new Error('Unknown account');
+      if (account.provider === 'antigravity') {
+        await this.deps.antigravityAdapters?.refreshAccount(accountId);
+        this.modelsByAccount.set(
+          accountId,
+          this.deps.antigravityAdapters?.modelsFor(accountId) ?? [],
+        );
+        await this.postState();
+        return;
+      }
       const adapter = await this.registryFor(account.provider).ensureConnected(accountId);
       this.modelsByAccount.set(
         accountId,
@@ -558,6 +609,10 @@ export class ManagementPanelProvider {
             account.provider === 'claude'
               ? this.deps.claudeAdapters.statusFor?.(account.id)
               : undefined,
+          antigravity:
+            account.provider === 'antigravity'
+              ? this.deps.antigravityAdapters?.statusFor(account.id)
+              : undefined,
           agentCount: agents.filter((a) => a.accountId === account.id).length,
           quota: { ...state, info },
         };
@@ -567,14 +622,17 @@ export class ManagementPanelProvider {
       const account = accounts.find((a) => a.id === agent.accountId);
       const status: AgentDetail['status'] = !account
         ? 'accountRemoved'
-        : account.provider === 'claude' &&
-            !this.deps.claudeAdapters.statusFor?.(account.id).inferenceReady
+        : account.provider === 'antigravity' &&
+            !this.deps.antigravityAdapters?.statusFor(account.id).inferenceReady
           ? 'executionBlocked'
-          : account.authenticationMethod === 'native'
-            ? 'accountUnsupported'
-            : this.registryFor(agent.provider).isConnected(agent.accountId)
-              ? 'active'
-              : 'accountDisconnected';
+          : account.provider === 'claude' &&
+              !this.deps.claudeAdapters.statusFor?.(account.id).inferenceReady
+            ? 'executionBlocked'
+            : account.authenticationMethod === 'native'
+              ? 'accountUnsupported'
+              : this.registryFor(agent.provider).isConnected(agent.accountId)
+                ? 'active'
+                : 'accountDisconnected';
       return {
         id: agent.id,
         alias: agent.alias,
@@ -592,14 +650,28 @@ export class ManagementPanelProvider {
         delegationAuthorization: agent.delegationAuthorization,
         status,
         blockingReason:
-          account?.provider === 'claude'
-            ? (this.deps.claudeAdapters.statusFor?.(account.id).inferenceReason ??
-              CLAUDE_UNAVAILABLE_REASON)
-            : undefined,
+          account?.provider === 'antigravity'
+            ? this.deps.antigravityAdapters?.statusFor(account.id).inferenceReason
+            : account?.provider === 'claude'
+              ? (this.deps.claudeAdapters.statusFor?.(account.id).inferenceReason ??
+                CLAUDE_UNAVAILABLE_REASON)
+              : undefined,
       };
     });
     const settingsValues = this.deps.readOrpheusSettings();
     const accountMechanisms = accounts.map((account) => {
+      if (account.provider === 'antigravity')
+        return {
+          accountId: account.id,
+          label: account.label,
+          provider: account.provider,
+          connected: this.deps.antigravityAdapters?.isConnected(account.id) ?? false,
+          configuredMechanism: 'unavailable' as const,
+          activeMechanism: 'notConnected' as const,
+          mcpFailureReason:
+            'Gemini (Antigravity) delegation is disabled until permission ceilings are verified.',
+          reconnectRequired: false,
+        };
       if (account.provider === 'claude')
         return {
           accountId: account.id,
@@ -656,7 +728,17 @@ export class ManagementPanelProvider {
       claudeAccountManagementAvailable: this.deps.claudeAccountManagementAvailable?.() === true,
       accounts: accountDetails,
       agents: agentDetails,
-      modelsByAccount: Object.fromEntries(this.modelsByAccount),
+      modelsByAccount: {
+        ...Object.fromEntries(this.modelsByAccount),
+        ...Object.fromEntries(
+          accounts
+            .filter((account) => account.provider === 'antigravity')
+            .map((account) => [
+              account.id,
+              this.deps.antigravityAdapters?.modelsFor(account.id) ?? [],
+            ]),
+        ),
+      },
       delegationContext: await this.deps.getDelegationContext(),
       settingsValues,
       accountMechanisms,

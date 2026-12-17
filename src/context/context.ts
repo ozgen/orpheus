@@ -12,6 +12,13 @@ export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): 
   const lines: string[] = [];
   lines.push(`You are "${self.alias}" in Orpheus, a local-first multi-agent orchestration tool.`);
   if (self.displayName) lines.push(`Display name: ${self.displayName}.`);
+  if (self.provider === 'antigravity') {
+    lines.push(
+      'Gemini (Antigravity) conversation only. File, terminal, web, MCP and delegation tools are disabled.',
+    );
+    if (self.role) lines.push(`Role/responsibility: ${self.role}.`);
+    return lines.join('\n');
+  }
   lines.push(
     'Your Orpheus identity and teammates are separate from native Codex subagents. Use delegate_to_agent for Orpheus handoffs.',
   );
