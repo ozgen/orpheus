@@ -29,7 +29,7 @@ import {
 import {
   resolveClaudeExecutable,
   readClaudeVersion,
-  AMBIENT_CREDENTIAL_ENV_VARS,
+  claudeEnvironment,
 } from './providers/claude/claudeRuntime.ts';
 import { ClaudeAdapter } from './providers/claude/claudeAdapter.ts';
 import { AntigravityAdapterRegistry } from './providers/antigravity/antigravityAdapterRegistry.ts';
@@ -266,13 +266,8 @@ export function activate(context: vscode.ExtensionContext): void {
         shellPath: handle.executable,
         shellArgs: ['auth', 'login'],
         cwd: handle.configDirectory,
-        // Terminal env merges with the inherited process env by default (no strictEnv), unlike
-        // the isolated spawn launcher; null out the same ambient credential vars explicitly so
-        // native sign-in isn't contaminated by a host-environment API key or billing backend.
-        env: {
-          CLAUDE_CONFIG_DIR: handle.configDirectory,
-          ...Object.fromEntries(AMBIENT_CREDENTIAL_ENV_VARS.map((key) => [key, null])),
-        },
+        strictEnv: true,
+        env: claudeEnvironment(handle.configDirectory),
       });
       terminal.show();
       let abort!: () => void;

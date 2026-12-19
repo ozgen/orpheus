@@ -2,6 +2,141 @@
 
 This file is the handoff point for any agent or developer picking up this work without prior conversation context. Updated after every significant milestone.
 
+## F5 development restored; global ownership removed — 2026-12-20
+
+Compared the working tree with `e39e8cb`. Restored its activation and provider
+lifecycle paths, removing global ownership acquisition, inactive UI, storage/secret
+fences, lifecycle wrappers and ownership-bound shutdown. The production bundle no
+longer imports the experimental ownership/process-cleanup modules. Kept Codex,
+Claude and Copilot credential filtering, strict native Claude terminal environment,
+the Add account label, diagnostic tests and feasibility findings.
+
+Obsolete `execution-ownership` records are ignored, not removed or unlocked. No
+conversations, accounts, credentials or agent configurations were deleted. No OS
+restart or lock cleanup is required to activate the restored development build.
+The retained ownership modules/tests are diagnostics, not active safeguards.
+
+Verification: installed VS Code 1.150.0 on macOS, one disposable profile, three
+sequential development-host start/stop cycles and three real window reloads. All
+six activations exercised Chat, Accounts Management and New Chat; previous fixture
+conversations survived. An unfinished legacy marker did not block activation.
+This used the installed application's extension-development launch mode, not a
+literal automated F5 keypress. No provider authentication/inference or existing
+user-profile changes occurred. Offline suite: 537 passed, 3 existing skips.
+Compile, typecheck, lint, formatting and diff checks passed.
+
+**Unresolved:** startup recovery can interrupt another host's tasks; concurrent
+conversation writes/queue claims and global account/agent/grant updates are not
+cross-process safe. Revocation and repository-writer protection remain local;
+shared native runtime state is not coordinated across windows. These are known
+risks, not solved by removing the rejected gate. Use a single development host for
+the verification workflow; no global inactive-window restriction is enforced.
+
+Further coordination research, architectural implementation and P1 are stopped.
+Earlier ownership/coordination entries below are historical and do not describe
+current activation behavior. No dependencies, migration, commit or push.
+
+## Coordination feasibility spike — 2026-12-19
+
+The [comparison and spike report](docs/coordination-feasibility-spike.md) evaluates
+P0 reservations, native OS locks, transient loopback exclusion and local transactional
+storage. Eight isolated two-process tests passed on macOS. Existing P0 conversation
+fencing was reused; real orchestration with fake adapters preserved two concurrent
+agents per conversation in each host. No provider authentication/inference occurred.
+
+Recommended candidate: scoped P0 execution reservations plus a short, kernel-held
+socket mutex for metadata read/update/replace. This is not a transaction engine or
+production approval. Stable endpoint agreement, Windows/Ubuntu exclusion, actual
+extension-host compatibility and cross-host SecretStorage/revocation proof remain
+open. SQLite was evaluated from documentation only; no database, dependency,
+service, migration or production integration was introduced. Full correction and
+P1 remain unapproved. The production global activation gate remains unchanged.
+
+## Conversation ownership correction proposed — 2026-12-19
+
+The owner rejected extension-wide inactive windows. The current implementation
+still uses that global policy; it has not been removed. The [correction plan](docs/conversation-ownership-correction-plan.md)
+proposes conversation writer/executor leases with read-only foreign viewing,
+shared metadata/auth transactions, durable revocation barriers and acknowledgements,
+cross-host repository reservations and native runtime-state leases. P0 generation,
+crash, credential and verified-cleanup safeguards are retained.
+
+Multiple windows must remain active. Shared native runtime concurrency is a
+separate verification boundary; the plan makes the initial runtime-busy tradeoff
+explicit. Recoverable short metadata/admission gates are a prerequisite spike,
+not a capability of the existing lifetime lock. No implementation or P1 work began.
+Documentation-only checks are reported with the plan; existing uncommitted source
+and documentation changes remain intact.
+
+## P0 review: graceful provider cleanup and reload corrected — 2026-12-19
+
+Root cause: the irreversible ownership flag conflated executable selection and
+short-lived native checks/login with unverified long-lived runtime cleanup. Normal
+account management could therefore require an OS restart despite completed work.
+Deactivation also launched disposal without awaiting it.
+
+Ownership now tracks admitted operations, stops new work, cancels pending auth/tasks,
+awaits native terminal closure and registry/adapter/MCP shutdown, then drains writes.
+Successful status/quota/login, failed initialization without residual resources and
+verified runtime shutdown permit same-boot reload. Cleanup failures remain sticky;
+crash recovery, stale-generation fencing and contention protection are unchanged.
+Adapter cleanup remains reachable after disconnection. Existing Antigravity process
+cleanup is reused for Codex/Claude POSIX groups and Windows tree termination; SDK
+Copilot shutdown is awaited. Windows exited-parent cleanup remains fail-closed when
+its descendant tree cannot be established. No general process supervisor was added.
+
+Regression: 537 passed, 3 existing skips in the complete offline suite. After the
+final shutdown-order correction, 93 focused provider/activation/ownership tests passed.
+Composition-root fixture tests prove graceful reacquisition after Claude login/status
+and Gemini login/status/quota checks. Real F5 reloads, native authenticated inference,
+OS reboot and Windows/Ubuntu live acceptance remain unverified in this review.
+See [revised P0 F5 acceptance](docs/public-preview-p0.md). P1 remains deferred.
+
+The earlier blanket OS-restart limitation below is historical and superseded.
+
+## Public preview P0 ownership and credential filtering: 2026-12-19
+
+Implemented the approved single-owner boundary before recovery, stores, providers
+and refresh callbacks. Inactive hosts show an explanation and register no provider
+or state services. File/secret mutations are fenced at shutdown and pending writes
+drain before a clean release. Append-only ownership generations use native boot
+identity; no PID, heartbeat or timeout grants takeover.
+
+The owner approved conservative crash recovery after OS restart. Existing provider
+APIs do not prove descendant cleanup. Once a runtime may have started, ownership
+therefore remains reserved even after ordinary deactivation; native status/login
+checks can trigger this rule. Reloading after that point requires an OS restart.
+This cost is deliberate, visible and must not be described as automatic cleanup.
+See [P0 results and F5 scenarios](docs/public-preview-p0.md).
+
+Codex, Claude and Copilot now remove mixed-case ambient credentials and directory
+overrides. Windows environments keep one key per case-insensitive name. Copilot
+login and inference share the same provider-local filter. Claude native login uses
+strict terminal environment inheritance. Existing permissions/billing gates remain.
+
+P0 diagnostics were replaced by positive ownership, inactive activation, queue,
+history, revocation and environment regressions. The P1 tool-name diagnostic remains.
+Full offline regression: 531 passed, 3 skipped. All nine ownership regressions
+passed after the final graceful process-release case was added. Compile, typecheck,
+lint, changed-file formatting and diff checks passed. Actual reboot and Windows/Ubuntu
+native acceptance remain open. P1 instructions, discovery, CI, packaging and provider
+capability changes were not started. No dependency change, commit, stash, reset or push.
+
+## Public preview stabilization investigation: 2026-12-19
+
+The [stabilization plan](docs/public-preview-stabilization-plan.md) records eight
+isolated defect reproductions, provider/package acceptance gates, a proposed
+three-OS CI matrix and documentation/Node metadata corrections. The first blocker
+is cross-host ownership: recovery, session mutations, queue claims, grant writes
+and repository writer reservations do not coordinate across extension hosts.
+
+Recommended for review: one active host per shared storage for the preview;
+metadata visibility needs a separate decision before broader discovery. No
+production code or active workflow changed. The diagnostic probes assert current
+defects, not acceptance. Offline regressions: 518 passed, 3 skipped; compile,
+typecheck and lint passed. Existing feasibility-document formatting warning remains.
+Windows/Ubuntu, packaging and native live acceptance remain open. No commit.
+
 ## README and MCP discovery documentation clarified: 2026-12-17
 
 Updated the README with Gemini (Antigravity)'s implemented scope and verification limits, native authentication ownership, MCP transport settings and current `list_teammates` filtering. Enabling MCP does not expose every configured agent or authorize handoffs; no agent recreation is required. Broader authorized discovery with availability/exclusion reasons remains proposed, not implemented. The [F5 report](docs/antigravity-f5-diagnostics.md) also records misleading agent/authentication and collaboration labels as separate unresolved UI issues.

@@ -471,3 +471,27 @@ test('an external security change detected at use cannot reactivate a grant afte
     await rm(s.dir, { recursive: true, force: true });
   }
 });
+
+test('single-owner concurrent grant updates retain revocation and cancel admitted work', async () => {
+  const s = await setup();
+  try {
+    await s.auth.grant('s', 'a', ['b'], 'session', false);
+    const admission = await s.auth.acquire(
+      's',
+      'a',
+      'b',
+      async () => false,
+      new AbortController().signal,
+    );
+    await Promise.all([
+      s.auth.revoke(admission.grantId!),
+      s.auth.grant('s', 'a', ['c'], 'session', false),
+    ]);
+    assert.equal(admission.signal.aborted, true);
+    assert.equal(await s.auth.decision('s', 'a', 'b'), 'ask');
+    assert.equal(await s.auth.decision('s', 'a', 'c'), 'allow');
+    admission.release();
+  } finally {
+    await rm(s.dir, { recursive: true, force: true });
+  }
+});

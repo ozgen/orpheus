@@ -3,15 +3,27 @@ import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-// Env vars the CLI itself checks for an ambient token (see copilotAdapter.ts) — stripped
-// here too so sign-in always produces a fresh credential in the given isolated home,
-// never silently reusing one found in the host environment.
+// Shared by native device login and SDK inference; account paths are applied afterward.
 const AMBIENT_TOKEN_ENV_VARS = [
   'COPILOT_GITHUB_TOKEN',
   'GH_TOKEN',
   'GITHUB_TOKEN',
   'GITHUB_COPILOT_TOKEN',
 ];
+
+export function copilotEnvironment(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(source).sort()) {
+    const name = key.toUpperCase();
+    if (AMBIENT_TOKEN_ENV_VARS.includes(name) || name === 'COPILOT_HOME') continue;
+    const target = platform === 'win32' ? name : key;
+    if (!(target in env)) env[target] = source[key];
+  }
+  return env;
+}
 
 function moduleRequire(): NodeRequire {
   if (typeof require === 'function') return require;
@@ -39,8 +51,7 @@ export async function performCopilotDeviceLogin(
   signal?: AbortSignal,
 ): Promise<CopilotSignInResult> {
   signal?.throwIfAborted();
-  const env: Record<string, string | undefined> = { ...process.env, COPILOT_HOME: copilotHome };
-  for (const key of AMBIENT_TOKEN_ENV_VARS) delete env[key];
+  const env = { ...copilotEnvironment(), COPILOT_HOME: copilotHome };
   const child = spawn(process.execPath, [resolveCopilotCliLoaderPath(), 'login', '--device-code'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -65,7 +76,7 @@ export async function performCopilotDeviceLogin(
   try {
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.on('error', reject);
-      child.on('exit', (code) => resolve(code));
+      child.on('close', (code) => resolve(code));
     });
     signal?.throwIfAborted();
     if (exitCode !== 0 || !username) {

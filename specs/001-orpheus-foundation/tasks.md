@@ -287,3 +287,19 @@ Within Phase 2: T010 to T012 (storage, accounts, agents) have no cross-dependenc
 ## Implementation Strategy
 
 MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its own checkpoint: consistent with `spec.md`'s requirement that each story be independently testable and independently demoable. The entire MVP (US1 to US3) is Codex-only; the Phase 2 preview above starts only after this MVP ships.
+
+## Public preview P0 stabilization — approved 2026-12-19
+
+Status: superseded on 2026-12-20. The global ownership integration was selectively
+reverted to restore development activation. The entries below are historical;
+credential-filter improvements remain. Multi-window concurrency is unresolved.
+See [DEVELOPMENT](../../DEVELOPMENT.md) for current behavior. No coordination
+implementation or P1 work is authorized in the restoration task.
+
+- [x] Enforce one active host before recovery/provider/state initialization; inactive UI only.
+- [x] Fence persistent writes, await in-flight writes and use append-only clean release.
+- [x] Block crash/uncertain-descendant takeover for the same boot, independent of PID/timeouts.
+- [x] Correct Codex/Claude/Copilot credential environments, including strict Claude terminal inheritance.
+- [x] Add positive ownership, queue/history, revocation, inactive activation and environment regressions.
+- [ ] Complete [P0 F5 acceptance](../../docs/public-preview-p0.md), including real reboot and Windows/Ubuntu native checks.
+- [ ] Review P0 results before P1. Discovery visibility design remains deferred.

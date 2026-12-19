@@ -129,3 +129,29 @@ Codex and Copilot share Orpheus discovery, consent, delegation tasks and recover
 ### Configurable delegation authorization — implemented, live acceptance open
 
 FR-007 now uses explicit directed grants instead of participation-based automatic approval. The approved scope, invalidation rules and revocation behavior are in `plan.md`; automated and open F5 checks are recorded in `DEVELOPMENT.md`. Discovery, delegation consent and native execution permissions remain separate. Existing provider/security limitations remain enforced. No workflow engine, collaboration plans or automatic agent selection are included.
+
+### Public preview execution ownership — approved 2026-12-19
+
+Status: superseded on 2026-12-20. The global ownership integration was selectively
+reverted to restore development activation. The entries below are historical;
+credential-filter improvements remain. Multi-window concurrency is unresolved.
+See [DEVELOPMENT](../../DEVELOPMENT.md) for current behavior. No coordination
+implementation or P1 work is authorized in the restoration task.
+
+One extension host owns each shared global-storage directory. Ownership must precede
+recovery, provider initialization and state mutation. Other windows show inactivity
+without initializing providers or modifying sessions, queues, accounts or grants.
+Shutdown fences stale callbacks and drains admitted persistence operations before
+clean release. No PID, heartbeat or timeout authorizes takeover. Crash or uncertain
+provider-descendant cleanup blocks reuse until a verified OS restart. Native runtime
+checks can retain ownership under this conservative policy. Simultaneous active
+windows and cross-profile/remote-host coordination remain outside the preview scope.
+
+### P0 graceful cleanup clarification — 2026-12-19
+
+Routine native status/quota/login and verified provider shutdown release ownership
+without an OS restart. Deactivation cancels/drains admitted operations and awaits
+terminal, adapter and MCP cleanup before clean release. Only an unexpected host
+crash or genuinely uncertain/rejected cleanup retains the boot-epoch reservation.
+The previous unconditional runtime-start rule is superseded; no timeout/PID-based
+recovery, credential or delegation relaxation is introduced.

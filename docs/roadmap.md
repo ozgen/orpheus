@@ -1,5 +1,10 @@
 # Implementation Roadmap
 
+Historical discovery roadmap. Provider and feature status below predates the current
+four-provider milestone. Use [DEVELOPMENT](../DEVELOPMENT.md) for implemented scope
+and the [public preview stabilization plan](public-preview-stabilization-plan.md)
+for proposed next work. This page will be reconciled after plan review.
+
 Prioritized, derived from `docs/technical-feasibility.md` and `specs/001-orpheus-foundation/spec.md`. Nothing here is scheduled against dates: priority order only. No implementation begins until the user reviews this discovery phase.
 
 ## Phase 0: Proof of Concept (see `docs/poc-plan.md`)

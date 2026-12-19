@@ -318,7 +318,7 @@ test('Settings menu targets the existing Management settings tab and preserves o
         'Settings',
         'Configure Agent',
         'Delegate Task',
-        'Sign in with ChatGPT',
+        'Add account',
         'Disconnect Account',
       ],
     );

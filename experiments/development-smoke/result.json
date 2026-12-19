@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-20",
+  "platform": "macOS arm64",
+  "vscode": "1.150.0",
+  "profile": "disposable; existing profile untouched",
+  "sequentialHostCycles": 3,
+  "windowReloads": 3,
+  "successfulActivations": 6,
+  "sessionCounts": [2, 3, 4, 5, 6, 7],
+  "lastHostDeactivationConfirmed": true,
+  "legacyOwnershipMarkerIgnored": true,
+  "providerAuthentication": false,
+  "providerInference": false
+}

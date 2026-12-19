@@ -1663,7 +1663,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         { label: 'Settings', command: 'orpheus.manageAgents', args: ['settings'] },
         { label: 'Configure Agent', command: 'orpheus.configureAgent' },
         { label: 'Delegate Task', command: 'orpheus.delegateTask' },
-        { label: 'Sign in with ChatGPT', command: 'orpheus.signIn' },
+        { label: 'Add account', command: 'orpheus.signIn' },
         { label: 'Disconnect Account', command: 'orpheus.disconnectAccount' },
       ],
       { placeHolder: 'Orpheus settings' },

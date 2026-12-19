@@ -23,6 +23,8 @@ test('prepared runtime code is guarded and does not bundle Claude Code or the SD
   assert.ok(inputs.some((name) => name.endsWith('/claude/claudeAccess.ts')));
   assert.ok(!inputs.some((name) => name.includes('@anthropic-ai')));
   assert.ok(inputs.some((name) => name.includes('@agentclientprotocol/sdk')));
+  assert.ok(!inputs.some((name) => name.endsWith('/storage/executionOwnership.ts')));
+  assert.ok(!inputs.some((name) => name.endsWith('/providers/processCleanup.ts')));
 });
 
 test('bundled composition root registers sidebar and commands without connecting a provider', async () => {
@@ -112,6 +114,7 @@ test('bundled composition root registers sidebar and commands without connecting
           signInErrors.push(message);
         },
         createTerminal: (options: {
+          strictEnv: boolean;
           shellPath: string;
           shellArgs: string[];
           cwd: string;
@@ -121,13 +124,15 @@ test('bundled composition root registers sidebar and commands without connecting
           assert.equal(options.shellPath, executable);
           assert.deepEqual(Array.from(options.shellArgs), ['auth', 'login']);
           assert.equal(options.cwd, options.env.CLAUDE_CONFIG_DIR);
-          for (const key of AMBIENT_CREDENTIAL_ENV_VARS) assert.equal(options.env[key], null);
-          return {
+          assert.equal(options.strictEnv, true);
+          for (const key of AMBIENT_CREDENTIAL_ENV_VARS) assert.equal(options.env[key], undefined);
+          const terminal = {
             show: () => {},
             dispose: () => {
               terminalDisposed = true;
             },
           };
+          return terminal;
         },
         createWebviewPanel: () => {
           panelsCreated++;
@@ -238,6 +243,7 @@ test('bundled composition root registers sidebar and commands without connecting
   assert.equal(lastState()!.agents[0].status, 'accountRemoved');
   assert.deepEqual(signInErrors, []);
   for (const item of subscriptions) item.dispose();
+  await deactivate();
+
   await rm(runtimeDirectory, { recursive: true, force: true });
-  deactivate();
 });

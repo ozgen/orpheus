@@ -165,12 +165,13 @@ else process.exit(4);
               assert.equal(options.env.HOME, dir);
               assert.equal(JSON.parse(options.shellArgs[1]).useG1Credits, false);
               assert.equal(options.shellArgs[2], 'login');
-              return {
+              const terminal = {
                 show() {},
                 dispose() {
                   terminalDisposed = true;
                 },
               };
+              return terminal;
             },
           },
         },
@@ -256,9 +257,10 @@ else process.exit(4);
         !(await readFile(calls, 'utf8')).includes('"acp"'),
         'eligibility tests must not start inference',
       );
+      await deactivate?.();
     } finally {
       for (const subscription of subscriptions) subscription.dispose();
-      deactivate?.();
+      await deactivate?.();
       if (oldHome === undefined) delete process.env.HOME;
       else process.env.HOME = oldHome;
       if (oldProfile === undefined) delete process.env.USERPROFILE;

@@ -100,9 +100,18 @@ export const AMBIENT_CREDENTIAL_ENV_VARS = [
   'ANTHROPIC_IDENTITY_TOKEN_FILE',
 ];
 
-export function claudeEnvironment(configDirectory: string): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of AMBIENT_CREDENTIAL_ENV_VARS) delete env[key];
+export function claudeEnvironment(
+  configDirectory: string,
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(source).sort()) {
+    const name = key.toUpperCase();
+    if (AMBIENT_CREDENTIAL_ENV_VARS.includes(name) || name === 'CLAUDE_CONFIG_DIR') continue;
+    const target = platform === 'win32' ? name : key;
+    if (!(target in env)) env[target] = source[key];
+  }
   env.CLAUDE_CONFIG_DIR = configDirectory;
   return env;
 }

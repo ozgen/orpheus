@@ -60,6 +60,8 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 ## Install and run (development preview)
 
+The global ownership activation gate has been removed. Multi-window persistence, recovery, authorization revocation and repository-write coordination remain unresolved; current verification uses one development host. See [DEVELOPMENT.md](DEVELOPMENT.md) for restored F5 behavior and known risks. Provider-specific restrictions below remain in force.
+
 Not yet published to the Marketplace; run from source. Requires VS Code **1.106+** and Node **22.6+**.
 
 1. `npm ci`, then press **F5** ("Run Orpheus Extension").

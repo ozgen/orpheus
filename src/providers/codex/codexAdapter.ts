@@ -27,6 +27,20 @@ import type {
   NativeCodexIdentity,
 } from '../../accounts/accounts.types.ts';
 
+export function codexEnvironment(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(source).sort()) {
+    const name = key.toUpperCase();
+    if (/^(CODEX_|OPENAI_|CHATGPT_|AZURE_OPENAI_)/.test(name) || name === 'ACCESS_TOKEN') continue;
+    const target = platform === 'win32' ? name : key;
+    if (!(target in env)) env[target] = source[key];
+  }
+  return env;
+}
+
 export interface CodexAccountHandle {
   accessToken?: string;
   codexHome?: string;
@@ -213,11 +227,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.protectedPaths = handle.protectedPaths ?? (this.native ? [codexHome!] : []);
     const { command, args } = this.resolveProcessSpec();
     const client = new JsonRpcClient();
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (/^(CODEX_|OPENAI_|CHATGPT_|AZURE_OPENAI_)/.test(key) || key === 'ACCESS_TOKEN')
-        delete env[key];
-    }
+    const env = codexEnvironment();
     if (codexHome) env.CODEX_HOME = codexHome;
     if (!this.native) env.ACCESS_TOKEN = accessToken;
     this.workingDirectory =

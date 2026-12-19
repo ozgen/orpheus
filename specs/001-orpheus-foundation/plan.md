@@ -254,3 +254,37 @@ Regression coverage: `SessionStore.cancelPlan` invalid-transition/stale-revision
 ## Experimental Claude CLI adapter — approved offline scope (2026-12-17)
 
 The original [offline plan](claude-adapter-plan.md) was completed with fake CLI tests and explicit provider routing. The subsequent approved [native preparation](../../docs/claude-native-f5.md) reuses that adapter with guarded real subprocess launch, executable/version detection, a user-level custom path, native terminal authentication, independent account directories and the existing per-session MCP bridge. Production includes Orpheus's own adapter code, never the proprietary runtime or Anthropic SDK. Authentication and prompt launches remain blocked by an unset source-controlled authorization reference, regardless of development mode or settings. Version-only diagnostics can run before clearance. Native mode requires confirmation on each turn and advertises no filesystem/network confinement; restrictive ceilings and workspace-free execution remain refused. No API-key route or enablement setting is added. See T135–T145 and DEVELOPMENT.md; all native F5 acceptance remains open.
+
+## Public preview P0 ownership amendment — approved 2026-12-19
+
+Status: superseded on 2026-12-20. The global ownership integration was selectively
+reverted to restore development activation. The entries below are historical;
+credential-filter improvements remain. Multi-window concurrency is unresolved.
+See [DEVELOPMENT](../../DEVELOPMENT.md) for current behavior. No coordination
+implementation or P1 work is authorized in the restoration task.
+
+The original single-window scope is now enforced per shared global-storage
+folder. Acquisition precedes recovery, state services and provider initialization.
+Inactive windows expose only an explanation. Atomic append-only reservations use
+native boot identity and a clean-release marker; no PID or timeout permits takeover.
+Shutdown fences late writes and drains admitted persistence operations. Existing
+single-owner session/grant serialization, admission and writer checks remain.
+
+The owner explicitly approved crash recovery only after a verified OS restart.
+Provider descendant cleanup is not proved by existing shutdown APIs, so any
+possibly started runtime withholds clean release. Native checks/login can trigger
+this conservative rule. See [P0 acceptance](../../docs/public-preview-p0.md).
+
+Credential environment corrections are provider-local. Preserve native auth,
+explicit account paths, billing safeguards, permission intersections and lazy
+connection. Discovery visibility, transport instructions, CI and package work
+remain outside this milestone; P1 requires review of P0 results first.
+
+### P0 graceful cleanup clarification — 2026-12-19
+
+Routine native status/quota/login and verified provider shutdown release ownership
+without an OS restart. Deactivation cancels/drains admitted operations and awaits
+terminal, adapter and MCP cleanup before clean release. Only an unexpected host
+crash or genuinely uncertain/rejected cleanup retains the boot-epoch reservation.
+The previous unconditional runtime-start rule is superseded; no timeout/PID-based
+recovery, credential or delegation relaxation is introduced.

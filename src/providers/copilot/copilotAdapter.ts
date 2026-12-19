@@ -1,3 +1,4 @@
+import { copilotEnvironment } from './copilotAuth.ts';
 import { randomUUID } from 'node:crypto';
 import type { MCPServerConfig } from '@microsoft/copilot-sdk';
 import { CopilotClient, RuntimeConnection } from '@microsoft/copilot-sdk';
@@ -38,16 +39,6 @@ interface TurnStream {
   wake?: () => void;
   done: boolean;
 }
-
-// Env vars the Copilot CLI itself checks for an ambient token, in precedence order.
-// Stripped on every spawn so a connected account can only ever use its own isolated
-// COPILOT_HOME credentials, never one inherited from the host environment.
-const AMBIENT_TOKEN_ENV_VARS = [
-  'COPILOT_GITHUB_TOKEN',
-  'GH_TOKEN',
-  'GITHUB_TOKEN',
-  'GITHUB_COPILOT_TOKEN',
-];
 
 // permissions.onRequest is an approval gate only — it is not an OS-level sandbox.
 // Unlike Codex's read-only/workspace-write/danger-full-access sandbox tiers, a Copilot
@@ -112,8 +103,7 @@ export class CopilotAdapter implements ProviderAdapter {
   async connect(accountHandle: unknown): Promise<void> {
     const { copilotHome } = accountHandle as CopilotAccountHandle;
     if (!copilotHome) throw new Error('An isolated Copilot runtime home is required');
-    const env: Record<string, string | undefined> = { ...process.env };
-    for (const key of AMBIENT_TOKEN_ENV_VARS) delete env[key];
+    const env = copilotEnvironment();
     this.client = new CopilotClient({
       mode: 'coding-agent',
       runtime: RuntimeConnection.forSpawnedStdio({ baseDirectory: copilotHome, env }),
