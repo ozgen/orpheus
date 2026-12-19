@@ -398,6 +398,26 @@
     parent.appendChild(group);
   }
 
+  // Claude/Antigravity distinguish unsupported/unavailable/unauthenticated/disconnected.
+  function accountStatusLabel(account) {
+    if (account.provider === 'claude') {
+      if (!currentState.claudeAvailable) return 'Unsupported';
+      const status = account.claude;
+      if (status?.runtime === 'unavailable') return 'Temporarily unavailable';
+      if (status?.authentication && !['authenticated', 'unchecked'].includes(status.authentication))
+        return 'Unauthenticated';
+      return account.connected ? 'Connected' : 'Disconnected';
+    }
+    if (account.provider === 'antigravity') {
+      const status = account.antigravity;
+      if (status?.runtime === 'unavailable') return 'Temporarily unavailable';
+      if (status?.authentication && !['authenticated', 'unchecked'].includes(status.authentication))
+        return 'Unauthenticated';
+      return account.connected ? 'Connected' : 'Disconnected';
+    }
+    return account.connected ? 'Connected' : 'Disconnected';
+  }
+
   function renderAccountsList() {
     const list = byId('accounts-list');
     list.replaceChildren();
@@ -413,7 +433,7 @@
       title.textContent = account.label;
       const subtitle = document.createElement('span');
       subtitle.className = 'subtitle';
-      subtitle.textContent = `${account.provider === 'claude' || account.provider === 'antigravity' ? 'Account configured' : account.connected ? 'Connected' : 'Disconnected'} · ${account.agentCount} agent(s)`;
+      subtitle.textContent = `${accountStatusLabel(account)} · ${account.agentCount} agent(s)`;
       subtitle.textContent +=
         account.provider === 'antigravity'
           ? ' · Gemini (Antigravity)'

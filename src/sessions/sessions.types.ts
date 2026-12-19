@@ -42,7 +42,7 @@ export interface Session {
   plans?: CollaborationPlan[];
 }
 
-// Structural/informational only: no execution path reads dependsOn or the assignee yet.
+// dependsOn and the assignee drive startPlanExecution's dispatch order and delegation target.
 export interface PlanTask {
   id: string; // local to the plan, e.g. "t1"; referenced by other tasks' dependsOn
   description: string;

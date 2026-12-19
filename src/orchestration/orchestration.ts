@@ -26,6 +26,7 @@ import {
   buildAgentIntroduction,
   buildPlanTaskPrompt,
   buildTaskRelevantSummary,
+  type DelegationTool,
   type TeammateInfo,
 } from '../context/context.ts';
 import { type PermissionDecision } from '../permissions/permissions.ts';
@@ -94,6 +95,9 @@ export interface ExecutionHooks {
   conversationDirectory?: (sessionId: string) => Promise<string>;
   // Disables delegation only; omission leaves delegation enabled.
   delegationEnabled?: () => boolean;
+  // Codex-only; real per-account readiness, not just the configured setting. Omission
+  // means its dynamic-tool mechanism, not MCP.
+  mcpDelegationActive?: (agent: Agent) => boolean;
   // Lazy-connects without prepare()'s unrelated workspace/permission setup.
   ensureConnected?: (agent: Agent) => Promise<ProviderAdapter>;
 }
@@ -315,6 +319,19 @@ export class Orchestration {
     return active?.task.threadRef
       ? this.getAdapter(active.agent.accountId).activeTurnId?.(active.task.threadRef)
       : undefined;
+  }
+
+  // Claude/Copilot only ever get the MCP tool; Codex depends on the active mechanism.
+  private delegationToolFor(agent: Agent): DelegationTool | undefined {
+    switch (agent.provider) {
+      case 'codex':
+        return this.hooks.mcpDelegationActive?.(agent) ? 'delegate_task' : 'delegate_to_agent';
+      case 'claude':
+      case 'copilot':
+        return 'delegate_task';
+      default:
+        return undefined;
+    }
   }
 
   // Session and account checks can only narrow the receiving agent's authorization.
@@ -1088,7 +1105,7 @@ export class Orchestration {
         this.eligibleTeammates(sessionId, agent.alias, await this.listAvailableTeammates(agent.id)),
         controller.signal,
       );
-      const introduction = buildAgentIntroduction(agent, teammates);
+      const introduction = buildAgentIntroduction(agent, teammates, this.delegationToolFor(agent));
       const instructions = existingThreadRef
         ? agent.instructions
         : agent.instructions

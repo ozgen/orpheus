@@ -7,8 +7,15 @@ export interface TeammateInfo {
   role?: string;
 }
 
+// undefined means no delegation mechanism is active for this connection.
+export type DelegationTool = 'delegate_to_agent' | 'delegate_task';
+
 // Injected once per thread to avoid repeating the introduction on every turn.
-export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): string {
+export function buildAgentIntroduction(
+  self: Agent,
+  teammates: TeammateInfo[],
+  delegationTool?: DelegationTool,
+): string {
   const lines: string[] = [];
   lines.push(`You are "${self.alias}" in Orpheus, a local-first multi-agent orchestration tool.`);
   if (self.displayName) lines.push(`Display name: ${self.displayName}.`);
@@ -20,13 +27,20 @@ export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): 
     return lines.join('\n');
   }
   lines.push(
-    'Your Orpheus identity and teammates are separate from native Codex subagents. Use delegate_to_agent for Orpheus handoffs.',
+    self.provider === 'codex'
+      ? 'Your Orpheus identity and teammates are separate from native Codex subagents.'
+      : 'Your Orpheus identity and teammates are managed by Orpheus, not this provider.',
+  );
+  lines.push(
+    delegationTool
+      ? `Use ${delegationTool} for Orpheus handoffs.`
+      : 'Delegation to Orpheus teammates is not available on this connection right now.',
   );
   if (teammates.length === 0)
     lines.push('No authorized Orpheus teammates are currently available.');
   if (self.role) lines.push(`Role/responsibility: ${self.role}.`);
 
-  const roster = buildTeammatesRoster(teammates);
+  const roster = buildTeammatesRoster(teammates, delegationTool);
   if (roster) {
     lines.push('');
     lines.push(roster);
@@ -35,7 +49,10 @@ export function buildAgentIntroduction(self: Agent, teammates: TeammateInfo[]): 
   return lines.join('\n');
 }
 
-export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
+export function buildTeammatesRoster(
+  teammates: TeammateInfo[],
+  delegationTool?: DelegationTool,
+): string {
   if (teammates.length === 0) return '';
   const lines: string[] = ['Other agents configured and available in Orpheus right now:'];
   for (const teammate of teammates) {
@@ -44,7 +61,9 @@ export function buildTeammatesRoster(teammates: TeammateInfo[]): string {
   }
   lines.push('');
   lines.push(
-    "You can hand off a task to one of them yourself by calling the delegate_to_agent tool with their alias and a concise task description. Orpheus routes an approved delegation as a real handoff to that agent's own independent conversation — it is not you pretending to be them.",
+    delegationTool
+      ? `You can hand off a task to one of them yourself by calling the ${delegationTool} tool with their alias and a concise task description. Orpheus routes an approved delegation as a real handoff to that agent's own independent conversation — it is not you pretending to be them.`
+      : 'Delegation to them is not available on this connection right now; treat this roster as context only.',
   );
   return lines.join('\n');
 }

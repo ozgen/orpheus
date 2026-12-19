@@ -250,12 +250,7 @@ export class CopilotAdapter implements ProviderAdapter {
     }
     const mcp = this.mcpSessions.get(sessionId);
     const systemMessage = options?.instructions
-      ? {
-          mode: 'append' as const,
-          content:
-            options.instructions +
-            '\nUse Orpheus list_teammates and delegate_task for teammate collaboration.',
-        }
+      ? { mode: 'append' as const, content: options.instructions }
       : undefined;
     let session = sessionId ? this.sessions.get(sessionId) : undefined;
     if (threadRef) {

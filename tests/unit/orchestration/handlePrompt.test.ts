@@ -313,6 +313,70 @@ test('configured execution timeout preserves partial text and marks the task tim
   }
 });
 
+test('Codex instructions name delegate_to_agent by default and delegate_task once MCP is actually ready for that account', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    const dynamicOrchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+    );
+    for await (const _event of dynamicOrchestration.handlePrompt('session-1', 'cox', 'hi')) {
+      /* drain */
+    }
+    assert.match(adapter.calls[0].options?.teammatesContext ?? '', /delegate_to_agent/);
+
+    await sessions.create('session-2');
+    const mcpOrchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      undefined,
+      {
+        // Real per-account readiness, e.g. CodexAdapterRegistry.mcpReadyFor — not the raw setting.
+        mcpDelegationActive: (agent) => agent.accountId === 'acc-1',
+      },
+    );
+    for await (const _event of mcpOrchestration.handlePrompt('session-2', 'cox', 'hi')) {
+      /* drain */
+    }
+    const lastCall = adapter.calls.at(-1);
+    assert.match(lastCall?.options?.teammatesContext ?? '', /delegate_task/);
+    assert.doesNotMatch(lastCall?.options?.teammatesContext ?? '', /delegate_to_agent/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex instructions fall back to delegate_to_agent when MCP is configured but not actually ready for this connection', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    // Mirrors a reconnect-required/MCP-startup-failure case: the setting intends MCP,
+    // but this account's live connection never reported mcpReady.
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      undefined,
+      {
+        mcpDelegationActive: () => false,
+      },
+    );
+    for await (const _event of orchestration.handlePrompt('session-1', 'cox', 'hi')) {
+      /* drain */
+    }
+    assert.match(adapter.calls[0].options?.teammatesContext ?? '', /delegate_to_agent/);
+    assert.doesNotMatch(adapter.calls[0].options?.teammatesContext ?? '', /delegate_task/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('existing threads receive current identity and clear a removed team roster', async () => {
   const { dir, agents, sessions } = await setup();
   try {

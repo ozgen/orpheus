@@ -560,6 +560,7 @@ export function activate(context: vscode.ExtensionContext): void {
       },
       delegationEnabled: () =>
         vscode.workspace.getConfiguration('orpheus').get<boolean>('delegationEnabled', true),
+      mcpDelegationActive: (agent) => codexAdapters.mcpReadyFor(agent.accountId),
       ensureConnected: (agent) => registryFor(agent.provider).ensureConnected(agent.accountId),
     },
     // Attempt a lazy connection; an uncached adapter does not mean the provider is unavailable.

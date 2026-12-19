@@ -377,6 +377,12 @@ test('propose_plan is read/write (never readOnly) and get_plan is read-only', ()
   assert.equal(get?.annotations.readOnlyHint, true);
 });
 
+test('propose_plan never claims the calling agent must delegate_task each approved task by hand', () => {
+  const propose = ORPHEUS_MCP_TOOLS.find((t) => t.name === 'propose_plan');
+  assert.doesNotMatch(propose?.description ?? '', /each task is still delegated individually/);
+  assert.match(propose?.description ?? '', /delegates each task automatically/);
+});
+
 test('propose_plan persists a plan scoped to the caller session and returns its id', async () => {
   const { dir, deps } = await setup();
   try {

@@ -63,6 +63,109 @@ test('Claude management and authentication are independent from inference readin
   assert.equal((created.agent as { networkAccess?: boolean }).networkAccess, undefined);
 });
 
+test('Claude account status label distinguishes unsupported, unauthenticated, unavailable and disconnected', () => {
+  const base = {
+    agents: [],
+    modelsByAccount: {},
+    claudeAvailable: true,
+    accounts: [
+      {
+        id: 'c',
+        provider: 'claude',
+        label: 'Offline',
+        connected: false,
+        agentCount: 0,
+        claude: {
+          runtime: 'available',
+          authentication: 'authenticated',
+          inferenceReady: true,
+        },
+      },
+    ],
+  };
+  const ui = mount();
+
+  ui.send({ ...base, claudeAvailable: false });
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Unsupported · 0 agent/);
+
+  ui.send({
+    ...base,
+    accounts: [
+      { ...base.accounts[0], claude: { ...base.accounts[0].claude, authentication: 'required' } },
+    ],
+  });
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Unauthenticated · 0 agent/);
+
+  ui.send({
+    ...base,
+    accounts: [
+      { ...base.accounts[0], claude: { ...base.accounts[0].claude, runtime: 'unavailable' } },
+    ],
+  });
+  assert.match(
+    ui.doc.getElementById('accounts-list').textContent,
+    /Temporarily unavailable · 0 agent/,
+  );
+
+  ui.send(base);
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Disconnected · 0 agent/);
+
+  ui.send({ ...base, accounts: [{ ...base.accounts[0], connected: true }] });
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Connected · 0 agent/);
+});
+
+test('Antigravity account status label distinguishes unauthenticated and unavailable from disconnected', () => {
+  const base = {
+    agents: [],
+    modelsByAccount: {},
+    accounts: [
+      {
+        id: 'g',
+        provider: 'antigravity',
+        label: 'Google',
+        connected: false,
+        agentCount: 0,
+        antigravity: {
+          runtime: 'available',
+          authentication: 'authenticated',
+          inferenceReady: true,
+          singleAccountExplanation: 'One native Google account supports multiple agents.',
+          models: [],
+        },
+      },
+    ],
+  };
+  const ui = mount();
+
+  ui.send({
+    ...base,
+    accounts: [
+      {
+        ...base.accounts[0],
+        antigravity: { ...base.accounts[0].antigravity, authentication: 'required' },
+      },
+    ],
+  });
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Unauthenticated · 0 agent/);
+
+  ui.send({
+    ...base,
+    accounts: [
+      {
+        ...base.accounts[0],
+        antigravity: { ...base.accounts[0].antigravity, runtime: 'unavailable' },
+      },
+    ],
+  });
+  assert.match(
+    ui.doc.getElementById('accounts-list').textContent,
+    /Temporarily unavailable · 0 agent/,
+  );
+
+  ui.send(base);
+  assert.match(ui.doc.getElementById('accounts-list').textContent, /Disconnected · 0 agent/);
+});
+
 function mount() {
   const doc = testDocument();
   doc.body.dataset.initialSection = 'accounts';

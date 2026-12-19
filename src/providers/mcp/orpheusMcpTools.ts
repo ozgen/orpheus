@@ -44,7 +44,7 @@ export const ORPHEUS_MCP_TOOLS = [
   {
     name: 'propose_plan',
     description:
-      'Propose a structured, multi-task collaboration plan for a complex objective, for the user to review, edit, approve or reject in the chat view. Use list_teammates first for valid aliases. Approving does not start execution or grant delegation authorization: each task is still delegated individually afterward with delegate_task. For a single simple task, call delegate_task directly instead.',
+      'Propose a structured, multi-task collaboration plan for a complex objective, for the user to review, edit, approve or reject in the chat view. Use list_teammates first for valid aliases. Approving does not start execution or grant delegation authorization: the user starts execution explicitly from the chat view, which then delegates each task automatically in dependency order. For a single simple task, call delegate_task directly instead.',
     inputSchema: {
       type: 'object',
       properties: {

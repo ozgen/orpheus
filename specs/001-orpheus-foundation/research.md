@@ -1092,8 +1092,13 @@ are not advertised as independent cross-process transaction services.
 
 The original investigation reproduced eight observations without authentication or inference.
 P0 observations are now positive regressions under `tests/unit/storage`,
-`tests/unit/extension` and `tests/unit/permissions`. Only the deferred P1 tool-name
-diagnostic remains in:
+`tests/unit/extension` and `tests/unit/permissions`. The two P1 findings ("Generated tool
+names disagree", "Approved-plan description is stale") are fixed per `tasks.md` T154/T155,
+with regression coverage in `context.test.ts`, `handlePrompt.test.ts` and
+`orpheusMcpTools.test.ts`. `crossWindow.probe.mjs`'s "CONFIRMED: MCP introduction names an
+unregistered handoff tool" diagnostic below is now superseded by that fix (its no-argument
+`buildAgentIntroduction` call no longer names a tool at all, so it no longer confirms
+anything and should not be relied on):
 
 ```sh
 node --experimental-strip-types --test experiments/public-preview/crossWindow.probe.mjs

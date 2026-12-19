@@ -40,6 +40,34 @@ test('buildTaskRelevantSummary contains the task and an attribution, nothing els
   assert.match(summary, /Review the auth changes/);
 });
 
+test('Claude/Copilot instructions reference delegate_task (MCP), never delegate_to_agent', () => {
+  const text = buildAgentIntroduction(
+    { ...coder, provider: 'claude' },
+    [{ alias: 'reviewer' }],
+    'delegate_task',
+  );
+  assert.match(text, /delegate_task/);
+  assert.doesNotMatch(text, /delegate_to_agent/);
+});
+
+test('Codex instructions reference delegate_to_agent when dynamic tools are active', () => {
+  const text = buildAgentIntroduction(coder, [{ alias: 'reviewer' }], 'delegate_to_agent');
+  assert.match(text, /delegate_to_agent/);
+  assert.doesNotMatch(text, /delegate_task/);
+});
+
+test('Codex instructions reference delegate_task when MCP delegation is active instead', () => {
+  const text = buildAgentIntroduction(coder, [{ alias: 'reviewer' }], 'delegate_task');
+  assert.match(text, /delegate_task/);
+  assert.doesNotMatch(text, /delegate_to_agent/);
+});
+
+test('No delegation tool is advertised when neither mechanism is active', () => {
+  const text = buildAgentIntroduction(coder, [{ alias: 'reviewer' }], undefined);
+  assert.doesNotMatch(text, /delegate_to_agent|delegate_task/);
+  assert.match(text, /not available/);
+});
+
 test('Gemini introduction does not advertise unavailable delegation tools or a teammate roster', () => {
   const text = buildAgentIntroduction({ ...coder, provider: 'antigravity' }, [
     { alias: 'reviewer' },
