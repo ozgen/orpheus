@@ -1,5 +1,7 @@
 # Tasks: Orpheus Foundation
 
+Current authority: the existing four-provider implementation and documented capability restrictions remain in force. Global extension-host exclusion was rejected and reverted. Multi-window coordination is unresolved; proposals and spikes do not authorize implementation. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
+
 Written by hand in GitHub Spec Kit's tasks-template shape. Task ID format: `[ID] [P?] [Story] Description`, where `[P]` = parallelizable (different files, no dependency) and `[Story]` = `US1`/`US2`/`US3` for traceability to `spec.md`. Tests are included because `spec.md`'s acceptance scenarios amount to an explicit test request (Spec Kit's own rule: tests are optional unless the spec requests them: these scenarios do).
 
 Implementation is approved and underway. Checkboxes below reflect true completion state, updated as work lands; see `DEVELOPMENT.md` for the current narrative status.
@@ -105,7 +107,7 @@ implementation below; historical milestone prose does not close live checks.
 
 ## Phase 2 (post-MVP) preview: not scheduled in this task file
 
-- `providers/claude`: **native CLI execution enabled in the development host**, per the approved [Claude adapter plan](claude-adapter-plan.md), amended FR-008 and the resolved T139/T148 gates (see [native guide](../../docs/claude-native-f5.md)). The production registry requires development-host status plus an authenticated, available runtime; outside that it still blocks execution/authentication. No API-key implementation or bundled runtime.
+- `providers/claude`: **native CLI execution enabled in the development host**, per the approved [Claude adapter plan](research.md#claude-adapter-plan), amended FR-008 and the resolved T139/T148 gates (see [native guide](research.md#claude-native-f5)). The production registry requires development-host status plus an authenticated, available runtime; outside that it still blocks execution/authentication. No API-key implementation or bundled runtime.
 - `providers/copilot`: **Phase 1 implemented** (2026-12-16, see T104-T107 below): chat execution, account management, model/reasoning discovery, quota. Steering, `requestCompaction`, and cross-provider delegation remain deferred (T108 live acceptance still open).
 
 ## Phase 6: Polish & Cross-Cutting
@@ -265,9 +267,9 @@ T135–T138 record the completed offline stage. T140–T143 extend it with appro
 - [x] T141 Wire development-only Accounts/Agents/chat and the existing per-session MCP bridge behind the compliance gate. Prepare explicit native-mode confirmation for every turn, including resume/delegation. Refuse restricted ceilings and workspace-free execution; retain consent, identity binding and writer reservations. Disable unsupported capabilities.
 - [x] T142 Fix executable diagnostics: host PATH plus standard native locations, user-level custom path, symlink retention, clear missing/access errors and fail-closed version verification before connection. Add a version-only F5 command. Installed runtime detected and version 2.1.351 verified; no authentication/inference or reinstall.
 - [x] T143 Complete regression suite: 476 passed, 3 existing skips, 479 total, including the final serial run after a stalled parallel repeat. Typecheck, lint, formatting, compilation and diff checks passed. Verify fake subprocess/status behavior, native consent/denial/cancellation, custom-path isolation and policy preservation. No live subscription acceptance was performed.
-- [ ] T144 Complete post-clearance F5 acceptance 1–6 in [the native guide](../../docs/claude-native-f5.md): account enrollment/native Pro/Max sign-in, agent creation, streamed prompt, consent denial, cancel/resume and persistence across reload. Verify native cancellation behavior and authentication isolation limits.
+- [ ] T144 Complete post-clearance F5 acceptance 1–6 in [the native guide](research.md#claude-native-f5): account enrollment/native Pro/Max sign-in, agent creation, streamed prompt, consent denial, cancel/resume and persistence across reload. Verify native cancellation behavior and authentication isolation limits.
 - [ ] T145 Complete post-clearance F5 MCP acceptance: teammate discovery, authorized cross-provider delegation, revoked/denied grants, restricted ceiling refusal, host-bound identity and cleanup. No implementation or existing third-party tool establishes provider authorization.
-- [x] T146 Review official Platform OAuth, public-client identity, registration/review, WIF/linked billing, token lifecycle, API streaming/tools/MCP and legal restrictions. Prepare the [independent authentication assessment and plan](../../docs/claude-platform-oauth-feasibility.md). Documentation only; native gate unchanged.
+- [x] T146 Review official Platform OAuth, public-client identity, registration/review, WIF/linked billing, token lifecycle, API streaming/tools/MCP and legal restrictions. Prepare the [independent authentication assessment and plan](research.md#claude-platform-oauth-feasibility). Documentation only; native gate unchanged.
 - [ ] T147 **Deferred by owner:** all Platform OAuth implementation, including identity-only sign-in and app registration. Assessment accepted; preserve research for a future inference-capable proposal. Keep it independent from native CLI. No backend, linked billing or account-method refactor is active work.
 - [x] T148 Native credential precedence resolved; expiration fallback is a residual, live-only risk. Ambient host-environment precedence (`ANTHROPIC_API_KEY`/Bedrock-Vertex-Foundry/etc.) is closed by stripping `AMBIENT_CREDENTIAL_ENV_VARS` on every spawn and the native sign-in terminal. What's left — whether an expired subscription login falls back to a different saved credential inside the same `CLAUDE_CONFIG_DIR` — can only be observed live; `ensureConnected`'s existing authMethod-drift refusal already fails closed if it's ever seen. No credential extraction, disabled authentication method or automatic paid-API fallback was added. Inference readiness now derives from runtime + authentication + development-host state (T139 resolved); proceed to T144–T145 for live execution/delegation acceptance.
 - [x] T149 Fix functional F5 account management: persist Claude records without inference connection; validate runtime/version; isolate directories; enable native auth/status, rename, reauthentication, removal and agent configuration independently. Expose runtime/authentication/inference/delegation states and specific errors. Preserve prompt/delegation gates. Regression suite: 479 passed, 3 existing skips, 482 total; static/build checks passed.
@@ -288,18 +290,13 @@ Within Phase 2: T010 to T012 (storage, accounts, agents) have no cross-dependenc
 
 MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its own checkpoint: consistent with `spec.md`'s requirement that each story be independently testable and independently demoable. The entire MVP (US1 to US3) is Codex-only; the Phase 2 preview above starts only after this MVP ships.
 
-## Public preview P0 stabilization — approved 2026-12-19
+## Current stabilization and verification
 
-Status: superseded on 2026-12-20. The global ownership integration was selectively
-reverted to restore development activation. The entries below are historical;
-credential-filter improvements remain. Multi-window concurrency is unresolved.
-See [DEVELOPMENT](../../DEVELOPMENT.md) for current behavior. No coordination
-implementation or P1 work is authorized in the restoration task.
+- [x] Restore committed F5 activation/lifecycle behavior; retain credential filtering and Add account wording.
+- [x] Verify three sequential macOS development-host cycles with three actual reloads using a disposable profile; retain previous fixture conversations.
+- [ ] Complete existing authenticated-provider and UI acceptance items above; fixture success does not close them.
+- [ ] Complete Windows/Ubuntu native acceptance, packaging restrictions and runtime/Node compatibility checks.
+- [ ] Implement Node 24 three-platform CI only when implementation is authorized.
+- [ ] Obtain separate approval before conversation coordination implementation or P1 work. The global ownership implementation tasks are superseded, not remaining requirements.
 
-- [x] Enforce one active host before recovery/provider/state initialization; inactive UI only.
-- [x] Fence persistent writes, await in-flight writes and use append-only clean release.
-- [x] Block crash/uncertain-descendant takeover for the same boot, independent of PID/timeouts.
-- [x] Correct Codex/Claude/Copilot credential environments, including strict Claude terminal inheritance.
-- [x] Add positive ownership, queue/history, revocation, inactive activation and environment regressions.
-- [ ] Complete [P0 F5 acceptance](../../docs/public-preview-p0.md), including real reboot and Windows/Ubuntu native checks.
-- [ ] Review P0 results before P1. Discovery visibility design remains deferred.
+Coordination feasibility results are preserved in [research](research.md). No database, dependency, service or persistence migration has been authorized by a spike.

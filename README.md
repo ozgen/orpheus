@@ -25,7 +25,7 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 | Anthropic Claude     | Implemented (native CLI, dev host only)                                   |
 | Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat)               |
 
-Each account uses its provider's supported authentication flow. Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](docs/claude-native-f5.md) and the [Antigravity integration scope](docs/antigravity-integration-plan.md).
+Each account uses its provider's supported authentication flow. Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](specs/001-orpheus-foundation/research.md#claude-native-f5) and the [Antigravity integration scope](specs/001-orpheus-foundation/research.md#antigravity-integration-plan).
 
 Gemini initially supports one native Google account with multiple independent agents and ACP sessions. Configure `orpheus.antigravityExecutablePath` if automatic detection cannot find `agy`/`agy.exe`. The verified profile uses CLI **1.5.32** and native **Starter Quota** on macOS. Windows/Ubuntu live verification remains outstanding. File, terminal, web, MCP and delegation tools, model tuning, steering and compaction remain disabled for this profile. Native capacity retries appear as progress activity. Existing Google authentication is retained when an Orpheus account is removed.
 
@@ -50,7 +50,7 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 **You do not need to recreate agents or repeat tool calls.** Existing agent records are reused. The current tool omits blocked candidates and does not return availability or exclusion fields. Generated teammate context now uses the same eligibility check as MCP.
 
-**Planned, not implemented:** separate authorized discovery of configured peers, with cached availability and delegation-blocking reasons. Visibility must not grant execution, and unauthorized agent information must remain undisclosed. The [F5 diagnostic report](docs/antigravity-f5-diagnostics.md) records the current filters, directional examples and proposed discovery boundary.
+**Planned, not implemented:** separate authorized discovery of configured peers, with cached availability and delegation-blocking reasons. Visibility must not grant execution, and unauthorized agent information must remain undisclosed. The [F5 diagnostic report](specs/001-orpheus-foundation/research.md#antigravity-f5-diagnostics) records the current filters, directional examples and proposed discovery boundary.
 
 ## Current limitations
 

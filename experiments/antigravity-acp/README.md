@@ -3,7 +3,7 @@
 Separate experiment for one native Google account and independent ACP sessions.
 This experiment preceded the authorized production integration. Its process-only
 ACP safeguards were insufficient; use the restricted production profile for chat.
-Results and remaining checks: [PoC report](../../docs/antigravity-acp-poc.md).
+Results and remaining checks: [PoC report](../../specs/001-orpheus-foundation/research.md#antigravity-acp-poc).
 
 Targets macOS, Windows and Ubuntu with Node 22.6+ and the user's original
 `agy`/`agy.exe` binary. Windows/Ubuntu live verification is outstanding. Install the
@@ -91,7 +91,7 @@ workspace data is isolated; deleting it does not delete native session history.
 Do not claim independent account isolation from workspace/process separation.
 
 Portability plan, platform evidence, pending live checks and separate existing
-provider findings: [Antigravity portability](../../docs/antigravity-portability.md).
+provider findings: [Antigravity portability](../../specs/001-orpheus-foundation/research.md#antigravity-portability).
 Run the experiment's local regression tests with:
 
 ```sh

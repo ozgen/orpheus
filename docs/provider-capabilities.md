@@ -1,10 +1,12 @@
 # Provider Capabilities Matrix
 
-**Claude reassessment (2026-12-16):** Read [Claude Code third-provider feasibility](claude-code-feasibility.md) before relying on §3, §4a's Claude conclusion, or the cross-cutting Anthropic flags below. Those findings predate consideration of the current original-runtime hosting conditions. The report distinguishes that path from the remaining SDK restriction and corrects the quota-event finding. Approved [native CLI preparation](claude-native-f5.md) reuses the offline adapter; authentication/subscription execution remain blocked. Version-only detection verified installed 2.1.351, while execution tests still use fake runtimes. Native mode requires per-turn confirmation, claims no filesystem/network confinement and refuses restricted ceilings. Claude is not yet a functional provider.
+Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Global extension-host exclusion is rejected and absent from activation. Multi-window state, revocation and repository-write coordination remain unresolved. Provider authentication, permission and billing boundaries are unchanged.
+
+**Claude reassessment (2026-12-16):** Read [Claude Code third-provider feasibility](../specs/001-orpheus-foundation/research.md#claude-code-feasibility) before relying on §3, §4a's Claude conclusion, or the cross-cutting Anthropic flags below. Those findings predate consideration of the current original-runtime hosting conditions. The report distinguishes that path from the remaining SDK restriction and corrects the quota-event finding. Approved [native CLI preparation](../specs/001-orpheus-foundation/research.md#claude-native-f5) reuses the offline adapter; authentication/subscription execution remain blocked. Version-only detection verified installed 2.1.351, while execution tests still use fake runtimes. Native mode requires per-turn confirmation, claims no filesystem/network confinement and refuses restricted ceilings. Claude is not yet a functional provider.
 
 Research method: documentation review only (official docs, official source repos, official changelogs). No installs, no CLI execution, no hands-on verification were performed in this phase; see `docs/technical-feasibility.md` §"What docs-only research cannot tell us" for what that implies.
 
-**Official Platform OAuth (2026-12-17):** [Assessment and design](claude-platform-oauth-feasibility.md) accepted; implementation deferred, including identity-only sign-in. A public desktop client can offer identity-only sign-in without a backend; this does not authorize inference or consume subscription allowances. Linked API billing requires a separate confidential-client arrangement and eligible API organizations. Its terms require authorization to power Claude Code. This qualifies earlier blanket statements about third-party login. Native CLI is the active track; the two potential methods remain independent, with no automatic paid API fallback. No OAuth implementation or infrastructure is approved.
+**Official Platform OAuth (2026-12-17):** [Assessment and design](../specs/001-orpheus-foundation/research.md#claude-platform-oauth-feasibility) accepted; implementation deferred, including identity-only sign-in. A public desktop client can offer identity-only sign-in without a backend; this does not authorize inference or consume subscription allowances. Linked API billing requires a separate confidential-client arrangement and eligible API organizations. Its terms require authorization to power Claude Code. This qualifies earlier blanket statements about third-party login. Native CLI is the active track; the two potential methods remain independent, with no automatic paid API fallback. No OAuth implementation or infrastructure is approved.
 
 Tags used throughout: **[D]** Documented by an official source (cited). **[U]** Unsupported (the official source states or clearly implies absence. **[A]** Assumption / Unresolved) no authoritative source found either way; treated as unknown, never as a working feature.
 
@@ -167,7 +169,7 @@ Not part of the original 20-dimension product-capability matrix (it's a scaffold
 
 ## 6. Google Antigravity (CLI + ACP)
 
-Candidate fourth provider; full feasibility writeup in [`docs/antigravity-feasibility.md`](antigravity-feasibility.md). Research method: documentation review only (`antigravity.google/docs/cli/acp/`, `/docs/ide/extensions/acp/`, `/docs/cli/reference/`, `/docs/faq/`, `/terms/`, `/docs/cli/commands/usage`). No install, no CLI execution, no hands-on verification.
+Candidate fourth provider; full feasibility writeup in [`docs/antigravity-feasibility.md`](../specs/001-orpheus-foundation/research.md#antigravity-feasibility). Research method: documentation review only (`antigravity.google/docs/cli/acp/`, `/docs/ide/extensions/acp/`, `/docs/cli/reference/`, `/docs/faq/`, `/terms/`, `/docs/cli/commands/usage`). No install, no CLI execution, no hands-on verification.
 
 **Headline, documented, and the opposite asymmetry from Claude (§3 above):** Antigravity's Terms explicitly permit "running the unmodified Antigravity harness through its supported interfaces — such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness," plus "custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions." **[D]** This resolves, in Orpheus's favor, the exact third-party-orchestration question that remains open for Claude.
 
@@ -197,7 +199,7 @@ Candidate fourth provider; full feasibility writeup in [`docs/antigravity-feasib
 ### Implementation verification: 2026-12-17
 
 The table above preserves the original documentation-only investigation. The
-[PoC report](antigravity-acp-poc.md) records direct verification against unmodified
+[PoC report](../specs/001-orpheus-foundation/research.md#antigravity-acp-poc) records direct verification against unmodified
 CLI 1.5.32 on macOS: Google OAuth persistence, Starter `free-tier` inference,
 streaming, independent sessions, native cancellation, restart/history recovery,
 structured context/quota and one explicitly approved read-only Orpheus MCP call.

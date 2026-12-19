@@ -10,4 +10,4 @@ with fake adapters and a transient socket mutex. No database or provider operati
 Not imported by production. The harness supplies the endpoint; no production port
 assignment, security publication protocol or migration is implemented.
 
-See the [comparison and results](../../docs/coordination-feasibility-spike.md).
+See the [comparison and results](../../specs/001-orpheus-foundation/research.md#coordination-feasibility-spike).

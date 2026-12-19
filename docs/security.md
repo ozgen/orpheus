@@ -1,6 +1,8 @@
 # Security
 
-Findings and principles from the discovery phase. This is a requirements/principles document, not an implementation: no security code exists yet.
+Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Global extension-host exclusion is rejected and absent from activation. Multi-window state, revocation and repository-write coordination remain unresolved. Provider authentication, permission and billing boundaries are unchanged.
+
+Findings and principles from the discovery phase. This document records security requirements and implementation limits; historical discovery statements must be read with the later verification amendments.
 
 ## Core rule (from the product brief, reaffirmed by research)
 

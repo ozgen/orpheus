@@ -1,8 +1,22 @@
 # Implementation Plan: Orpheus Foundation
 
+Current authority: the existing four-provider implementation and documented capability restrictions remain in force. Global extension-host exclusion was rejected and reverted. Multi-window coordination is unresolved; proposals and spikes do not authorize implementation. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
+
 **Branch**: `001-orpheus-foundation` | **Date**: 2026-12-13 | **Spec**: [spec.md](./spec.md)
 
 Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec Kit's workflow later without rework if the CLI is adopted.
+
+## Current accepted technical decisions
+
+- Retain the ProviderAdapter/account/agent/session/task separation and existing local JSON persistence. Provider-specific checks enforce permission ceilings; prompts never grant authority.
+- Codex uses the pinned app-server and SIWC. Native Codex account mode remains disabled. Copilot uses its SDK/native device flow and existing MCP transport; packaged runtime redistribution remains restricted.
+- Claude uses the user-installed unmodified native CLI in the development host, native authentication and scoped native-execution consent. No OS sandbox or quota/model discovery is claimed.
+- Gemini (Antigravity) uses the official ACP SDK, native Google authentication, one account and independent sessions. Verified conversation-only execution retains runtime/identity/quota checks, owned restrictive settings, disabled paid-credit fallback and ambient credential exclusion. Broader tools, production delegation and tuning remain disabled.
+- User approval of a collaboration plan does not execute it or grant permissions. Explicit Start execution dispatches sequential tasks under existing admission, cancellation and recovery checks.
+- Global activation ownership was rejected and reverted. Credential-filter improvements remain. Conversation-level coordination and socket-mutex results are research, not an accepted implementation. No database or migration is approved.
+- Node 24 is approved as the CI development baseline. Actual host compatibility, metadata alignment and three-platform acceptance remain implementation/verification work.
+
+Evidence, alternatives and native verification limits are in [research](research.md). Existing amendments below describe the historical sequence; these current decisions supersede contradictory discovery assumptions.
 
 ## Summary
 
@@ -253,7 +267,7 @@ Regression coverage: `SessionStore.cancelPlan` invalid-transition/stale-revision
 
 ## Experimental Claude CLI adapter — approved offline scope (2026-12-17)
 
-The original [offline plan](claude-adapter-plan.md) was completed with fake CLI tests and explicit provider routing. The subsequent approved [native preparation](../../docs/claude-native-f5.md) reuses that adapter with guarded real subprocess launch, executable/version detection, a user-level custom path, native terminal authentication, independent account directories and the existing per-session MCP bridge. Production includes Orpheus's own adapter code, never the proprietary runtime or Anthropic SDK. Authentication and prompt launches remain blocked by an unset source-controlled authorization reference, regardless of development mode or settings. Version-only diagnostics can run before clearance. Native mode requires confirmation on each turn and advertises no filesystem/network confinement; restrictive ceilings and workspace-free execution remain refused. No API-key route or enablement setting is added. See T135–T145 and DEVELOPMENT.md; all native F5 acceptance remains open.
+The original [offline plan](research.md#claude-adapter-plan) was completed with fake CLI tests and explicit provider routing. The subsequent approved [native preparation](research.md#claude-native-f5) reuses that adapter with guarded real subprocess launch, executable/version detection, a user-level custom path, native terminal authentication, independent account directories and the existing per-session MCP bridge. Production includes Orpheus's own adapter code, never the proprietary runtime or Anthropic SDK. Authentication and prompt launches remain blocked by an unset source-controlled authorization reference, regardless of development mode or settings. Version-only diagnostics can run before clearance. Native mode requires confirmation on each turn and advertises no filesystem/network confinement; restrictive ceilings and workspace-free execution remain refused. No API-key route or enablement setting is added. See T135–T145 and DEVELOPMENT.md; all native F5 acceptance remains open.
 
 ## Public preview P0 ownership amendment — approved 2026-12-19
 
@@ -273,7 +287,7 @@ single-owner session/grant serialization, admission and writer checks remain.
 The owner explicitly approved crash recovery only after a verified OS restart.
 Provider descendant cleanup is not proved by existing shutdown APIs, so any
 possibly started runtime withholds clean release. Native checks/login can trigger
-this conservative rule. See [P0 acceptance](../../docs/public-preview-p0.md).
+this conservative rule. See [P0 acceptance](research.md#public-preview-p0).
 
 Credential environment corrections are provider-local. Preserve native auth,
 explicit account paths, billing safeguards, permission intersections and lazy
