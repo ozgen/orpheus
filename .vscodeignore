@@ -1,8 +1,7 @@
 src/**
 tests/**
 experiments/**
-docs/**
-specs/**
+!experiments/antigravity-acp/README.md
 .specify/**
 .claude/**
 .vscode/**
@@ -17,5 +16,5 @@ esbuild.js
 node_modules/**
 !node_modules/@openai/codex/**
 !node_modules/@openai/codex-*/**
-DEVELOPMENT.md
 AGENTS.md
+CLAUDE.md

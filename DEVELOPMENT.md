@@ -14,6 +14,8 @@ Multi-window persistence is not safe: startup recovery, session writes, queue cl
 
 Restoration: 537 offline tests passed, three existing tests skipped. Compile, typecheck, lint and changed-file formatting passed. Installed macOS VS Code 1.150.0 passed three sequential development-host cycles and three actual reloads using a disposable profile. Chat, Management and prior fixture conversations survived. No provider authentication or inference was used. This is not Windows/Ubuntu or authenticated-provider acceptance.
 
+Preview metadata and an Unreleased changelog are prepared. Public documentation is included in VSIX inputs; provider distribution and platform acceptance restrictions remain. The declared Node minimum still needs reconciliation with locked dependency requirements.
+
 ## Next steps
 
 Continue single-development-host F5 acceptance and the open verification tasks. Do not start coordination implementation, additional research or P1 without approval. Preserve existing authentication and billing safeguards.

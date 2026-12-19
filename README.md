@@ -62,7 +62,7 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 The global ownership activation gate has been removed. Multi-window persistence, recovery, authorization revocation and repository-write coordination remain unresolved; current verification uses one development host. See [DEVELOPMENT.md](DEVELOPMENT.md) for restored F5 behavior and known risks. Provider-specific restrictions below remain in force.
 
-Not yet published to the Marketplace; run from source. Requires VS Code **1.106+** and Node **22.6+**.
+Not yet published to the Marketplace; run from source. Requires VS Code **1.106+**. Use **Node 24** for development (the approved baseline).
 
 1. `npm ci`, then press **F5** ("Run Orpheus Extension").
 2. Run **Orpheus: Open Chat** from the Command Palette (Secondary Side Bar by default).
@@ -79,10 +79,12 @@ Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:ch
 
 ## License
 
-GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot CLI/SDK are proprietary; see the distribution limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot SDK declares MIT; the native CLI and embedded OneAuth components have separate distribution terms. See the limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Learn more
 
 - [docs/product-vision.md](docs/product-vision.md), [docs/architecture.md](docs/architecture.md), [docs/security.md](docs/security.md), [docs/provider-capabilities.md](docs/provider-capabilities.md)
-- [specs/001-orpheus-foundation/](specs/001-orpheus-foundation/): feature spec, plan, and tasks (GitHub Spec Kit shape)
-- [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (the authoritative source; `docs/roadmap.md` predates several shipped features)
+- [foundation specification](specs/001-orpheus-foundation/spec.md): feature spec, plan, and tasks (GitHub Spec Kit shape)
+- [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (current implementation and verification status)
+
+Preview changes: [CHANGELOG.md](CHANGELOG.md). Report bugs through [GitHub Issues](https://github.com/ozgen/orpheus/issues).

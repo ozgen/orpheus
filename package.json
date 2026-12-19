@@ -1,7 +1,7 @@
 {
   "name": "orpheus",
   "displayName": "Orpheus",
-  "description": "Local-first AI agent orchestration for VS Code. Your agents. Your accounts. Your rules.",
+  "description": "Local-first multi-agent orchestration for AI coding with Codex, Copilot, Claude and Gemini (Antigravity). Your agents. Your accounts. Your rules.",
   "version": "0.0.1",
   "license": "GPL-3.0-only",
   "publisher": "orpheus-project",
@@ -212,8 +212,30 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Orpheus runs local AI provider agents (Codex, Copilot) and requires a trusted workspace."
+      "description": "Orpheus runs local AI provider agents (Codex, Copilot, Claude and Gemini/Antigravity) and requires a trusted workspace."
     },
     "virtualWorkspaces": false
-  }
+  },
+  "keywords": [
+    "multi-agent",
+    "orchestration",
+    "ai coding",
+    "coding assistant",
+    "codex",
+    "copilot",
+    "claude",
+    "gemini",
+    "antigravity",
+    "mcp",
+    "acp"
+  ],
+  "categories": [
+    "Machine Learning",
+    "Other"
+  ],
+  "homepage": "https://github.com/ozgen/orpheus#readme",
+  "bugs": {
+    "url": "https://github.com/ozgen/orpheus/issues"
+  },
+  "preview": true
 }

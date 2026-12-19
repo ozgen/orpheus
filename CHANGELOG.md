@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Unreleased
+
+### Added
+
+- Local chat with streaming, cancellation, persisted conversations and multiple independent agent aliases per account.
+- Codex integration through the pinned app-server and ChatGPT sign-in.
+- GitHub Copilot device-code authentication, model discovery and quota display. Copilot currently requires running from source because native runtime distribution remains restricted.
+- Native Claude CLI integration with scoped execution consent, limited to the extension development host. No Orpheus-level sandbox or quota/model discovery is claimed.
+- Gemini (Antigravity) through the official ACP SDK and installed native runtime: one Google account, independent sessions, native model/quota discovery and restricted conversation-only chat. The verified profile is CLI 1.5.32 with Starter Quota on macOS; Windows/Ubuntu live acceptance remains open. Executable tools, production MCP/delegation, tuning, steering and compaction remain disabled.
+- Permission-aware delegation, directed authorization grants and user-reviewed collaboration plans with explicit sequential execution controls.
+- Persistent prompt queues and provider-supported context usage, compaction and steering.
+- Experimental Codex MCP collaboration transport; the dynamic-tools path remains the default. Provider permission compatibility still gates all delegation.
+
+### Fixed
+
+- Native Antigravity account binding, refresh races and composer availability updates.
+- Ambient credential filtering, including mixed-case Windows environment variables, and native Claude terminal environment isolation.
+- Provider-neutral Add account wording in the gear menu.
+- Development activation and reload after removing the rejected global ownership gate. Multi-window persistence, revocation and repository-write coordination remain unresolved.
+
+### Changed
+
+- Consolidated documentation into the existing Spec Kit structure, preserving provider evidence and verification limits.
+- Prepared preview Marketplace metadata and included user-facing documentation in package inputs. This does not resolve existing provider packaging restrictions or publish a release.
