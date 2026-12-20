@@ -1,4 +1,5 @@
 import { copilotEnvironment } from './copilotAuth.ts';
+import { resolveCopilotRuntimePathForCurrentPlatform } from './copilotRuntime.ts';
 import { randomUUID } from 'node:crypto';
 import type { MCPServerConfig } from '@microsoft/copilot-sdk';
 import { CopilotClient, RuntimeConnection } from '@microsoft/copilot-sdk';
@@ -106,7 +107,11 @@ export class CopilotAdapter implements ProviderAdapter {
     const env = copilotEnvironment();
     this.client = new CopilotClient({
       mode: 'coding-agent',
-      runtime: RuntimeConnection.forSpawnedStdio({ baseDirectory: copilotHome, env }),
+      runtime: RuntimeConnection.forSpawnedStdio({
+        path: env.COPILOT_CLI_PATH || resolveCopilotRuntimePathForCurrentPlatform(),
+        baseDirectory: copilotHome,
+        env,
+      }),
     });
     await this.client.start();
     this.connected = true;

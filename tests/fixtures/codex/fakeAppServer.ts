@@ -188,6 +188,24 @@ rl.on('line', (line) => {
         break;
       }
       const input = req.params.input as { text: string }[];
+      if (input[0].text === 'retry-error' || input[0].text === 'terminal-error') {
+        const failed = input[0].text === 'terminal-error';
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('error', {
+          threadId,
+          error: { message: 'Fixture provider error' },
+          willRetry: !failed,
+        });
+        if (!failed) notify('item/agentMessage/delta', { threadId, delta: 'Recovered' });
+        notify('turn/completed', {
+          threadId,
+          turn: {
+            status: failed ? 'failed' : 'completed',
+            error: failed ? { message: 'Fixture provider error' } : null,
+          },
+        });
+        break;
+      }
       if (input[0].text === 'presentation') {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         notify('item/agentMessage/delta', {

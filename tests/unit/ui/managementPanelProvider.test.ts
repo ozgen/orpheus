@@ -418,7 +418,7 @@ test('submitDelegation surfaces a failed delegation as delegationSubmitResult.er
   }
 });
 
-test('buildState tags agents with accountRemoved/accountDisconnected/accountUnsupported/active and never hides them', async () => {
+test('buildState tags agents with accountRemoved/accountDisconnected/active and never hides them', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-management-host-'));
   try {
     const storage = new FileStorage(dir);
@@ -460,7 +460,7 @@ test('buildState tags agents with accountRemoved/accountDisconnected/accountUnsu
     });
     await agents.create({
       id: 'a-native',
-      alias: 'unsupported',
+      alias: 'native',
       accountId: 'native-acc',
       provider: 'codex',
     });
@@ -501,7 +501,7 @@ test('buildState tags agents with accountRemoved/accountDisconnected/accountUnsu
       assert.equal(byAlias.active, 'active');
       assert.equal(byAlias.disconnected, 'accountDisconnected');
       assert.equal(byAlias.orphan, 'accountRemoved');
-      assert.equal(byAlias.unsupported, 'accountUnsupported');
+      assert.equal(byAlias.native, 'accountDisconnected');
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -945,95 +945,89 @@ test('account rendering uses shared cached quota and refreshes only valid accoun
   }
 });
 
-test(
-  'management offers native authentication and separates provider stop, logout and removal',
-  // Native authentication is temporarily disabled (NATIVE_AUTH_DISABLED_REASON):
-  // performSignIn('native') now throws regardless of chooseAuthenticationMethod.
-  // Re-enable this test alongside removing that guard.
-  { skip: 'native authentication is temporarily disabled' },
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-management-'));
-    try {
-      const accounts = new AccountStore(new FileStorage(dir));
-      const agents = new AgentStore(new FileStorage(dir), accounts);
-      const { ManagementPanelProvider } = await loadHostModule<
-        typeof import('../../../src/ui/management/managementPanelProvider.ts')
-      >(entry, {
-        window: { showWarningMessage: async (...args: unknown[]) => args.at(-1) },
-      });
-      const calls: string[] = [];
-      let method: 'native' | undefined;
-      const provider = new ManagementPanelProvider({
-        accounts,
-        agents,
-        codexAdapters: {
-          isConnected: () => false,
-          mcpReadyFor: () => false,
-          mcpFailureReasonFor: () => undefined,
-          quotaFor: () => ({ status: 'unavailable', refreshing: false }),
-          shutdown: async (id: string) => {
-            calls.push('stop:' + id);
-          },
-          logoutNative: async (id: string) => {
-            calls.push('logout:' + id);
-          },
-          ensureConnected: async (id: string) => {
-            calls.push('connect:' + id);
-          },
+test('management offers native authentication and separates provider stop, logout and removal', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-management-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir));
+    const agents = new AgentStore(new FileStorage(dir), accounts);
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {
+      window: { showWarningMessage: async (...args: unknown[]) => args.at(-1) },
+    });
+    const calls: string[] = [];
+    let method: 'native' | undefined;
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
+        shutdown: async (id: string) => {
+          calls.push('stop:' + id);
         },
-        buildSignInDeps: () => ({
-          openExternal: () => {},
-          chooseAuthenticationMethod: async () => method,
-          nativeSignIn: async () => {
-            calls.push('native-login');
-            return { userId: 'user', accountId: 'workspace' };
-          },
-        }),
-        credentials: {},
-        disconnectAccount: async (id: string) => {
-          calls.push('remove:' + id);
-          await accounts.remove(id);
+        logoutNative: async (id: string) => {
+          calls.push('logout:' + id);
         },
-        onChange: async () => {},
-        clearAgentThreadRefs: async () => {},
-        getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
-        previewDelegation: async () => ({}),
-        requestDelegation: async () => ({}),
-        readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
-        updateOrpheusSetting: async () => ({}),
-      } as never);
-      const host = provider as unknown as {
-        handleMessage: (message: unknown) => Promise<void>;
-        buildState: () => Promise<ManagementRenderState>;
-      };
-      await host.handleMessage({ type: 'createAccount' });
-      assert.deepEqual(await accounts.list(), []);
-      assert.deepEqual(calls, []);
-      method = 'native';
-      await host.handleMessage({ type: 'createAccount' });
-      const [account] = await accounts.list();
-      assert.equal(account.authenticationMethod, 'native');
-      assert.equal((await host.buildState()).accounts[0].authenticationMethod, 'native');
-      await host.handleMessage({ type: 'stopAccountProvider', id: account.id });
-      assert.ok(await accounts.get(account.id));
-      await host.handleMessage({ type: 'connectAccount', id: account.id });
-      await host.handleMessage({ type: 'logoutAccount', id: account.id });
-      assert.ok(await accounts.get(account.id));
-      await host.handleMessage({ type: 'disconnectAccount', id: account.id });
-      assert.equal(await accounts.get(account.id), undefined);
-      assert.deepEqual(calls, [
-        'native-login',
-        'connect:' + account.id,
-        'stop:' + account.id,
-        'connect:' + account.id,
-        'logout:' + account.id,
-        'remove:' + account.id,
-      ]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
+        ensureConnected: async (id: string) => {
+          calls.push('connect:' + id);
+        },
+      },
+      chooseProvider: async () => 'codex',
+      buildSignInDeps: () => ({
+        openExternal: () => {},
+        chooseAuthenticationMethod: async () => method,
+        nativeSignIn: async () => {
+          calls.push('native-login');
+          return { userId: 'user', accountId: 'workspace' };
+        },
+      }),
+      credentials: {},
+      disconnectAccount: async (id: string) => {
+        calls.push('remove:' + id);
+        await accounts.remove(id);
+      },
+      onChange: async () => {},
+      clearAgentThreadRefs: async () => {},
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({}),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
+    } as never);
+    const host = provider as unknown as {
+      handleMessage: (message: unknown) => Promise<void>;
+      buildState: () => Promise<ManagementRenderState>;
+    };
+    await host.handleMessage({ type: 'createAccount' });
+    assert.deepEqual(await accounts.list(), []);
+    assert.deepEqual(calls, []);
+    method = 'native';
+    await host.handleMessage({ type: 'createAccount' });
+    const [account] = await accounts.list();
+    assert.equal(account.authenticationMethod, 'native');
+    assert.equal((await host.buildState()).accounts[0].authenticationMethod, 'native');
+    await host.handleMessage({ type: 'stopAccountProvider', id: account.id });
+    assert.ok(await accounts.get(account.id));
+    await host.handleMessage({ type: 'connectAccount', id: account.id });
+    await host.handleMessage({ type: 'logoutAccount', id: account.id });
+    assert.ok(await accounts.get(account.id));
+    await host.handleMessage({ type: 'disconnectAccount', id: account.id });
+    assert.equal(await accounts.get(account.id), undefined);
+    assert.deepEqual(calls, [
+      'native-login',
+      'connect:' + account.id,
+      'stop:' + account.id,
+      'connect:' + account.id,
+      'logout:' + account.id,
+      'remove:' + account.id,
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('directed batch grants require trusted, current user confirmation and expose revocation', async () => {
   const { SessionStore } = await import('../../../src/sessions/sessions.ts');

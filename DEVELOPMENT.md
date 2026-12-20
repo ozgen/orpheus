@@ -4,13 +4,17 @@ Current working tree restores the committed F5 activation and provider lifecycle
 
 ## Implementation
 
-Codex uses SIWC and the pinned app-server. Copilot works from source; runtime distribution remains restricted. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
+Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works from source; runtime distribution remains restricted. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
 
 ## Known limitations
 
 Multi-window persistence is not safe: startup recovery, session writes, queue claims, global configuration and authorization updates can race. Revocation and repository-writer protection are local. Shared provider runtime state is not coordinated across hosts. Conversation-level correction and socket-mutex work remain proposals/spikes, not approved implementation.
 
 ## Verification
+
+Copilot F5 sign-in correction (2026-12-20): the SDK treated missing `process.report` libc data as Alpine/musl in the running Ubuntu development host, selecting an incompatible binary and reporting “Cannot call write after a stream was destroyed.” Orpheus now resolves the installed SDK runtime with `detect-libc@2.1.2`, already used by the official CLI, and preserves explicit `COPILOT_CLI_PATH`. The bundled real-runtime regression passes without `process.report` and reproduces the exact failure when the fix is removed; auto-login is disabled and no credentials or inference are used. Linux x64 / Node 24.24.0: 68 files, 571 passed, one existing live-provider placeholder skipped; typecheck, lint and compile passed. Clean VS Code 1.150.0 / Electron 43.8.13 / Node 24.22.3 startup also passed before the correction. Restart the F5 host to retry interactive Copilot sign-in; authenticated and hosted Windows/macOS acceptance remain open.
+
+Native Codex restoration (2026-12-20): the real pinned `0.177.4` binary streams replies and resumes after restart against a loopback TLS backend with synthetic credentials. A model tool reads an allowed fixture file but receives a permission denial for its isolated `auth.json`. The regression reproduces the original workspace-requirements error when the retained `default_permissions` selection is removed. Native lifecycle fixtures cover independent accounts, refresh, reauthentication identity checks, logout and cancellation; provider retry notifications preserve the final turn status. No existing native credentials, real browser login or live model quota were used. Linux x64 / Node 24.24.0: 66 files, 561 passed, one existing live-provider placeholder skipped. Typecheck, lint, whole-tree formatting and compile passed. Fresh F5/browser and hosted Windows/macOS acceptance remain open.
 
 Restoration: 537 offline tests passed, three existing tests skipped. Compile, typecheck, lint and changed-file formatting passed. Installed macOS VS Code 1.150.0 passed three sequential development-host cycles and three actual reloads using a disposable profile. Chat, Management and prior fixture conversations survived. No provider authentication or inference was used. This is not Windows/Ubuntu or authenticated-provider acceptance.
 

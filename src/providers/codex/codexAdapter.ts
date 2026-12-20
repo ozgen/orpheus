@@ -238,6 +238,9 @@ export class CodexAdapter implements ProviderAdapter {
     await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
     client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
+    // Codex emits retry errors before turn/completed supplies the final stream status.
+    // Consume this protocol notification so EventEmitter does not throw it as an exception.
+    client.on('error', () => {});
     client.on('steeringRpc', (trace: unknown) => this.log(`[steer-rpc] ${JSON.stringify(trace)}`));
     client.on('notification', (message: { params?: { threadId?: string } }) => {
       const stream = message.params?.threadId
@@ -592,6 +595,14 @@ export class CodexAdapter implements ProviderAdapter {
       sandbox: permissionProfile ? undefined : sandboxMode(options?.permissionMode),
       permissions: permissionProfile,
       config: {
+        // Native workspace routing reloads this layer without the typed permissions override.
+        default_permissions:
+          permissionProfile ??
+          (options?.permissionMode === 'dangerFullAccess'
+            ? ':danger-full-access'
+            : options?.permissionMode === 'workspaceWrite'
+              ? ':workspace'
+              : ':read-only'),
         'permissions.orpheus-conversation': {
           filesystem: { ':minimal': 'read', [conversationDirectory]: 'read', ...denies },
           network: { enabled: false },
@@ -804,7 +815,9 @@ export class CodexAdapter implements ProviderAdapter {
       threadId: threadRef,
       sandbox: this.protectedPaths.length ? undefined : 'read-only',
       permissions: this.protectedPaths.length ? 'orpheus-account-read-offline' : undefined,
-      config: this.protectedPaths.length ? this.protectedProfiles() : undefined,
+      config: this.protectedPaths.length
+        ? { default_permissions: 'orpheus-account-read-offline', ...this.protectedProfiles() }
+        : undefined,
       approvalPolicy: 'on-request',
       approvalsReviewer: 'user',
       modelProvider: this.native ? undefined : 'openai_chatgpt_plan',

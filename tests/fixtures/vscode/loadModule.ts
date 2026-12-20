@@ -42,6 +42,8 @@ export async function loadHostModule<T>(
     crypto,
     setTimeout,
     clearTimeout,
+    setImmediate,
+    clearImmediate,
     AbortController,
     AbortSignal,
     process,

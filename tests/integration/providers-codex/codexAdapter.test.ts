@@ -20,6 +20,28 @@ async function createConnectedAdapter(): Promise<CodexAdapter> {
   return adapter;
 }
 
+for (const failed of [false, true]) {
+  test(`provider error notifications preserve the ${failed ? 'failed' : 'recovered'} turn status`, async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        failed ? 'terminal-error' : 'retry-error',
+      );
+      const events = [];
+      for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+      assert.deepEqual(
+        events,
+        failed
+          ? [{ type: 'error', message: 'Fixture provider error' }]
+          : [{ type: 'delta', text: 'Recovered' }, { type: 'done' }],
+      );
+    } finally {
+      await adapter.shutdown();
+    }
+  });
+}
+
 test('submitPrompt starts a thread and streamResponse yields deltas then done', async () => {
   const adapter = await createConnectedAdapter();
   try {
@@ -841,6 +863,10 @@ test('native login handles early completion, persists across restart and uses na
     // Native omits modelProvider so the binary uses its own logged-in provider,
     // rather than an unregistered, unverified override (T078 investigation).
     assert.equal(first.sent.thread.modelProvider, undefined);
+    assert.equal(
+      (first.sent.thread.config as Record<string, unknown>).default_permissions,
+      'orpheus-account-write-offline',
+    );
     assert.equal(first.sent.thread.sandbox, undefined);
     assert.equal(first.sent.turn.sandboxPolicy, undefined);
     assert.equal(first.sent.turn.permissions, 'orpheus-account-write-offline');
@@ -894,6 +920,10 @@ test('native omits modelProvider at thread/start, thread/resume and turn/start; 
     await native.connect({ authenticationMethod: 'native', codexHome: home });
     const resumed = await inspectSentConfig(native, started.threadRef, { cwd: '/workspace' });
     assert.equal(resumed.sent.thread.modelProvider, undefined);
+    assert.equal(
+      (resumed.sent.thread.config as Record<string, unknown>).default_permissions,
+      'orpheus-account-read-offline',
+    );
   } finally {
     await native.shutdown();
     await rm(home, { recursive: true, force: true });

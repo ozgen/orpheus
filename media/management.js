@@ -45,7 +45,6 @@
   function agentStatusLabel(status) {
     if (status === 'executionBlocked') return 'Configured · Execution blocked';
     if (status === 'accountRemoved') return 'Account removed';
-    if (status === 'accountUnsupported') return 'Native sign-in temporarily unsupported';
     if (status === 'accountDisconnected') return 'Needs reauthentication';
     return '';
   }
@@ -479,13 +478,6 @@
           meta.append(row);
         }
       }
-      if (account.authenticationMethod === 'native') {
-        const note = document.createElement('span');
-        note.className = 'info-line';
-        note.textContent =
-          'Temporarily unsupported — reassign agents to a ChatGPT (SIWC) account. Credentials are preserved.';
-        meta.append(note);
-      }
       if (account.provider === 'antigravity') {
         const status = account.antigravity;
         for (const text of [
@@ -546,7 +538,7 @@
             ? !currentState.claudeAccountManagementAvailable ||
               account.claude?.runtime !== 'available' ||
               account.claude?.authentication === 'inProgress'
-            : account.provider !== 'codex' || account.authenticationMethod === 'native';
+            : account.provider !== 'codex';
       reauthBtn.addEventListener('click', () =>
         vscode.postMessage({ type: 'reauthenticateAccount', id: account.id }),
       );
@@ -570,8 +562,7 @@
           : account.provider === 'claude'
             ? !currentState.claudeAccountManagementAvailable ||
               account.claude?.authentication === 'inProgress'
-            : !providerAvailable(account.provider) ||
-              (!account.connected && account.authenticationMethod === 'native');
+            : !providerAvailable(account.provider);
       connectionBtn.addEventListener('click', () =>
         vscode.postMessage({
           type:
@@ -622,10 +613,7 @@
     const fromSelect = byId('delegation-fromAlias');
     const toSelect = byId('delegation-toAlias');
     const selectable = currentState.agents.filter(
-      (a) =>
-        a.status !== 'accountRemoved' &&
-        a.status !== 'accountUnsupported' &&
-        a.provider !== 'antigravity',
+      (a) => a.status !== 'accountRemoved' && a.provider !== 'antigravity',
     );
     const previousFrom = fromSelect.value;
     fromSelect.replaceChildren();

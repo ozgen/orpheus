@@ -84,9 +84,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const listAvailableTeammates = async (excludingAgentId: string) => {
     const [all, accountList] = await Promise.all([agents.list(), accounts.list()]);
-    // Unused accounts connect lazily; exclude only teammates whose accounts were removed.
-    // Native accounts are temporarily unsupported (NATIVE_AUTH_DISABLED_REASON): excluded
-    // from delegation eligibility, not just connection.
+    // Unused accounts connect lazily; account/provider checks still apply at execution.
     return all
       .filter((a) => {
         const account = accountList.find((acc) => acc.id === a.accountId);
@@ -94,7 +92,6 @@ export function activate(context: vscode.ExtensionContext): void {
           a.id !== excludingAgentId &&
           a.delegationAuthorization !== 'deny' &&
           account &&
-          account.authenticationMethod !== 'native' &&
           (account.provider === 'codex' ||
             account.provider === 'copilot' ||
             (account.provider === 'claude' && claudeDevelopmentAvailable(claudeDevelopment))) &&
@@ -599,9 +596,24 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
         throw new Error('Could not open the sign-in browser');
     },
-    // Native Codex sign-in is temporarily disabled (NATIVE_AUTH_DISABLED_REASON);
-    // SIWC is the only choice until it's re-enabled.
-    chooseAuthenticationMethod: async (): Promise<CodexAuthenticationMethod | undefined> => 'siwc',
+    chooseAuthenticationMethod: async (): Promise<CodexAuthenticationMethod | undefined> => {
+      const selected = await vscode.window.showQuickPick(
+        [
+          {
+            label: 'Native Codex',
+            description: 'Sign in through the Codex runtime',
+            method: 'native' as const,
+          },
+          {
+            label: 'Sign in with ChatGPT (SIWC)',
+            description: 'Authorize Orpheus to use your ChatGPT plan',
+            method: 'siwc' as const,
+          },
+        ],
+        { placeHolder: 'Choose how to authenticate this Codex account' },
+      );
+      return selected?.method;
+    },
     nativeSignIn: async (
       accountId: string,
       identity?: import('./accounts/accounts.types.ts').NativeCodexIdentity,

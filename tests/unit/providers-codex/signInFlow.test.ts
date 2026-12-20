@@ -291,43 +291,125 @@ test('performReauthentication throws for an unknown account id', async () => {
   );
 });
 
-test('performSignIn refuses native authentication (temporarily disabled) without creating an account', async () => {
+test('native enrollment and reauthentication use independent login without SIWC credentials', async () => {
   const accounts = new AccountStore(createInMemoryStorage());
-  const credentials = new CodexCredentialStore(createFakeSecretStore());
-  const codexAdapters = {} as unknown as CodexAdapterRegistry;
+  const calls: unknown[] = [];
+  const identity = { userId: 'native-user', accountId: 'workspace' };
+  const credentials = new CodexCredentialStore({
+    get: async () => {
+      throw new Error('SIWC credentials must not be read');
+    },
+    store: async () => {
+      throw new Error('SIWC credentials must not be stored');
+    },
+    delete: async () => {
+      throw new Error('SIWC credentials must not be deleted');
+    },
+  });
+  const codexAdapters = {
+    ensureConnected: async (id: string) => {
+      calls.push(['connect', id]);
+    },
+  } as unknown as CodexAdapterRegistry;
+  const deps = {
+    accounts,
+    credentials,
+    codexAdapters,
+    openExternal: () => {},
+    randomId: () => 'native-acc',
+    signIn: async () => {
+      throw new Error('SIWC login must not be used');
+    },
+    nativeSignIn: async (id: string, expected?: typeof identity) => {
+      calls.push(['login', id, expected]);
+      return identity;
+    },
+  };
+  const account = await performSignIn(deps, 'Native', 'native');
+  assert.equal(account.authenticationMethod, 'native');
+  assert.deepEqual(account.nativeIdentity, identity);
+  assert.equal(account.credentialHandle, undefined);
+  await performReauthentication(deps, account.id);
+  assert.deepEqual(calls, [
+    ['login', 'native-acc', undefined],
+    ['connect', 'native-acc'],
+    ['login', 'native-acc', identity],
+    ['connect', 'native-acc'],
+  ]);
+});
 
+test('failed native enrollment removes staged credentials and account metadata', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  const loggedOut: string[] = [];
   await assert.rejects(
     () =>
       performSignIn(
-        { openExternal: () => {}, accounts, credentials, codexAdapters },
-        'Native Codex Account',
+        {
+          accounts,
+          credentials: new CodexCredentialStore(createFakeSecretStore()),
+          codexAdapters: {
+            ensureConnected: async () => {
+              throw new Error('connection failed');
+            },
+            logoutNative: async (id: string) => {
+              loggedOut.push(id);
+            },
+          } as unknown as CodexAdapterRegistry,
+          openExternal: () => {},
+          randomId: () => 'native-acc',
+          nativeSignIn: async () => ({ userId: 'user', accountId: 'workspace' }),
+        },
+        'Native',
         'native',
       ),
-    /temporarily unsupported/,
+    /connection failed/,
+  );
+  assert.deepEqual(loggedOut, ['native-acc']);
+  assert.deepEqual(await accounts.list(), []);
+});
+
+test('cancelled native login does not create an account or start a provider', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  await assert.rejects(
+    () =>
+      performSignIn(
+        {
+          accounts,
+          credentials: new CodexCredentialStore(createFakeSecretStore()),
+          codexAdapters: {} as CodexAdapterRegistry,
+          openExternal: () => {},
+          nativeSignIn: async () => {
+            throw new Error('cancelled');
+          },
+        },
+        'Native',
+        'native',
+      ),
+    /cancelled/,
   );
   assert.deepEqual(await accounts.list(), []);
 });
 
-test('performReauthentication refuses an existing native account (temporarily disabled) without touching its credentials', async () => {
+test('native reauthentication rejects missing identity before starting login', async () => {
   const accounts = new AccountStore(createInMemoryStorage());
-  const credentials = new CodexCredentialStore(createFakeSecretStore());
-  const codexAdapters = {} as unknown as CodexAdapterRegistry;
   await accounts.create({
-    id: 'native-acc',
+    id: 'native',
     provider: 'codex',
     label: 'Native',
-    credentialHandle: undefined,
     authenticationMethod: 'native',
-    nativeIdentity: { userId: 'user', accountId: 'workspace' },
+    credentialHandle: undefined,
   });
-
   await assert.rejects(
     () =>
       performReauthentication(
-        { openExternal: () => {}, accounts, credentials, codexAdapters },
-        'native-acc',
+        {
+          accounts,
+          credentials: new CodexCredentialStore(createFakeSecretStore()),
+          codexAdapters: {} as CodexAdapterRegistry,
+          openExternal: () => {},
+        },
+        'native',
       ),
-    /temporarily unsupported/,
+    /identity is missing/,
   );
-  assert.ok(await accounts.get('native-acc'));
 });
