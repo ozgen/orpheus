@@ -1,6 +1,8 @@
 import { mkdir, readFile, writeFile, readdir, rm, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, isAbsolute } from 'node:path';
+import { platform } from 'node:os';
+import { setTimeout } from 'node:timers/promises';
 import type { Storage } from './storage.types.ts';
 
 export class FileStorage implements Storage {
@@ -35,7 +37,21 @@ export class FileStorage implements Storage {
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, JSON.stringify(value, null, 2), 'utf8');
-      await rename(temporary, path);
+      // Windows can temporarily deny replacement while a reader holds the destination open.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(temporary, path);
+          break;
+        } catch (error) {
+          if (
+            platform() !== 'win32' ||
+            !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') ||
+            attempt >= 20
+          )
+            throw error;
+          await setTimeout(50);
+        }
+      }
     } finally {
       await rm(temporary, { force: true });
     }

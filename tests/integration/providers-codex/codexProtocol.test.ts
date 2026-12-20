@@ -3,8 +3,22 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
 import { JsonRpcClient } from '../../../src/providers/codex/jsonRpcClient.ts';
 import { resolveCodexBinaryPathForCurrentPlatform } from '../../../src/providers/codex/binaryResolver.ts';
+
+const windowsSandboxArgs = process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : [];
+
+async function setupWindowsSandbox(client: JsonRpcClient): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const completed = once(client, 'windowsSandbox/setupCompleted');
+  const result = await client.request<{ started: boolean }>('windowsSandbox/setupStart', {
+    mode: 'elevated',
+  });
+  assert.equal(result.started, true);
+  const [notification] = await completed;
+  assert.equal(notification.success, true, notification.error);
+}
 
 // No authentication and no turn/start: these tests cannot consume inference quota.
 for (const experimentalApi of [false, true]) {
@@ -15,13 +29,19 @@ for (const experimentalApi of [false, true]) {
     delete env.OPENAI_API_KEY;
     delete env.CODEX_API_KEY;
     delete env.ACCESS_TOKEN;
-    client.spawn(resolveCodexBinaryPathForCurrentPlatform(), ['app-server'], env, dir);
+    client.spawn(
+      resolveCodexBinaryPathForCurrentPlatform(),
+      ['app-server', ...windowsSandboxArgs],
+      env,
+      dir,
+    );
     try {
       await client.request('initialize', {
         clientInfo: { name: 'orpheus-test', version: '0.0.1' },
         capabilities: { experimentalApi, requestAttestation: false },
       });
       client.notify('initialized');
+      if (experimentalApi) await setupWindowsSandbox(client);
       const start = client.request<{
         thread: { id: string };
         activePermissionProfile: { id: string };
@@ -85,6 +105,7 @@ test('pinned native conversation profile reads its directory and denies an unrel
     binary,
     [
       'app-server',
+      ...windowsSandboxArgs,
       '-c',
       'default_permissions="orpheus-conversation"',
       '-c',
@@ -101,6 +122,7 @@ test('pinned native conversation profile reads its directory and denies an unrel
       capabilities: { experimentalApi: true, requestAttestation: false },
     });
     client.notify('initialized');
+    await setupWindowsSandbox(client);
     const read = (file: string) => [
       process.execPath,
       `--openssl-config=${opensslConfig}`,
@@ -113,7 +135,6 @@ test('pinned native conversation profile reads its directory and denies an unrel
       {
         command: read(join(conversation, 'allowed.txt')),
         cwd: conversation,
-        permissionProfile: 'orpheus-conversation',
       },
     );
     assert.equal(allowed.exitCode, 0, allowed.stderr);
@@ -121,7 +142,6 @@ test('pinned native conversation profile reads its directory and denies an unrel
     const denied = await client.request<{ exitCode: number; stdout: string }>('command/exec', {
       command: read(join(privateRepo, 'denied.txt')),
       cwd: conversation,
-      permissionProfile: 'orpheus-conversation',
     });
     assert.notEqual(denied.exitCode, 0);
     assert.equal(denied.stdout, '');

@@ -310,10 +310,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     });
     child.stdout.on('end', () => {
       pending += decoder.end();
-      if (pending.trim() && !turn.cancelled)
-        fail(new Error('Truncated Claude runtime stream frame'));
     });
     child.once('close', (code, signal) => {
+      if (pending.trim() && !turn.cancelled)
+        turn.failure ??= new Error('Truncated Claude runtime stream frame');
       turn.closed = true;
       turn.detachAbort();
       turn.finishClosure();

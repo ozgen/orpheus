@@ -433,6 +433,46 @@ test('cancellation after process exit waits for stdio close without signalling a
   }
 });
 
+test('truncated stdout waits for process closure without signalling the exiting runtime', async () => {
+  const t = await setup();
+  let release: (() => void) | undefined;
+  try {
+    const { threadRef } = await t.submit('hold');
+    const iterator = t.adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).value?.type, 'delta');
+    const child = t.children[0];
+    const kill = child.kill.bind(child);
+    release = () => {
+      kill('SIGKILL');
+    };
+    let attempts = 0;
+    child.kill = () => {
+      attempts++;
+      return false;
+    };
+    child.stdout.emit('data', Buffer.from('{"type":'));
+    child.stdout.emit('end');
+    let settled = false;
+    const terminal = iterator.next().then((event) => {
+      settled = true;
+      return event;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts, 0);
+    assert.equal(settled, false);
+    const closed = once(child, 'close');
+    release();
+    await closed;
+    const event = (await terminal).value;
+    assert.equal(event?.type, 'error');
+    assert.match((event as { message: string }).message, /Truncated Claude runtime stream frame/);
+    assert.equal((await iterator.next()).done, true);
+  } finally {
+    release?.();
+    await t.cleanup();
+  }
+});
+
 test('launcher failure surfaces and interruption failure rejects until the owned child closes', async () => {
   const failed = new ClaudeAdapter(() => {
     throw new Error('launch failed');
