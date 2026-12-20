@@ -8,17 +8,20 @@ on:
         required: true
         type: choice
         options: [bump-and-release, publish-existing-tag]
+
       bump:
         description: 'Version bump type (only for bump-and-release)'
         required: false
         type: choice
         options: [patch, minor, major]
+
       tag:
-        description: 'Existing tag to publish (only for publish-existing-tag), e.g. v0.0.2'
+        description: 'Existing tag to publish, e.g. v0.0.2'
         required: false
         type: string
+
       targets:
-        description: "Comma-separated targets to build/publish, or 'all' (lets publish-existing-tag retry only the targets that failed last time)"
+        description: "Comma-separated targets to retry, or 'all'"
         required: false
         type: string
         default: 'all'
@@ -33,12 +36,16 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: production
+
     permissions:
       contents: write
+
     outputs:
-      release_tag: ${{ steps.bump.outputs.release_tag || steps.tag.outputs.release_tag }}
-      checkout_ref: ${{ steps.bump.outputs.release_tag || steps.tag.outputs.release_tag }}
+      release_tag: ${{ steps.release.outputs.release_tag }}
+      checkout_sha: ${{ steps.release.outputs.checkout_sha }}
+      version: ${{ steps.release.outputs.version }}
       matrix: ${{ steps.targets.outputs.matrix }}
       targets: ${{ steps.targets.outputs.targets }}
 
@@ -49,98 +56,41 @@ jobs:
           BUMP: ${{ inputs.bump }}
           TAG: ${{ inputs.tag }}
           REF: ${{ github.ref }}
+          TARGETS_INPUT: ${{ inputs.targets }}
         run: |
-          if [ "$MODE" = "bump-and-release" ]; then
-            if [ -z "$BUMP" ]; then
-              echo "Input 'bump' is required for bump-and-release."
-              exit 1
-            fi
-            if [ "$REF" != "refs/heads/main" ]; then
-              echo "bump-and-release must be run from main, got: $REF"
-              exit 1
-            fi
-          fi
-
-          if [ "$MODE" = "publish-existing-tag" ]; then
-            if [ -z "$TAG" ]; then
-              echo "Input 'tag' is required for publish-existing-tag."
-              exit 1
-            fi
-            if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Input 'tag' must look like v1.2.3, got: $TAG"
-              exit 1
-            fi
-          fi
-
-      - name: Checkout main (for bump)
-        if: ${{ inputs.mode == 'bump-and-release' }}
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          ref: main
-
-      - name: Checkout tag (for re-publish)
-        if: ${{ inputs.mode == 'publish-existing-tag' }}
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          ref: refs/tags/${{ inputs.tag }}
-
-      - name: Confirm tag exists (for re-publish)
-        if: ${{ inputs.mode == 'publish-existing-tag' }}
-        env:
-          TAG: ${{ inputs.tag }}
-        run: git rev-parse "refs/tags/$TAG" >/dev/null
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run format:check
-      - run: npm run compile
-      - run: npm test
-
-      - name: Configure git identity
-        if: ${{ inputs.mode == 'bump-and-release' }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Ensure working tree is clean (before bump)
-        if: ${{ inputs.mode == 'bump-and-release' }}
-        run: |
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "Working tree is not clean."
-            git status --porcelain
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "Releases must be triggered from main."
             exit 1
           fi
 
-      - name: Bump version + create tag
-        if: ${{ inputs.mode == 'bump-and-release' }}
-        id: bump
-        env:
-          BUMP: ${{ inputs.bump }}
-        run: |
-          NEW_TAG="$(npm version "$BUMP" -m "chore(release): v%s")"
-          echo "release_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
-          echo "Created tag: $NEW_TAG"
+          case "$MODE" in
+            bump-and-release)
+              case "$BUMP" in
+                patch|minor|major) ;;
+                *)
+                  echo "A valid version bump is required."
+                  exit 1
+                  ;;
+              esac
 
-      - name: Set release tag (publish existing)
-        if: ${{ inputs.mode == 'publish-existing-tag' }}
-        id: tag
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Using existing tag: $TAG"
+              if [ -n "$TARGETS_INPUT" ] && [ "$TARGETS_INPUT" != "all" ]; then
+                echo "New releases must include all targets."
+                exit 1
+              fi
+              ;;
 
-      - name: Push commit + tag (bump mode only)
-        if: ${{ inputs.mode == 'bump-and-release' }}
-        run: git push --atomic --follow-tags origin main
+            publish-existing-tag)
+              if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "Tag must look like v1.2.3."
+                exit 1
+              fi
+              ;;
+
+            *)
+              echo "Unsupported release mode."
+              exit 1
+              ;;
+          esac
 
       - name: Resolve target matrix
         id: targets
@@ -159,48 +109,161 @@ jobs:
           if [ -z "$TARGETS_INPUT" ] || [ "$TARGETS_INPUT" = "all" ]; then
             SELECTED=$(echo "$FULL_MATRIX" | jq -c '[.[].target]')
           else
-            IFS=',' read -ra REQ <<< "$TARGETS_INPUT"
-            for t in "${REQ[@]}"; do
-              if ! echo "$FULL_MATRIX" | jq -e --arg t "$t" 'any(.[]; .target == $t)' >/dev/null; then
-                echo "Unknown target: $t"
-                exit 1
-              fi
-            done
-            SELECTED=$(printf '%s\n' "${REQ[@]}" | jq -R . | jq -s -c .)
+            SELECTED=$(jq -cn \
+              --arg targets "$TARGETS_INPUT" \
+              '$targets | split(",") | map(gsub("^\\s+|\\s+$"; "")) | unique')
+
+            if ! jq -en \
+              --argjson full "$FULL_MATRIX" \
+              --argjson selected "$SELECTED" \
+              '$selected | length > 0 and
+                all(.[]; . as $t | any($full[]; .target == $t))' \
+              >/dev/null; then
+              echo "One or more requested targets are invalid."
+              exit 1
+            fi
           fi
 
-          MATRIX=$(echo "$FULL_MATRIX" | jq -c --argjson sel "$SELECTED" '{include: [.[] | select(.target as $t | $sel | index($t))]}')
-          TARGETS_CSV=$(echo "$MATRIX" | jq -r '[.include[].target] | join(",")')
+          MATRIX=$(echo "$FULL_MATRIX" | jq -c \
+            --argjson sel "$SELECTED" \
+            '{include: [.[] | select(.target as $t | $sel | index($t))]}')
+
+          TARGETS_CSV=$(echo "$MATRIX" | jq -r \
+            '[.include[].target] | join(",")')
 
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
           echo "targets=$TARGETS_CSV" >> "$GITHUB_OUTPUT"
 
-  package:
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@v7
+      - name: Checkout main
+        uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ needs.prepare.outputs.checkout_ref }}
+          fetch-depth: 0
+          ref: main
+
+      - name: Checkout existing release tag
+        if: ${{ inputs.mode == 'publish-existing-tag' }}
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git rev-parse --verify "refs/tags/$TAG^{commit}"
+
+          if ! git merge-base --is-ancestor \
+            "refs/tags/$TAG" origin/main; then
+            echo "Release tag is not reachable from main."
+            exit 1
+          fi
+
+          git checkout --detach "refs/tags/$TAG"
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        run: npm ci
 
-      - run: npm run compile
+      - name: Lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Run tests
+        run: npm test
+        timeout-minutes: 10
+
+      - name: Configure git identity
+        if: ${{ inputs.mode == 'bump-and-release' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Ensure working tree is clean
+        if: ${{ inputs.mode == 'bump-and-release' }}
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Working tree is not clean."
+            git status --porcelain
+            exit 1
+          fi
+
+      - name: Resolve release version and commit
+        id: release
+        env:
+          MODE: ${{ inputs.mode }}
+          BUMP: ${{ inputs.bump }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$MODE" = "bump-and-release" ]; then
+            RELEASE_TAG="$(npm version "$BUMP" -m "chore(release): v%s")"
+          else
+            RELEASE_TAG="$TAG"
+          fi
+
+          VERSION=$(node -p "require('./package.json').version")
+          SHA=$(git rev-parse HEAD)
+
+          if [ "$RELEASE_TAG" != "v$VERSION" ]; then
+            echo "Release tag does not match package version."
+            exit 1
+          fi
+
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "checkout_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Push release commit and tag
+        if: ${{ inputs.mode == 'bump-and-release' }}
+        run: git push --atomic --follow-tags origin main
+
+  package:
+    needs: prepare
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Run native platform tests
+        run: npm test
+        timeout-minutes: 10
 
       - name: Package VSIX
         shell: bash
-        run: npx --yes @vscode/vsce@4.1.1 package --target ${{ matrix.target }} -o "orpheus-${{ matrix.target }}.vsix"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          npx --yes @vscode/vsce@4.1.1 package \
+            --target "$TARGET" \
+            -o "orpheus-$TARGET.vsix"
 
       - name: Validate VSIX contents
         shell: bash
@@ -208,115 +271,191 @@ jobs:
           TARGET: ${{ matrix.target }}
           TRIPLE: ${{ matrix.triple }}
           BINARY: ${{ matrix.binary }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          python3 <<'PYEOF'
-          import os, sys, zipfile, json
+          python <<'PYEOF'
+          import os
+          import sys
+          import zipfile
+          import json
 
           target = os.environ["TARGET"]
           triple = os.environ["TRIPLE"]
           binary = os.environ["BINARY"]
-          expected_version = os.environ["RELEASE_TAG"].lstrip("v")
+          version = os.environ["VERSION"]
           vsix_path = f"orpheus-{target}.vsix"
 
           with zipfile.ZipFile(vsix_path) as z:
               names = z.namelist()
               pkg = json.loads(z.read("extension/package.json"))
-              if pkg["version"] != expected_version:
-                  sys.exit(f"version mismatch: vsix has {pkg['version']}, expected {expected_version}")
 
-              vendor_binary = f"extension/node_modules/@openai/codex-{target}/vendor/{triple}/bin/{binary}"
+              if pkg["version"] != version:
+                  sys.exit(
+                      f"Version mismatch: {pkg['version']} != {version}"
+                  )
+
+              vendor_binary = (
+                  f"extension/node_modules/@openai/"
+                  f"codex-{target}/vendor/{triple}/bin/{binary}"
+              )
+
               if vendor_binary not in names:
-                  sys.exit(f"missing native binary for {target}: {vendor_binary}")
+                  sys.exit(f"Missing native binary: {vendor_binary}")
 
               leaked = [
-                  n for n in names
-                  if n.startswith("extension/node_modules/@openai/codex-")
-                  and f"codex-{target}/" not in n
+                  name for name in names
+                  if name.startswith(
+                      "extension/node_modules/@openai/codex-"
+                  )
+                  and not name.startswith(
+                      f"extension/node_modules/@openai/codex-{target}/"
+                  )
               ]
+
               if leaked:
-                  sys.exit(f"unexpected extra platform binaries bundled: {leaked[:5]}")
+                  sys.exit(
+                      f"Unexpected platform binaries: {leaked[:5]}"
+                  )
 
               if "extension/LICENSE.txt" not in names:
-                  sys.exit("missing LICENSE in package")
+                  sys.exit("Missing extension license")
 
           print(f"OK: {vsix_path} validated for {target}")
           PYEOF
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.target }}
           path: orpheus-${{ matrix.target }}.vsix
+          if-no-files-found: error
 
   publish:
     needs: [prepare, package]
+
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: production
+
     permissions:
       contents: write
       id-token: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download VSIX artifacts
+        uses: actions/download-artifact@v4
         with:
           pattern: vsix-*
           merge-multiple: true
           path: vsix-dist
 
-      - name: Re-validate downloaded packages before publishing any of them
+      - name: Validate downloaded packages
+        env:
+          TARGETS_CSV: ${{ needs.prepare.outputs.targets }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 <<'PYEOF'
+          import os
+          import sys
+          import zipfile
+          import json
+
+          targets = os.environ["TARGETS_CSV"].split(",")
+          expected_version = os.environ["VERSION"]
+
+          for target in targets:
+              path = f"vsix-dist/orpheus-{target}.vsix"
+
+              if not os.path.isfile(path):
+                  sys.exit(f"Missing expected package: {path}")
+
+              with zipfile.ZipFile(path) as z:
+                  pkg = json.loads(z.read("extension/package.json"))
+
+                  if pkg["version"] != expected_version:
+                      sys.exit(f"Version mismatch in {path}")
+
+                  if z.testzip() is not None:
+                      sys.exit(f"Corrupted archive: {path}")
+
+              print(f"OK: {path}")
+          PYEOF
+
+      - name: Publish targets to VS Code Marketplace
+        id: marketplace
         shell: bash
         env:
           TARGETS_CSV: ${{ needs.prepare.outputs.targets }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
-          python3 <<'PYEOF'
-          import os, sys, zipfile, json
-
-          targets = os.environ["TARGETS_CSV"].split(",")
-          expected_version = os.environ["RELEASE_TAG"].lstrip("v")
-
-          for target in targets:
-              vsix_path = f"vsix-dist/orpheus-{target}.vsix"
-              if not os.path.exists(vsix_path):
-                  sys.exit(f"missing expected package: {vsix_path}")
-              with zipfile.ZipFile(vsix_path) as z:
-                  pkg = json.loads(z.read("extension/package.json"))
-                  if pkg["version"] != expected_version:
-                      sys.exit(f"version mismatch in {vsix_path}: {pkg['version']} != {expected_version}")
-              print(f"OK: {vsix_path}")
-          PYEOF
-
-      - name: Publish each target to the VS Code Marketplace
-        shell: bash
-        env:
-          TARGETS_CSV: ${{ needs.prepare.outputs.targets }}
-        run: |
           IFS=',' read -ra TARGETS <<< "$TARGETS_CSV"
+
           FAILED=()
           PUBLISHED=()
 
+          mkdir -p published-dist
+
+          echo "## Marketplace publication" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Target | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+
           for target in "${TARGETS[@]}"; do
             echo "::group::Publishing $target"
-            if npx --yes @vscode/vsce@4.1.1 publish --target "$target" --oidc --packagePath "vsix-dist/orpheus-${target}.vsix"; then
+
+            if npx --yes @vscode/vsce@4.1.1 publish \
+              --target "$target" \
+              --oidc \
+              --packagePath "vsix-dist/orpheus-${target}.vsix"; then
+
               PUBLISHED+=("$target")
+
+              cp "vsix-dist/orpheus-${target}.vsix" \
+                "published-dist/"
+
+              echo "| $target | Published |" >> "$GITHUB_STEP_SUMMARY"
             else
               FAILED+=("$target")
+
+              echo "| $target | Failed |" >> "$GITHUB_STEP_SUMMARY"
             fi
+
             echo "::endgroup::"
           done
 
           echo "Published: ${PUBLISHED[*]:-none}"
           echo "Failed: ${FAILED[*]:-none}"
 
+          echo "published_count=${#PUBLISHED[@]}" >> "$GITHUB_OUTPUT"
+          echo "failed_count=${#FAILED[@]}" >> "$GITHUB_OUTPUT"
+
           if [ "${#FAILED[@]}" -gt 0 ]; then
-            echo "One or more targets failed to publish: ${FAILED[*]}"
-            echo "Re-run this workflow in publish-existing-tag mode with tag=${{ needs.prepare.outputs.release_tag }} and targets=${FAILED[*]// /,} to retry only the failed targets."
-            exit 1
+            FAILED_CSV=$(IFS=,; echo "${FAILED[*]}")
+
+            echo "Retry using publish-existing-tag."
+            echo "Tag: $RELEASE_TAG"
+            echo "Targets: $FAILED_CSV"
+
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Retry tag: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+            echo "Retry targets: $FAILED_CSV" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Create GitHub Release + upload VSIX packages
+      - name: Create GitHub Release and upload published packages
+        if: ${{ steps.marketplace.outputs.published_count != '0' }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.release_tag }}
           generate_release_notes: true
-          files: 'vsix-dist/*.vsix'
+          files: 'published-dist/*.vsix'
+          fail_on_unmatched_files: true
+
+      - name: Fail release if any target failed
+        if: ${{ steps.marketplace.outputs.failed_count != '0' }}
+        run: |
+          echo "One or more Marketplace publications failed."
+          echo "Review the workflow summary and retry missing targets."
+          exit 1

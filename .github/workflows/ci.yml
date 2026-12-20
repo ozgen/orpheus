@@ -9,15 +9,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7
@@ -27,17 +30,30 @@ jobs:
           node-version: 24
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        run: npm ci
 
-      - run: npm run lint
+      - name: Lint
+        run: npm run lint
 
-      - run: npm run format:check
+      - name: Check formatting
+        run: npm run format:check
 
-      - run: npm run typecheck
+      - name: Typecheck
+        run: npm run typecheck
 
-      - run: npm run compile
+      - name: Compile
+        run: npm run compile
 
-      - run: npm run test:cov
+      - name: Run tests
+        if: ${{ matrix.os != 'ubuntu-latest' }}
+        run: npm test
+        timeout-minutes: 10
+
+      - name: Run tests with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: npm run test:cov
+        timeout-minutes: 10
 
       - name: Upload coverage reports to Codecov
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -47,4 +63,5 @@ jobs:
           slug: ozgen/orpheus
           files: coverage.info
 
-      - run: npm run package
+      - name: Package extension
+        run: npm run package
