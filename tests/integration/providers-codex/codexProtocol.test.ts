@@ -8,6 +8,7 @@ import { JsonRpcClient } from '../../../src/providers/codex/jsonRpcClient.ts';
 import { resolveCodexBinaryPathForCurrentPlatform } from '../../../src/providers/codex/binaryResolver.ts';
 
 const windowsSandboxArgs = process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : [];
+const offlineArgs = ['-c', 'features.plugins=false'];
 
 async function setupWindowsSandbox(client: JsonRpcClient): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -31,7 +32,7 @@ for (const experimentalApi of [false, true]) {
     delete env.ACCESS_TOKEN;
     client.spawn(
       resolveCodexBinaryPathForCurrentPlatform(),
-      ['app-server', ...windowsSandboxArgs],
+      ['app-server', ...offlineArgs, ...windowsSandboxArgs],
       env,
       dir,
     );
@@ -49,10 +50,10 @@ for (const experimentalApi of [false, true]) {
         cwd: dir,
         ephemeral: true,
         approvalPolicy: 'never',
-        permissions: experimentalApi ? 'orpheus-conversation' : undefined,
+        permissions: experimentalApi ? 'orpheus-protocol' : undefined,
         config: {
-          'permissions.orpheus-conversation': {
-            filesystem: { ':minimal': 'read', [dir]: 'read' },
+          'permissions.orpheus-protocol': {
+            filesystem: { ':root': 'read' },
             network: { enabled: false },
           },
         },
@@ -73,7 +74,7 @@ for (const experimentalApi of [false, true]) {
       else {
         const result = await start;
         assert.ok(result.thread.id);
-        assert.equal(result.activePermissionProfile.id, 'orpheus-conversation');
+        assert.equal(result.activePermissionProfile.id, 'orpheus-protocol');
       }
     } finally {
       await client.close();
@@ -82,7 +83,7 @@ for (const experimentalApi of [false, true]) {
   });
 }
 
-test('pinned native conversation profile reads its directory and denies an unrelated repository (no inference)', async () => {
+test('pinned native filesystem policy reads its directory and denies an unrelated repository (no inference)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-boundary-'));
   const home = join(dir, 'runtime');
   const conversation = join(dir, 'conversation');
@@ -100,11 +101,15 @@ test('pinned native conversation profile reads its directory and denies an unrel
   const binary = resolveCodexBinaryPathForCurrentPlatform();
   // Linux re-executes Codex inside its sandbox before launching the reader.
   const reads = [conversation, binary, process.execPath];
-  const filesystem = `{":minimal"="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
+  const filesystem =
+    process.platform === 'win32'
+      ? `{":root"="read",${JSON.stringify(privateRepo)}="deny"}`
+      : `{":minimal"="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
   client.spawn(
     binary,
     [
       'app-server',
+      ...offlineArgs,
       ...windowsSandboxArgs,
       '-c',
       'default_permissions="orpheus-conversation"',
@@ -123,6 +128,24 @@ test('pinned native conversation profile reads its directory and denies an unrel
     });
     client.notify('initialized');
     await setupWindowsSandbox(client);
+    if (process.platform === 'win32') {
+      // The pinned elevated sandbox rejects default-deny reads; verify it fails closed.
+      await assert.rejects(
+        client.request('thread/start', {
+          cwd: conversation,
+          ephemeral: true,
+          approvalPolicy: 'never',
+          permissions: 'orpheus-minimal',
+          config: {
+            'permissions.orpheus-minimal': {
+              filesystem: { ':minimal': 'read', [conversation]: 'read' },
+              network: { enabled: false },
+            },
+          },
+        }),
+        /elevated Windows sandbox requires effective `:root` read access/,
+      );
+    }
     const read = (file: string) => [
       process.execPath,
       `--openssl-config=${opensslConfig}`,
