@@ -299,6 +299,9 @@ MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its
 
 ## Current stabilization and verification
 
+- [x] T157 Correct cross-platform process/IPC/executable/path fixtures; await Codex cleanup; fix Claude exit-before-close cancellation with a regression that fails against the original implementation. Retain all assertions and enable existing Windows Antigravity/descendant checks.
+- [x] T158 Run Node 24.24.0 local checks and ordinary/coverage suites (64 files, 547 passed, three existing skips on macOS and Linux). Verify fatal runner exits, LCOV, actionlint, native macOS packaging and release input/matrix/partial-publication behavior with publication stubbed. Evidence and limits: [research](research.md#cross-platform-ci-stabilization).
+- [ ] T159 Rerun PR CI on all three hosted platforms after an approved push. Confirm previously unreported Windows failures and Ubuntu test details, optional Codecov upload, all six native release packages and Marketplace OIDC separately; no dispatch or publication was performed here.
 - [x] Restore committed F5 activation/lifecycle behavior; retain credential filtering and Add account wording.
 - [x] Verify three sequential macOS development-host cycles with three actual reloads using a disposable profile; retain previous fixture conversations.
 - [ ] Complete existing authenticated-provider and UI acceptance items above; fixture success does not close them.

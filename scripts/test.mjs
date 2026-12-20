@@ -13,6 +13,8 @@ if (files.length === 0) {
 
 const extraArgs = process.argv.slice(2);
 
+console.log(`Running ${files.length} test files on ${process.platform} (${process.version}).`);
+
 const result = spawnSync(
   process.execPath,
   ['--experimental-strip-types', '--test', '--test-timeout=60000', ...extraArgs, ...files],

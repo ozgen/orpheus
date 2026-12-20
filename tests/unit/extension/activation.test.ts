@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
+import { nodeExecutableModules } from '../../fixtures/nodeExecutable.ts';
 import { build } from 'esbuild';
 import { mkdtemp, writeFile, chmod, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,7 +43,10 @@ test('bundled composition root registers sidebar and commands without connecting
   let terminalDisposed = false;
   let receiveManagement!: (message: unknown) => void;
   const runtimeDirectory = await mkdtemp(join(tmpdir(), 'orpheus-runtime-command-'));
-  const executable = join(runtimeDirectory, 'claude-test');
+  const executable = join(
+    runtimeDirectory,
+    process.platform === 'win32' ? 'claude-test.exe' : 'claude-test',
+  );
   const marker = join(runtimeDirectory, 'args.json');
   await writeFile(
     executable,
@@ -149,6 +153,7 @@ test('bundled composition root registers sidebar and commands without connecting
       },
       ViewColumn: { Active: 1 },
     },
+    nodeExecutableModules(executable),
   );
   activate({
     extensionMode: 2,

@@ -91,9 +91,9 @@ test('missing deleted paths remain workspace scoped and cannot escape through a 
     const root = join(dir, 'workspace');
     await mkdir(root);
     const canonical = await realpath(root);
-    await symlink(dir, join(root, 'escape'));
-    await symlink(join(dir, 'absent'), join(root, 'dangling'));
-    await symlink(root, join(dir, 'workspace-alias'));
+    await symlink(dir, join(root, 'escape'), 'dir');
+    await symlink(join(dir, 'absent'), join(root, 'dangling'), 'dir');
+    await symlink(root, join(dir, 'workspace-alias'), 'dir');
     await writeFile(join(root, 'app.ts'), 'content');
     assert.equal(
       await resolveWorkspacePath('removed/nested/file.ts', root, true),

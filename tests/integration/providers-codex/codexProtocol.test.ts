@@ -56,7 +56,7 @@ for (const experimentalApi of [false, true]) {
         assert.equal(result.activePermissionProfile.id, 'orpheus-conversation');
       }
     } finally {
-      client.dispose();
+      await client.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -69,15 +69,20 @@ test('pinned native conversation profile reads its directory and denies an unrel
   const privateRepo = join(dir, 'private-repo');
   await Promise.all([home, conversation, privateRepo].map((path) => mkdir(path)));
   await writeFile(join(conversation, 'allowed.txt'), 'allowed');
+  const opensslConfig = join(conversation, 'openssl.cnf');
+  await writeFile(opensslConfig, '');
   await writeFile(join(privateRepo, 'denied.txt'), 'private');
   const client = new JsonRpcClient();
   const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
   delete env.OPENAI_API_KEY;
   delete env.CODEX_API_KEY;
   delete env.ACCESS_TOKEN;
-  const filesystem = `{":minimal"="read",${JSON.stringify(conversation)}="read"}`;
+  const binary = resolveCodexBinaryPathForCurrentPlatform();
+  // Linux re-executes Codex inside its sandbox before launching the reader.
+  const reads = [conversation, binary, process.execPath];
+  const filesystem = `{":minimal"="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
   client.spawn(
-    resolveCodexBinaryPathForCurrentPlatform(),
+    binary,
     [
       'app-server',
       '-c',
@@ -96,22 +101,32 @@ test('pinned native conversation profile reads its directory and denies an unrel
       capabilities: { experimentalApi: true, requestAttestation: false },
     });
     client.notify('initialized');
-    const allowed = await client.request<{ exitCode: number; stdout: string }>('command/exec', {
-      command: ['/bin/cat', join(conversation, 'allowed.txt')],
-      cwd: conversation,
-      permissionProfile: 'orpheus-conversation',
-    });
-    assert.equal(allowed.exitCode, 0);
+    const read = (file: string) => [
+      process.execPath,
+      `--openssl-config=${opensslConfig}`,
+      '-e',
+      'process.stdout.write(require("node:fs").readFileSync(process.argv[1]))',
+      file,
+    ];
+    const allowed = await client.request<{ exitCode: number; stdout: string; stderr: string }>(
+      'command/exec',
+      {
+        command: read(join(conversation, 'allowed.txt')),
+        cwd: conversation,
+        permissionProfile: 'orpheus-conversation',
+      },
+    );
+    assert.equal(allowed.exitCode, 0, allowed.stderr);
     assert.equal(allowed.stdout, 'allowed');
     const denied = await client.request<{ exitCode: number; stdout: string }>('command/exec', {
-      command: ['/bin/cat', join(privateRepo, 'denied.txt')],
+      command: read(join(privateRepo, 'denied.txt')),
       cwd: conversation,
       permissionProfile: 'orpheus-conversation',
     });
     assert.notEqual(denied.exitCode, 0);
     assert.equal(denied.stdout, '');
   } finally {
-    client.dispose();
+    await client.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

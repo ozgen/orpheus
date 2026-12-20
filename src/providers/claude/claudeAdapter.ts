@@ -469,7 +469,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       void cleanup.catch(() => {});
       try {
         if (turn.child && !turn.closed) {
-          if (!turn.child.kill('SIGINT'))
+          if (
+            turn.child.exitCode === null &&
+            turn.child.signalCode === null &&
+            !turn.child.kill('SIGINT') &&
+            turn.child.exitCode === null &&
+            turn.child.signalCode === null
+          )
             throw new Error('Claude interruption could not be confirmed');
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {

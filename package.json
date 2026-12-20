@@ -185,8 +185,8 @@
     "lint": "eslint src tests",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node scripts/test.mjs",
-    "test:cov": "node scripts/test.mjs --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.info",
+    "test": "node scripts/test.mjs --test-reporter=tap",
+    "test:cov": "node scripts/test.mjs --experimental-test-coverage --test-reporter=tap --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage.info",
     "package": "npm run compile && vsce package"
   },
   "dependencies": {

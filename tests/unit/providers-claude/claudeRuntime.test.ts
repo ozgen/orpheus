@@ -35,10 +35,10 @@ test('executable detection checks installed files and explicit paths without exe
   try {
     const bin = join(dir, 'bin');
     await mkdir(bin);
-    const file = join(bin, 'claude');
+    const file = join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude');
     await writeFile(file, 'This file must never execute');
     await chmod(file, 0o700);
-    assert.equal(await resolveClaudeExecutable({ path: bin, home: dir, platform: 'linux' }), file);
+    assert.equal(await resolveClaudeExecutable({ path: bin, home: dir }), file);
     assert.equal(await resolveClaudeExecutable({ executable: file }), file);
     await assert.rejects(
       resolveClaudeExecutable({ executable: 'relative/claude' }),
@@ -59,10 +59,11 @@ test('GUI-host PATH omissions do not hide the standard native installation or pi
   try {
     const bin = join(dir, '.local', 'bin');
     await mkdir(bin, { recursive: true });
-    const installed = join(dir, '2.1.351');
+    const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const installed = join(dir, process.platform === 'win32' ? '2.1.351.exe' : '2.1.351');
     await writeFile(installed, 'Never execute');
     await chmod(installed, 0o700);
-    const link = join(bin, 'claude');
+    const link = join(bin, name);
     await symlink(installed, link);
     const log: string[] = [];
     assert.equal(
@@ -73,7 +74,7 @@ test('GUI-host PATH omissions do not hide the standard native installation or pi
     const target = await realpath(installed);
     assert.ok(log.some((line) => line.includes(`target=${target}`)));
     assert.equal(
-      await resolveClaudeExecutable({ executable: '~/.local/bin/claude', home: dir }),
+      await resolveClaudeExecutable({ executable: `~/.local/bin/${name}`, home: dir }),
       link,
     );
     await assert.rejects(

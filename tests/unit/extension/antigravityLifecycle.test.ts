@@ -5,17 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
+import { nodeExecutableModules } from '../../fixtures/nodeExecutable.ts';
 import type { ManagementRenderState } from '../../../src/ui/management/managementProtocol.ts';
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 
 test(
   'Antigravity configuration revalidates once; native sign-in and quota refresh update both views',
-  {
-    skip:
-      process.platform === 'win32'
-        ? 'POSIX executable fixture; native Windows verification remains outstanding'
-        : false,
-  },
+  {},
   async () => {
     const dir = await mkdtemp(join(tmpdir(), 'orpheus-agy-extension-'));
     const oldHome = process.env.HOME,
@@ -24,7 +20,7 @@ test(
     process.env.USERPROFILE = dir;
     const subscriptions: { dispose(): void }[] = [],
       commands = new Map<string, (...args: unknown[]) => unknown>();
-    const executable = join(dir, 'agy-fixture'),
+    const executable = join(dir, process.platform === 'win32' ? 'agy-fixture.exe' : 'agy-fixture'),
       calls = join(dir, 'calls.jsonl'),
       login = join(dir, 'fixture-login'),
       exhausted = join(dir, 'fixture-exhausted');
@@ -175,6 +171,7 @@ else process.exit(4);
             },
           },
         },
+        nodeExecutableModules(executable),
       );
       deactivate = extension.deactivate;
       extension.activate({

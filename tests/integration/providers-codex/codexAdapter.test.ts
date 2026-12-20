@@ -391,7 +391,7 @@ test('the pinned real binary initializes with isolated SIWC configuration (no in
       /-32600: codex account authentication required to read rate limits/,
     );
   } finally {
-    adapter.dispose();
+    await adapter.shutdown();
     await rm(home, { recursive: true, force: true });
   }
 });

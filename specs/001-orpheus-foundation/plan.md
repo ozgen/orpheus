@@ -15,6 +15,7 @@ Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec 
 - User approval of a collaboration plan does not execute it or grant permissions. Explicit Start execution dispatches sequential tasks under existing admission, cancellation and recovery checks.
 - Global activation ownership was rejected and reverted. Credential-filter improvements remain. Conversation-level coordination and socket-mutex results are research, not an accepted implementation. No database or migration is approved.
 - Node 24 is approved as the CI development baseline. Actual host compatibility, metadata alignment and three-platform acceptance remain implementation/verification work.
+- Accepted CI stabilization: ordinary and coverage tests share complete shell-independent discovery and fatal test results. Validate LCOV separately; only the external Codecov upload is nonfatal. Native release tests retain those semantics. Local fixture checks do not close hosted-platform or publishing acceptance.
 
 Evidence, alternatives and native verification limits are in [research](research.md). Existing amendments below describe the historical sequence; these current decisions supersede contradictory discovery assumptions.
 

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import {
   resolveCodexBinaryPath,
   resolveTargetTriple,
@@ -23,7 +24,13 @@ test('resolveCodexBinaryPath resolves a path when the platform package and binar
   });
   assert.equal(
     path,
-    '/fake/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex',
+    join(
+      '/fake/node_modules/@openai/codex-darwin-arm64',
+      'vendor',
+      'aarch64-apple-darwin',
+      'bin',
+      'codex',
+    ),
   );
 });
 

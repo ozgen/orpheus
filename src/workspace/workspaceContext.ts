@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 
 // Git worktrees use a .git file; existence checks must accept both files and directories.
 export function findGitRoot(
@@ -24,6 +24,8 @@ export function describeWorkspace(
   folders: WorkspaceFolderLike[],
 ): string {
   if (!path) return 'No workspace — general conversation only';
-  const matchingFolder = folders.find((f) => path === f.fsPath || path.startsWith(`${f.fsPath}/`));
+  const matchingFolder = folders.find(
+    (f) => path === f.fsPath || path.startsWith(`${f.fsPath}${sep}`),
+  );
   return matchingFolder ? matchingFolder.name : path;
 }

@@ -50,13 +50,8 @@ test('failed cleanup after initialization or cancellation keeps the generation r
 });
 
 test(
-  'POSIX runtime shutdown terminates a surviving descendant in its owned group',
-  {
-    skip:
-      process.platform === 'win32'
-        ? 'POSIX process-group assertion; native Windows tree test is separate'
-        : false,
-  },
+  'runtime shutdown terminates a surviving descendant in its owned process tree',
+  {},
   async () => {
     const child = spawn(
       process.execPath,
@@ -64,7 +59,7 @@ test(
         '-e',
         `const {spawn}=require('node:child_process');const descendant=spawn(process.execPath,['-e','setInterval(() => {},1000)'],{stdio:'ignore'});console.log(descendant.pid);setInterval(() => {},1000);`,
       ],
-      { detached: true, stdio: ['ignore', 'pipe', 'pipe'] },
+      { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let pid: number | undefined;
     try {
@@ -72,7 +67,7 @@ test(
       pid = Number(String(data).trim());
       assert.ok(pid > 0);
       await stopProviderProcess(child);
-      // The runtime has been reaped; descendants received the same non-ignorable group signal.
+      // The runtime has been reaped; its descendants must also terminate.
       assert.ok(child.exitCode !== null || child.signalCode !== null);
       let alive = true;
       for (let i = 0; i < 100; i++) {
