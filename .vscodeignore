@@ -1,5 +1,6 @@
 src/**
 tests/**
+scripts/**
 experiments/**
 !experiments/antigravity-acp/README.md
 .specify/**
