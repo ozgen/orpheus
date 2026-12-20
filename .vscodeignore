@@ -13,6 +13,7 @@ eslint.config.js
 esbuild.js
 .gitignore
 .vscodeignore
+coverage.info
 node_modules/**
 !node_modules/@openai/codex/**
 !node_modules/@openai/codex-*/**

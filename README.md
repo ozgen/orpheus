@@ -2,6 +2,11 @@
 
 # Orpheus
 
+[![CI](https://github.com/ozgen/orpheus/actions/workflows/ci.yml/badge.svg)](https://github.com/ozgen/orpheus/actions/workflows/ci.yml)
+[![Release](https://github.com/ozgen/orpheus/actions/workflows/release.yml/badge.svg)](https://github.com/ozgen/orpheus/actions/workflows/release.yml)
+[![codecov](https://codecov.io/gh/ozgen/orpheus/branch/main/graph/badge.svg)](https://codecov.io/gh/ozgen/orpheus)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/orpheus-project.orpheus)](https://marketplace.visualstudio.com/items?itemName=orpheus-project.orpheus)
+
 > **Your agents. Your accounts. Your rules.**
 
 Orpheus is a free, open-source, local-first VS Code extension that turns your **own, already-authorized** AI coding agent accounts into one elastic, agent-led engineering team inside a single editor. It holds no model and no inference endpoint; every response comes from a provider you're already signed in to, and Orpheus only coordinates which agent does what, when, and under what permissions. See [docs/product-vision.md](docs/product-vision.md) for the full vision.

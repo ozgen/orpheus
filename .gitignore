@@ -9,6 +9,9 @@ npm-debug.log*
 *.vsix
 .vscode-test/
 
+# Coverage reports
+coverage.info
+
 # Editor / OS
 .DS_Store
 Thumbs.db

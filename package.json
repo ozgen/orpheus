@@ -13,7 +13,7 @@
   "private": true,
   "engines": {
     "vscode": "^1.106.0",
-    "node": ">=22.6.0"
+    "node": ">=22.12.0"
   },
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -186,6 +186,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --experimental-strip-types --test tests/unit/**/*.test.ts tests/integration/**/*.test.ts",
+    "test:cov": "node --experimental-strip-types --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.info tests/unit/**/*.test.ts tests/integration/**/*.test.ts",
     "package": "npm run compile && vsce package"
   },
   "dependencies": {

@@ -303,7 +303,7 @@ MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its
 - [x] Verify three sequential macOS development-host cycles with three actual reloads using a disposable profile; retain previous fixture conversations.
 - [ ] Complete existing authenticated-provider and UI acceptance items above; fixture success does not close them.
 - [ ] Complete Windows/Ubuntu native acceptance, packaging restrictions and runtime/Node compatibility checks.
-- [ ] Implement Node 24 three-platform CI only when implementation is authorized.
+- [x] Implement Node 24 three-platform CI (authorized and added: `.github/workflows/ci.yml`, `release.yml`).
 - [ ] Obtain separate approval before conversation coordination implementation or P1 work. The global ownership implementation tasks are superseded, not remaining requirements.
 
 Coordination feasibility results are preserved in [research](research.md). No database, dependency, service or persistence migration has been authorized by a spike.
