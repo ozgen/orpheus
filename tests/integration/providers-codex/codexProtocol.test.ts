@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { JsonRpcClient } from '../../../src/providers/codex/jsonRpcClient.ts';
+import { JsonRpcClient, JsonRpcError } from '../../../src/providers/codex/jsonRpcClient.ts';
 import { resolveCodexBinaryPathForCurrentPlatform } from '../../../src/providers/codex/binaryResolver.ts';
 
 const windowsSandboxArgs = process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : [];
@@ -162,12 +162,24 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
     );
     assert.equal(allowed.exitCode, 0, allowed.stderr);
     assert.equal(allowed.stdout, 'allowed');
-    const denied = await client.request<{ exitCode: number; stdout: string }>('command/exec', {
-      command: read(join(privateRepo, 'denied.txt')),
+    const deniedFile = join(privateRepo, 'denied.txt');
+    const denied = client.request<{ exitCode: number; stdout: string }>('command/exec', {
+      command: read(deniedFile),
       cwd: conversation,
     });
-    assert.notEqual(denied.exitCode, 0);
-    assert.equal(denied.stdout, '');
+    if (process.platform === 'win32') {
+      await assert.rejects(denied, (error) => {
+        assert.ok(error instanceof JsonRpcError);
+        assert.equal(error.code, -32603);
+        assert.match(error.message, /sandbox denied exec error, exit code: 1, stdout: , stderr:/);
+        assert.ok(error.message.includes(`EPERM: operation not permitted, open '${deniedFile}'`));
+        return true;
+      });
+    } else {
+      const result = await denied;
+      assert.notEqual(result.exitCode, 0);
+      assert.equal(result.stdout, '');
+    }
   } finally {
     await client.close();
     await rm(dir, { recursive: true, force: true });
