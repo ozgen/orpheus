@@ -314,13 +314,7 @@ test('Settings menu targets the existing Management settings tab and preserves o
     await provider.showSettings();
     assert.deepEqual(
       Array.from(menus[0], (item) => (item as { label: string }).label),
-      [
-        'Settings',
-        'Configure Agent',
-        'Delegate Task',
-        'Add account',
-        'Disconnect Account',
-      ],
+      ['Settings', 'Configure Agent', 'Delegate Task', 'Add account', 'Disconnect Account'],
     );
     assert.deepEqual(diffCommands, [['orpheus.manageAgents', 'settings']]);
     picks.push({ label: 'Configure Agent', command: 'orpheus.configureAgent' });
