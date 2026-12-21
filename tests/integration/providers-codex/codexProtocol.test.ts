@@ -362,8 +362,10 @@ test('pinned native runtime streams and resumes with retained credential-protect
         ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : []),
       ],
     }));
-    adapter.requestTimeoutMs = 10000;
-    adapter.inactivityTimeoutMs = 10000;
+    // Windows additionally provisions an elevated sandbox user for this real pinned
+    // binary; that startup cost needs more headroom than a plain loopback round-trip.
+    adapter.requestTimeoutMs = 30000;
+    adapter.inactivityTimeoutMs = 30000;
     return adapter;
   };
   let adapter = make();
