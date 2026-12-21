@@ -303,3 +303,39 @@ terminal, adapter and MCP cleanup before clean release. Only an unexpected host
 crash or genuinely uncertain/rejected cleanup retains the boot-epoch reservation.
 The previous unconditional runtime-start rule is superseded; no timeout/PID-based
 recovery, credential or delegation relaxation is introduced.
+
+## Single active extension host — accepted 2026-12-20
+
+The owner approved an extension-wide exclusion gate, warning/retry and crash
+recovery. Before constructing state services or running recovery, canonicalize
+`globalStorageUri` and acquire an exclusive IPv4 loopback listener. Map the real
+storage path (case folded on Windows/macOS) to one fixed port in 49152–65535 with
+SHA-256. A collision or foreign listener blocks activation; never choose a fallback
+port. No application data is exchanged. No dependencies or data migration.
+
+Hold the listener for the entire extension-host process lifetime, including after
+`deactivate`: disposing providers does not prove that all pending callbacks have
+finished. Closing/reloading the owning VS Code window ends that process and the
+OS releases the listener, including after a crash. Blocked windows register only
+an explanatory view and commands that offer Retry (reload this window). Legacy
+boot-epoch reservations remain unused. This supersedes their OS-restart recovery
+policy for extension-host exclusion only.
+
+Scope is cooperating hosts sharing a local storage directory and network namespace.
+This prevents concurrent live Orpheus hosts; it does not prove provider-descendant
+cleanup, cross-process SecretStorage completion, or transactional crash recovery.
+Hosted Windows/macOS and real VS Code two-window acceptance remain required.
+
+## Copilot permission prompt correction — accepted 2026-12-21
+
+Route Copilot SDK permission callbacks to the existing inline approval registry
+and native picker fallback. Bind the SDK invocation session ID to the account's
+saved provider thread; require a trusted workspace and known workspace session.
+Show the exact request, command/diff and runtime warnings. Offer Approve once and
+Deny, plus explicit command-identifier or file-write session scopes when the SDK
+advertises them. Managed requests and sandbox escalation get no remembered approval.
+Enable the Copilot composer selector for manual, assisted and allow-all modes in
+the selected conversation; confirm allow-all and reapply modes on subsequent
+create/resume. Do not expose Codex sandbox tiers or its independent approval-policy
+selector as Copilot guarantees. Preserve managed restrictions and the existing narrow
+Orpheus MCP allowlist. Cancelled or completed turns must not accept a late approval.

@@ -1,16 +1,22 @@
 # Development status
 
-Current working tree restores the committed F5 activation and provider lifecycle paths. Credential filtering and the Add account label remain. No global ownership gate is active; old ownership records are ignored without deletion.
+Orpheus now allows one active extension host per shared global-storage directory. Other windows show an inactive view and a warning with Retry, which reloads that window. Close the owning window before retrying. Ownership lasts until the extension-host process exits; old boot-epoch records remain ignored without deletion.
 
 ## Implementation
 
-Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works from source; runtime distribution remains restricted. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
+Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works from source with inline/native permission prompts, supported session approvals and conversation-level Manual/Assisted/Allow-all controls; runtime distribution remains restricted. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
 
 ## Known limitations
 
-Multi-window persistence is not safe: startup recovery, session writes, queue claims, global configuration and authorization updates can race. Revocation and repository-writer protection are local. Shared provider runtime state is not coordinated across hosts. Conversation-level correction and socket-mutex work remain proposals/spikes, not approved implementation.
+Simultaneous active windows sharing local storage are blocked before recovery or service initialization. The gate uses a local ownership port: a foreign listener or port collision also blocks activation, without a fallback. It covers cooperating extension hosts in one network namespace, not cross-profile/remote-host coordination. A crashed host releases its lock, but provider descendants and delayed SecretStorage completion are not proved clean; transactional crash recovery remains outside this change. Real VS Code two-window and hosted Windows/macOS acceptance remain open.
 
 ## Verification
+
+Repeated Copilot write approvals (2026-12-21): the pinned native runtime, using Orpheus's actual callback, performs create, two edits and a resumed create with one session-scope prompt, versus four approve-once prompts. Fixtures use an isolated home, `--no-auto-login`, temporary files and direct `tools.execute`; no inference or credentials. Callback output now logs kind, selected decision, returned scope and thread ID without file contents or commands. The reported F5 repetition has not been reproduced; fully restart the development host and inspect `[permission]` output if it persists.
+
+Copilot permission correction (2026-12-21): the composition root previously omitted its approval callback, silently denying runtime requests. It now resolves the caller from the SDK session ID and reuses the approval registry/native picker. Unknown, ambiguous, untrusted or workspace-free requests and cancelled turns fail closed. Session command scopes explicitly cover command identifiers; unsupported/managed/escalation requests have no remembered approval. Allow-all requires confirmation and leaves agent defaults unchanged. Linux x64 / Node 24.24.0 full suite: 69 files, 587 passed, one existing live-provider skip. The subsequent native-picker regression passed with all 50 chat-host tests. Typecheck, lint, formatting and compile passed; no model inference was used. Fresh F5 acceptance remains open.
+
+Single-host gate (2026-12-21): Linux x64 / Node 24.24.0 full suite: 68 files, 576 tests, 575 passed, one existing live-provider skip. Real child-process fixtures cover simultaneous acquisition and killed-owner recovery; bundled activation fixtures cover inactive commands, retry and lifetime through deactivation. Real VS Code two-window and hosted Windows/macOS checks remain open. No live model inference was used.
 
 Copilot F5 sign-in correction (2026-12-20): the SDK treated missing `process.report` libc data as Alpine/musl in the running Ubuntu development host, selecting an incompatible binary and reporting “Cannot call write after a stream was destroyed.” Orpheus now resolves the installed SDK runtime with `detect-libc@2.1.2`, already used by the official CLI, and preserves explicit `COPILOT_CLI_PATH`. The bundled real-runtime regression passes without `process.report` and reproduces the exact failure when the fix is removed; auto-login is disabled and no credentials or inference are used. Linux x64 / Node 24.24.0: 68 files, 571 passed, one existing live-provider placeholder skipped; typecheck, lint and compile passed. Clean VS Code 1.150.0 / Electron 43.8.13 / Node 24.22.3 startup also passed before the correction. Restart the F5 host to retry interactive Copilot sign-in; authenticated and hosted Windows/macOS acceptance remain open.
 
@@ -32,6 +38,6 @@ Release review: native six-target builds retain the same test runner and fatal t
 
 ## Next steps
 
-Continue single-development-host F5 acceptance and the open verification tasks. Do not start coordination implementation, additional research or P1 without approval. Preserve existing authentication and billing safeguards.
+Verify the single-window gate in two real VS Code windows, including close/retry, reload and crash recovery. Continue the open authenticated-provider and platform acceptance tasks. Conversation-level coordination and P1 still require separate approval. Preserve existing authentication and billing safeguards.
 
 Requirements: [spec](specs/001-orpheus-foundation/spec.md). Accepted approach: [plan](specs/001-orpheus-foundation/plan.md). Work and acceptance: [tasks](specs/001-orpheus-foundation/tasks.md). Evidence and decision history: [research](specs/001-orpheus-foundation/research.md).

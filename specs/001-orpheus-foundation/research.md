@@ -2085,3 +2085,62 @@ After implementation review and approval, run the focused Claude/provider-lookup
 **Later release gate:** authorization resolution, a separate explicit decision to implement native account enrollment/launch, verified permission mappings and native session/cancellation acceptance. Approval of this offline plan must not remove any of those gates. This design adds no API-key route.
 
 **Implementation validation:** offline CLI, MCP, registry and provider-guard tests are included. Current execution/check results are recorded in DEVELOPMENT.md and tasks.md; mocked results do not establish native subscription, authentication or sandbox behavior.
+
+### Single active extension host — accepted implementation, 2026-12-21
+
+The owner approved an extension-wide gate with warning, retry and crash recovery
+on 2026-12-20. The existing loopback spike supplies the dependency-free primitive,
+now held for the complete extension-host lifetime rather than short transactions.
+The accepted mapping and boundaries are recorded in [plan](plan.md#single-active-extension-host--accepted-2026-12-20).
+Canonical real paths agree across symlink aliases; Windows/macOS casing is folded
+conservatively. Foreign listeners and hash collisions cause inactivity; there is no
+alternate endpoint. The socket receives no application data.
+
+Deactivation deliberately retains ownership: pending callbacks may still complete
+after subscriptions are disposed. The OS releases the listener at host exit. This
+addresses concurrent live hosts, not the earlier P0 requirement to prove native
+provider cleanup after a crash. Provider orphans and remote SecretStorage completion
+remain verification limits; no claim of transactional crash recovery is made.
+Legacy boot reservations and provider behavior are unchanged.
+
+Real-process fixtures verify exclusive acquisition and takeover after SIGKILL;
+activation fixtures verify that blocked commands cannot initialize services or
+credentials, Retry requests a VS Code reload, and ownership persists after
+deactivation until simulated process exit. Hosted platform and real VS Code
+two-window acceptance remain open.
+
+### Copilot approval wiring and scopes — accepted correction, 2026-12-21
+
+F5 requests for `git diff HEAD` were denied without a prompt. The composition root
+constructed `CopilotAdapter` with an undefined approval callback, retaining its
+default deny handler. No Settings command allowlist could resolve that omission.
+The SDK invocation supplies `sessionId`; account-scoped saved thread resolution
+binds it to the agent/conversation before reusing the existing approval registry
+and native picker. A stream identity check rejects approvals after cancellation
+or replacement. Exact commands, raw requests, diffs and warnings are visible.
+
+The installed `@microsoft/copilot-sdk@2.0.14` declarations define
+`approve-for-session` with command-identifier or write scopes and advertise support
+through `canOfferSessionApproval`. These are broader than a single command's
+arguments. Orpheus offers them only where advertised, excluding managed prompts
+and sandbox escalation; unsupported choices reject rather than broadening access.
+The same SDK accepts `permissions.mode` on create/resume as `manual`, `assisted`
+or `allow-all`. The composer now exposes those modes, confirms Allow-all and uses
+existing per-conversation overrides without changing agent defaults. Native grants
+remain scoped to the provider session; resetting the mode does not delete its
+previously approved session grants. No new persistent allowlist is introduced.
+
+Offline fixtures cover SDK decisions, caller resolution, cancellation, inline and
+native choices, scope metadata, full-access confirmation/reset, composer control
+availability and create/resume mode changes. These verify integration contracts;
+live provider behavior and managed-policy acceptance remain separate F5 checks.
+
+Repeated-write follow-up (2026-12-21): reproduced the permission path with the
+real pinned native runtime and Orpheus's callback, using direct `tools.execute`
+without model inference or account loading. Create, edit, edit and create after
+resume produce four prompts for `approve-once` and one for `approve-for-session`
+with `approval.kind=write`. This also held for temporary outside-workspace writes
+in an exploratory fixture. The reported F5 behavior is not reproduced; no new
+automatic-grant cache or permission relaxation was added. Diagnostic output now
+records only request kind, decision, returned scope and thread ID so a fresh
+development-host reproduction can identify the failing boundary.

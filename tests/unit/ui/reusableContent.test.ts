@@ -947,11 +947,11 @@ test('Copilot composer presents tool approvals without claiming a Codex sandbox'
       },
     });
     assert.equal(ui.doc.getElementById('permission-label').textContent, 'Tool approvals');
-    assert.match(
-      ui.doc.getElementById('permissions').title,
-      /no Codex-equivalent OS or network sandbox/,
-    );
-    assert.equal(ui.doc.getElementById('permissions').disabled, true);
+    assert.match(ui.doc.getElementById('permissions').title, /no OS sandbox guarantee/);
+    assert.equal(ui.doc.getElementById('permissions').disabled, false);
+    ui.doc.getElementById('permissions').dispatch('click');
+    assert.equal(ui.messages.at(-1)?.type, 'configurePermissions');
+    assert.equal(ui.messages.at(-1)?.agentAlias, 'reviewer');
   } finally {
     globalThis.document = previous;
   }

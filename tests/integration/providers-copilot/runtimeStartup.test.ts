@@ -61,3 +61,96 @@ test('bundled Copilot starts without process.report in an isolated home (no auth
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
+
+for (const decision of ['approve', 'approve-session'] as const) {
+  test(`native Copilot ${decision} has the correct prompt count across create, edit and resume without inference`, async () => {
+    const { mkdir, readFile } = await import('node:fs/promises');
+    type Client = import('@microsoft/copilot-sdk').CopilotClient;
+    type Session = import('@microsoft/copilot-sdk').CopilotSession;
+    type Handler = import('@microsoft/copilot-sdk').PermissionHandler;
+    const home = await mkdtemp(join(tmpdir(), 'orpheus-copilot-write-approval-'));
+    let adapter:
+      import('../../../src/providers/copilot/copilotAdapter.ts').CopilotAdapter | undefined;
+    let approvals = 0;
+    const diagnostics: string[] = [];
+    try {
+      const { CopilotAdapter } = await loadHostModule<
+        typeof import('../../../src/providers/copilot/copilotAdapter.ts')
+      >(
+        fileURLToPath(new URL('../../../src/providers/copilot/copilotAdapter.ts', import.meta.url)),
+        {},
+        {
+          'node:child_process': {
+            ...childProcess,
+            spawn: (command: string, args: string[], options: childProcess.SpawnOptions) =>
+              childProcess.spawn(command, [...args, '--no-auto-login'], {
+                ...options,
+                env: {
+                  ...options.env,
+                  HOME: home,
+                  USERPROFILE: home,
+                  XDG_CONFIG_HOME: home,
+                  XDG_DATA_HOME: home,
+                },
+              }),
+          },
+        },
+      );
+      adapter = new CopilotAdapter(
+        async (request) => {
+          assert.equal(request.kind, 'write');
+          approvals++;
+          return decision;
+        },
+        (message) => diagnostics.push(message),
+      );
+      await adapter.connect({ copilotHome: home });
+      const host = adapter as unknown as {
+        client: Client;
+        streams: Map<string, { queue: never[]; done: boolean }>;
+        onRequestHandler(): Handler;
+      };
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      const permissions = { mode: 'manual' as const, onRequest: host.onRequestHandler() };
+      let session: Session = await host.client.createSession({
+        workingDirectory: workspace,
+        tools: { availableTools: ['create', 'edit'] },
+        permissions,
+      });
+      // Admit direct native tool execution; never call send/submitPrompt or any model.
+      host.streams.set(session.sessionId, { queue: [], done: false });
+      await session.rpc.tools.initializeAndValidate();
+      const execute = async (request: Parameters<Session['rpc']['tools']['execute']>[0]) => {
+        const result = await session.rpc.tools.execute(request);
+        assert.ok(typeof result === 'object' && result !== null && 'resultType' in result);
+        assert.equal(result.resultType, 'success');
+      };
+      const file = join(workspace, 'first.txt');
+      await execute({ name: 'create', arguments: { path: file, file_text: 'before' } });
+      for (const [before, after] of [
+        ['before', 'after'],
+        ['after', 'done'],
+      ]) {
+        await execute({ name: 'edit', arguments: { path: file, old_str: before, new_str: after } });
+      }
+      session = await host.client.resumeSession(session.sessionId, { permissions });
+      await execute({
+        name: 'create',
+        arguments: { path: join(workspace, 'second.txt'), file_text: 'second' },
+      });
+      assert.equal(approvals, decision === 'approve-session' ? 1 : 4);
+      assert.equal(await readFile(file, 'utf8'), 'done');
+      assert.ok(
+        diagnostics.some((line) =>
+          line.includes(
+            `decision=${decision} result=${decision === 'approve-session' ? 'approve-for-session' : 'approve-once'}`,
+          ),
+        ),
+      );
+    } finally {
+      await adapter?.shutdown();
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+}

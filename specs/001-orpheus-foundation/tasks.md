@@ -312,6 +312,21 @@ MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its
 - [ ] Complete existing authenticated-provider and UI acceptance items above; fixture success does not close them.
 - [ ] Complete Windows/Ubuntu native acceptance, packaging restrictions and runtime/Node compatibility checks.
 - [x] Implement Node 24 three-platform CI (authorized and added: `.github/workflows/ci.yml`, `release.yml`).
-- [ ] Obtain separate approval before conversation coordination implementation or P1 work. The global ownership implementation tasks are superseded, not remaining requirements.
+- [ ] Obtain separate approval before conversation-level coordination or P1 work. The earlier global ownership implementation tasks remain superseded; the newly approved single-host gate is tracked below.
 
 Coordination feasibility results are preserved in [research](research.md). No database, dependency, service or persistence migration has been authorized by a spike.
+
+## Single active extension host — approved 2026-12-20
+
+- [x] T163 Acquire an exclusive local listener before service initialization; block other windows with explanation and Retry/reload. Keep ownership through deactivation until process exit, with no stale-file deletion or timeout takeover. Preserve authentication and provider policy.
+- [x] T164 Verify the local suite: Linux x64 / Node 24.24.0, 68 files, 576 tests, 575 passed and one existing live-provider skip. Typecheck, lint, formatting and compile passed. No live model inference.
+- [ ] T165 Verify two real VS Code windows and hosted Windows/macOS, including close/retry, reload and crash recovery. Local fixtures do not establish native provider cleanup after a crash.
+
+## Copilot permission controls — approved 2026-12-21
+
+- [x] T166 Wire account/thread-bound Copilot permission prompts to existing inline/native UI; preserve trust, caller identity, cancellation, managed restrictions and MCP allowlists. Add supported command/write session scopes and Manual/Assisted/Allow-all conversation controls with explicit confirmation and reset.
+- [x] T167 Verify local checks: Node 24.24.0 / Linux x64, 69 files, 587 passed and one existing live-provider skip; the added native-picker regression also passed with all 50 chat-host tests. Typecheck, lint, formatting and compile passed. No live model inference.
+- [ ] T168 Fresh F5: request a diff, approve/deny, use supported session scope, change conversation mode, restore defaults and confirm that another conversation/agent remains independent. No live model calls are authorized by the automated fixtures.
+
+- [x] T169 Add native, no-inference comparison of approve-once versus remembered write scope across create/edit/resume, and non-content permission-result diagnostics. Eight focused runtime/approval tests passed on Linux / Node 24.24.0.
+- [ ] T170 Reproduce the user's repeated write prompts after a full F5 host restart, using `[permission]` output; the current native-runtime fixture does not reproduce it. Do not treat this report as fixed by the offline result.

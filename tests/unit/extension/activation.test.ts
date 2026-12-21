@@ -1,3 +1,4 @@
+import { ownershipHost } from '../../fixtures/vscode/windowOwnership.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +72,7 @@ test('bundled composition root registers sidebar and commands without connecting
       postMessage: (message: unknown) => panelMessages.push(message),
     },
   };
+  const host = ownershipHost();
   const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
     fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
     {
@@ -153,9 +155,9 @@ test('bundled composition root registers sidebar and commands without connecting
       },
       ViewColumn: { Active: 1 },
     },
-    nodeExecutableModules(executable),
+    { ...nodeExecutableModules(executable), ...host.modules },
   );
-  activate({
+  await activate({
     extensionMode: 2,
     globalStorageUri: { fsPath: join(runtimeDirectory, 'storage') },
     extensionUri: { fsPath: '/unused-extension' },
@@ -249,6 +251,7 @@ test('bundled composition root registers sidebar and commands without connecting
   assert.deepEqual(signInErrors, []);
   for (const item of subscriptions) item.dispose();
   await deactivate();
+  await host.exit();
 
   await rm(runtimeDirectory, { recursive: true, force: true });
 });

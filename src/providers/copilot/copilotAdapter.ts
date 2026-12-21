@@ -1,3 +1,4 @@
+import { copilotSessionApproval, type CopilotApprovalDecision } from './copilotPermissions.ts';
 import { copilotEnvironment } from './copilotAuth.ts';
 import { resolveCopilotRuntimePathForCurrentPlatform } from './copilotRuntime.ts';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +32,7 @@ export interface CopilotAccountHandle {
 export interface CopilotApprovalRequest {
   kind: string;
   request: PermissionRequest;
+  threadId?: string;
 }
 
 type PermissionModeValue = 'manual' | 'assisted' | 'allow-all';
@@ -78,7 +80,7 @@ export class CopilotAdapter implements ProviderAdapter {
   private readonly subscriptions = new Map<string, () => void>();
   private readonly sessions = new Map<string, CopilotSession>();
   private readonly streams = new Map<string, TurnStream>();
-  private readonly approve: (request: CopilotApprovalRequest) => Promise<'approve' | 'deny'>;
+  private readonly approve: (request: CopilotApprovalRequest) => Promise<CopilotApprovalDecision>;
   private readonly log: (message: string) => void;
 
   private readonly createMcp?: (threadId: string) => Promise<{
@@ -88,7 +90,8 @@ export class CopilotAdapter implements ProviderAdapter {
   }>;
 
   constructor(
-    approve: (request: CopilotApprovalRequest) => Promise<'approve' | 'deny'> = async () => 'deny',
+    approve: (request: CopilotApprovalRequest) => Promise<CopilotApprovalDecision> = async () =>
+      'deny',
     log: (message: string) => void = () => {},
     createMcp?: (threadId: string) => Promise<{
       servers: Record<string, MCPServerConfig>;
@@ -160,7 +163,7 @@ export class CopilotAdapter implements ProviderAdapter {
   }
 
   private onRequestHandler(): PermissionHandler {
-    return async (request) => {
+    return async (request, invocation) => {
       if (
         this.createMcp &&
         request.kind === 'mcp' &&
@@ -182,8 +185,28 @@ export class CopilotAdapter implements ProviderAdapter {
         );
         return { kind: 'approve-once' };
       }
-      const decision = await this.approve({ kind: request.kind, request });
-      if (decision === 'approve') return { kind: 'approve-once' };
+      const threadId = invocation?.sessionId;
+      const stream = threadId ? this.streams.get(threadId) : undefined;
+      if (!threadId || !stream || stream.done)
+        return { kind: 'reject', feedback: 'No active Copilot turn for this permission request.' };
+      const decision = await this.approve({ kind: request.kind, request, threadId });
+      if (
+        (decision === 'approve' || decision === 'approve-session') &&
+        !stream.done &&
+        this.streams.get(threadId) === stream
+      ) {
+        const result =
+          decision === 'approve-session'
+            ? (copilotSessionApproval(request) ?? {
+                kind: 'reject' as const,
+                feedback: 'Session approval is unavailable for this request.',
+              })
+            : { kind: 'approve-once' as const, approvedInteractively: true };
+        this.log(
+          `[permission] kind=${request.kind} decision=${decision} result=${result.kind} thread=${threadId}`,
+        );
+        return result;
+      }
       this.log(
         `[permission] denied kind=${request.kind}${request.kind === 'mcp' ? ` server=${request.serverName} tool=${request.toolName} managed=${!!request.managedApprovalRequired}` : ''}`,
       );

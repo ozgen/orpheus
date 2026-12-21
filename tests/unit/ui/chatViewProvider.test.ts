@@ -158,7 +158,10 @@ async function setup(
     sessions,
     orchestration,
     registry,
-    {} as unknown as CopilotAdapterRegistry,
+    {
+      isConnected: () => false,
+      quotaFor: () => ({ status: 'unavailable' }),
+    } as unknown as CopilotAdapterRegistry,
     claudeAdapters as never,
     {
       get: (_key: string, fallback: unknown) => fallback,
@@ -1727,5 +1730,144 @@ test('Gemini steering is rejected before connecting or mutating queued prompts',
     assert.equal((await t.sessions.get('default'))?.history.length, 0);
   } finally {
     await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+async function setupCopilotPermissions() {
+  const fixture = await setup(false);
+  await fixture.accounts.create({
+    id: 'cop-account',
+    label: 'Copilot',
+    provider: 'copilot',
+    credentialHandle: {},
+  });
+  await fixture.agents.create({
+    id: 'cop',
+    alias: 'cop',
+    accountId: 'cop-account',
+    provider: 'copilot',
+  });
+  await fixture.sessions.create('default');
+  await fixture.sessions.setWorkspacePath('default', fixture.repo);
+  await fixture.sessions.setThreadRef('default', 'cop', 'cop-thread');
+  return fixture;
+}
+
+for (const selection of ['approve', 'approve-session', 'deny', 'disconnect', 'cancel']) {
+  test(`Copilot permission UI shows the command and resolves on ${selection}`, async () => {
+    const { copilotShellRequest } = await import('../../fixtures/copilotPermission.ts');
+    const { dir, provider, host } = await setupCopilotPermissions();
+    try {
+      const posted = new Promise<PendingApproval>((resolve) => {
+        host.view = {
+          webview: {
+            postMessage: (message: HostMessage) => {
+              if (message.type === 'state' && message.state.pendingApprovals[0])
+                resolve(message.state.pendingApprovals[0]);
+            },
+          },
+        };
+      });
+      const pending = provider.requestCopilotApproval('cop-account', {
+        kind: 'shell',
+        request: { ...copilotShellRequest, canOfferSessionApproval: true },
+        threadId: 'cop-thread',
+      });
+      const approval = await posted;
+      assert.equal(approval.command, copilotShellRequest.fullCommandText);
+      assert.equal(approval.agentId, 'cop');
+      assert.equal(approval.sessionId, 'default');
+      assert.ok(approval.options?.some((option) => option.id === 'approve-session'));
+      if (selection === 'disconnect') provider.rejectApprovalsForAccount('cop-account');
+      else if (selection === 'cancel') provider.rejectApprovalsForTask('default', 'cop');
+      else
+        await host.handleMessage({
+          type: 'resolveApproval',
+          requestId: approval.requestId,
+          decision: selection,
+        });
+      assert.equal(
+        await pending,
+        ['approve', 'approve-session'].includes(selection) ? selection : 'deny',
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('Copilot permission requests reject unknown, ambiguous and untrusted callers', async () => {
+  const { copilotShellRequest } = await import('../../fixtures/copilotPermission.ts');
+  const { dir, provider, sessions, api } = await setupCopilotPermissions();
+  const request = { kind: 'shell', request: copilotShellRequest, threadId: 'cop-thread' };
+  try {
+    assert.equal(await provider.requestCopilotApproval('account', request), 'deny');
+    assert.equal(
+      await provider.requestCopilotApproval('cop-account', { ...request, threadId: 'unknown' }),
+      'deny',
+    );
+    api.workspace.isTrusted = false;
+    assert.equal(await provider.requestCopilotApproval('cop-account', request), 'deny');
+    api.workspace.isTrusted = true;
+    await sessions.create('duplicate');
+    await sessions.setThreadRef('duplicate', 'cop', 'cop-thread');
+    assert.equal(await provider.requestCopilotApproval('cop-account', request), 'deny');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Copilot selector confirms allow-all, changes only this conversation and restores defaults', async () => {
+  const { dir, host, sessions, agents, picks, menus, warnings, setWarningChoice } =
+    await setupCopilotPermissions();
+  try {
+    picks.push({ action: 'mode' }, { value: 'dangerFullAccess' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'cop',
+    });
+    assert.equal((await sessions.get('default'))?.agentPermissions?.cop, undefined);
+    assert.match(warnings[0].detail ?? '', /automatically approve/);
+    assert.ok(!menus[0].some((item) => (item as { action?: string }).action === 'policy'));
+    setWarningChoice('Allow full access');
+    picks.push({ action: 'mode' }, { value: 'dangerFullAccess' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'cop',
+    });
+    assert.equal(
+      (await sessions.get('default'))?.agentPermissions?.cop.permissionMode,
+      'dangerFullAccess',
+    );
+    assert.equal((await agents.get('cop'))?.permissionMode, undefined);
+    picks.push({ action: 'reset' });
+    await host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'cop',
+    });
+    assert.equal((await sessions.get('default'))?.agentPermissions?.cop, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Copilot native picker offers supported session scope when the chat view is unavailable', async () => {
+  const { copilotShellRequest } = await import('../../fixtures/copilotPermission.ts');
+  const { dir, provider, host, picks, menus } = await setupCopilotPermissions();
+  try {
+    host.view = undefined;
+    picks.push({ id: 'approve-session' });
+    const decision = await provider.requestCopilotApproval('cop-account', {
+      kind: 'shell',
+      request: { ...copilotShellRequest, canOfferSessionApproval: true },
+      threadId: 'cop-thread',
+    });
+    assert.equal(decision, 'approve-session');
+    assert.ok(menus[0].some((option) => (option as { id: string }).id === 'approve-session'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

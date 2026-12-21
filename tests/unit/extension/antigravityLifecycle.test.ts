@@ -1,3 +1,4 @@
+import { ownershipHost } from '../../fixtures/vscode/windowOwnership.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, chmod, readFile, rm } from 'node:fs/promises';
@@ -18,6 +19,7 @@ test(
       oldProfile = process.env.USERPROFILE;
     process.env.HOME = dir;
     process.env.USERPROFILE = dir;
+    const host = ownershipHost();
     const subscriptions: { dispose(): void }[] = [],
       commands = new Map<string, (...args: unknown[]) => unknown>();
     const executable = join(dir, process.platform === 'win32' ? 'agy-fixture.exe' : 'agy-fixture'),
@@ -171,10 +173,10 @@ else process.exit(4);
             },
           },
         },
-        nodeExecutableModules(executable),
+        { ...nodeExecutableModules(executable), ...host.modules },
       );
       deactivate = extension.deactivate;
-      extension.activate({
+      await extension.activate({
         extensionMode: 2,
         globalStorageUri: { fsPath: join(dir, 'storage') },
         extensionUri: { fsPath: dir },
@@ -258,6 +260,7 @@ else process.exit(4);
     } finally {
       for (const subscription of subscriptions) subscription.dispose();
       await deactivate?.();
+      await host.exit();
       if (oldHome === undefined) delete process.env.HOME;
       else process.env.HOME = oldHome;
       if (oldProfile === undefined) delete process.env.USERPROFILE;

@@ -158,3 +158,36 @@ terminal, adapter and MCP cleanup before clean release. Only an unexpected host
 crash or genuinely uncertain/rejected cleanup retains the boot-epoch reservation.
 The previous unconditional runtime-start rule is superseded; no timeout/PID-based
 recovery, credential or delegation relaxation is introduced.
+
+### Single active extension host — accepted 2026-12-20
+
+Only one cooperating Orpheus extension host may access a shared local storage
+directory at a time. Acquire ownership before recovery, credentials, provider
+initialization or state services. Other windows must show an explanation and offer
+retry without starting those services. Ownership lasts until the owning host
+process exits, including after deactivation; normal exit or a crash permits a fresh
+host to acquire it without deleting stale records or restarting the OS. An
+unavailable ownership endpoint must block activation rather than bypass exclusion.
+
+This replaces the superseded global gate's OS-restart policy for host exclusion.
+It does not establish provider-descendant cleanup, multi-file transactions or
+cross-profile/remote-host coordination. Acceptance includes simultaneous acquisition,
+canonical path aliases, owner death, repeated host restarts, blocked commands and
+retry, plus real two-window and three-platform verification.
+
+### Copilot permission controls — accepted 2026-12-21
+
+A valid Copilot tool request must reach the user through the existing approval UI
+instead of being silently denied by a missing callback. The request names its
+calling agent, workspace and exact command or operation. Allow once, deny and
+runtime-supported session approval scopes must be available. Session command
+approvals name command identifiers and must not be presented as approvals limited
+to one argument list. Managed requests and sandbox escalation cannot receive a
+remembered grant through this UI.
+
+The selected Copilot agent's composer permission control must allow Manual,
+Assisted and Allow-all for this conversation, with confirmation before Allow-all.
+Agent defaults stay unchanged; restoring defaults removes the override. Changes
+apply on the next turn and cannot alter a running turn or resolve a pending request.
+Do not imply OS sandbox confinement. Unknown callers, untrusted/workspace-free
+sessions and late approvals for cancelled turns must fail closed.

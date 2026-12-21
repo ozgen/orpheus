@@ -1,3 +1,8 @@
+import {
+  copilotPermissionModes,
+  copilotApprovalOptions,
+  type CopilotApprovalDecision,
+} from '../providers/copilot/copilotPermissions.ts';
 import type { AntigravityAdapterRegistry } from '../providers/antigravity/antigravityAdapterRegistry.ts';
 import {
   ANTIGRAVITY_EXECUTION_BLOCKED_REASON,
@@ -25,6 +30,7 @@ import type { SessionStore } from '../sessions/sessions.ts';
 import type { Orchestration } from '../orchestration/orchestration.ts';
 import type { CodexAdapterRegistry } from '../providers/codex/codexAdapterRegistry.ts';
 import type { CopilotAdapterRegistry } from '../providers/copilot/copilotAdapterRegistry.ts';
+import type { CopilotApprovalRequest } from '../providers/copilot/copilotAdapter.ts';
 import type {
   CodexApproval,
   DynamicToolCall,
@@ -1101,8 +1107,52 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   // Deny if neither inline approval nor the native picker is available.
   async requestApproval(accountId: string, request: CodexApproval): Promise<boolean | string> {
+    return this.requestProviderApproval(accountId, 'codex', request);
+  }
+
+  async requestCopilotApproval(
+    accountId: string,
+    approval: CopilotApprovalRequest,
+  ): Promise<CopilotApprovalDecision> {
+    const matches = await resolveThreadIdentity(
+      this.agents,
+      this.sessions,
+      accountId,
+      approval.threadId,
+    );
+    if (matches.length !== 1 || (await this.agents.get(matches[0].agentId))?.provider !== 'copilot')
+      return 'deny';
+    const request = approval.request;
+    const reason = [
+      `Copilot requests ${request.kind} permission.`,
+      'intention' in request ? request.intention : undefined,
+      'warning' in request ? request.warning : undefined,
+      'requestSandboxBypass' in request && request.requestSandboxBypass
+        ? `Requests relaxed sandbox restrictions: ${request.requestSandboxBypassReason ?? 'Review the request details.'}`
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const decision = await this.requestProviderApproval(accountId, 'copilot', {
+      method: `copilot/permission/${request.kind}`,
+      params: {
+        threadId: approval.threadId,
+        command: request.kind === 'shell' ? request.fullCommandText : undefined,
+        reason,
+        permissions: request,
+      },
+      options: copilotApprovalOptions(request),
+    });
+    return decision === 'approve' || decision === 'approve-session' ? decision : 'deny';
+  }
+
+  private async requestProviderApproval(
+    accountId: string,
+    provider: 'codex' | 'copilot',
+    request: CodexApproval,
+  ): Promise<boolean | string> {
     if (!vscode.workspace.isTrusted) return false;
-    if ((await this.accounts.get(accountId))?.provider !== 'codex') return false;
+    if ((await this.accounts.get(accountId))?.provider !== provider) return false;
     const requestId = randomUUID();
     const context = await this.resolveApprovalContext(accountId, request.params);
     if (!context.sessionId) return false;
@@ -1156,7 +1206,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     try {
-      const label = approval.agentAlias ?? (await this.accounts.get(accountId))?.label ?? 'Codex';
+      const label = approval.agentAlias ?? (await this.accounts.get(accountId))?.label ?? provider;
       const options = request.options ?? [
         { id: 'approve', label: 'Approve once' },
         { id: 'deny', label: 'Deny' },
@@ -1262,8 +1312,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const sessionId = this.sessionId;
     const agent = await this.agents.resolve(alias);
     await this.agents.validateBinding(agent);
-    if (agent.provider !== 'codex')
+    if (agent.provider !== 'codex' && agent.provider !== 'copilot')
       throw new Error('Permission selection is not supported by this provider');
+    const modes = agent.provider === 'copilot' ? copilotPermissionModes : codexPermissionModes;
     await this.ensureSession();
     const session = await this.sessions.get(sessionId);
     if (
@@ -1289,16 +1340,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         {
           label: 'Permission mode',
           action: 'mode',
-          description: codexPermissionModes.find((mode) => mode.value === effective.permissionMode)
-            ?.label,
+          description: modes.find((mode) => mode.value === effective.permissionMode)?.label,
         },
-        {
-          label: 'Approval policy',
-          action: 'policy',
-          description: codexApprovalPolicies.find(
-            (policy) => policy.value === effective.approvalPolicy,
-          )?.label,
-        },
+        ...(agent.provider === 'copilot'
+          ? []
+          : [
+              {
+                label: 'Approval policy',
+                action: 'policy',
+                description: codexApprovalPolicies.find(
+                  (policy) => policy.value === effective.approvalPolicy,
+                )?.label,
+              },
+            ]),
       ],
       {
         title: `Permissions for @${alias}`,
@@ -1309,7 +1363,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     let settings = current;
     if (picked.action === 'reset') settings = undefined;
     else if (picked.action === 'mode') {
-      const mode = await vscode.window.showQuickPick(codexPermissionModes, {
+      const mode = await vscode.window.showQuickPick(modes, {
         title: `Permission mode for @${alias}`,
         placeHolder: 'This conversation only',
       });
@@ -1319,7 +1373,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           `Allow full access for @${alias} in this conversation?`,
           {
             modal: true,
-            detail: `Commands can read and modify files outside the workspace and access the network without a filesystem sandbox. Approval policy stays ${codexApprovalPolicies.find((policy) => policy.value === effective.approvalPolicy)?.label}. This does not change agent defaults or approve pending requests. Managed provider restrictions still apply.`,
+            detail:
+              agent.provider === 'copilot'
+                ? 'Copilot will automatically approve tool, file and network requests in this conversation. Commands can modify files outside the workspace. Managed restrictions still apply. This does not change agent defaults or approve pending requests.'
+                : `Commands can read and modify files outside the workspace and access the network without a filesystem sandbox. Approval policy stays ${codexApprovalPolicies.find((policy) => policy.value === effective.approvalPolicy)?.label}. This does not change agent defaults or approve pending requests. Managed provider restrictions still apply.`,
           },
           'Allow full access',
         );
