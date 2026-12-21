@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -270,7 +271,7 @@ test('assertUnixSocketPathFits rejects an over-limit path with an actionable err
   assert.doesNotThrow(() => assertUnixSocketPathFits('/'.repeat(103)));
 });
 
-test('stop() removes the private temp directory from disk, not just the listener', async () => {
+test('stop() removes the IPC endpoint and any private temp directory', async () => {
   const { stat } = await import('node:fs/promises');
   const toolDeps: McpToolDeps = {
     agents: { list: async () => [] } as never,
@@ -281,10 +282,15 @@ test('stop() removes the private temp directory from disk, not just the listener
   };
   const host = createMcpServerHost('acc-1', '/unused', toolDeps);
   const { ipcPath } = await host.start();
-  const dir = join(ipcPath, '..');
-  await stat(dir);
-  await host.stop();
-  await assert.rejects(() => stat(dir), /ENOENT/);
+  try {
+    if (process.platform !== 'win32') await stat(join(ipcPath, '..'));
+    await host.stop();
+    if (process.platform === 'win32')
+      await assert.rejects(once(connect(ipcPath), 'connect'), /ENOENT/);
+    else await assert.rejects(() => stat(join(ipcPath, '..')), /ENOENT/);
+  } finally {
+    await host.stop();
+  }
 });
 
 test('a restart (token rotation) cleans up the previous temp directory, not just the previous listener', async () => {
@@ -302,7 +308,9 @@ test('a restart (token rotation) cleans up the previous temp directory, not just
     const firstDir = join(first.ipcPath, '..');
     const second = await host.start();
     assert.notEqual(first.ipcPath, second.ipcPath);
-    await assert.rejects(() => stat(firstDir), /ENOENT/);
+    if (process.platform === 'win32')
+      await assert.rejects(once(connect(first.ipcPath), 'connect'), /ENOENT/);
+    else await assert.rejects(() => stat(firstDir), /ENOENT/);
   } finally {
     await host.stop();
   }

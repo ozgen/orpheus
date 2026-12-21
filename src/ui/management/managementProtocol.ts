@@ -15,8 +15,7 @@ import type { NativeExecutionGrant } from '../../providers/claude/nativeExecutio
 export type ManagementSection = 'agents' | 'accounts' | 'delegation' | 'settings';
 
 // Removed accounts require reassignment; disconnected accounts can reconnect lazily.
-export type AgentStatus =
-  'active' | 'accountDisconnected' | 'accountRemoved' | 'accountUnsupported' | 'executionBlocked';
+export type AgentStatus = 'active' | 'accountDisconnected' | 'accountRemoved' | 'executionBlocked';
 
 export interface AgentDetail {
   executionTimeoutSeconds?: number;
@@ -29,6 +28,7 @@ export interface AgentDetail {
   instructions?: string;
   model?: string;
   reasoningEffort?: string;
+  speed?: 'standard' | 'fast';
   permissionMode?: PermissionMode;
   approvalPolicy?: ApprovalPolicy;
   networkAccess?: boolean;

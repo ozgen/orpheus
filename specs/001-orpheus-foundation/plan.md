@@ -9,12 +9,13 @@ Written by hand in GitHub Spec Kit's plan-template shape, so it drops into Spec 
 ## Current accepted technical decisions
 
 - Retain the ProviderAdapter/account/agent/session/task separation and existing local JSON persistence. Provider-specific checks enforce permission ceilings; prompts never grant authority.
-- Codex uses the pinned app-server and SIWC. Native Codex account mode remains disabled. Copilot uses its SDK/native device flow and existing MCP transport; packaged runtime redistribution remains restricted.
+- Codex uses the pinned app-server with SIWC or native authentication. Accepted native repair (2026-12-20): retain `default_permissions` alongside custom profiles so native configuration reloads remain valid. Preserve independent account homes, credential deny maps, user/workspace checks and Full access confirmation. Restore the explicit authentication picker; existing accounts do not migrate and SIWC denial never silently triggers native login. Copilot uses its SDK/native device flow and existing MCP transport. Resolve its installed SDK runtime with the official CLI's libc detector because F5 can omit Node report data; preserve explicit runtime overrides. Packaged runtime redistribution remains restricted.
 - Claude uses the user-installed unmodified native CLI in the development host, native authentication and scoped native-execution consent. No OS sandbox or quota/model discovery is claimed.
 - Gemini (Antigravity) uses the official ACP SDK, native Google authentication, one account and independent sessions. Verified conversation-only execution retains runtime/identity/quota checks, owned restrictive settings, disabled paid-credit fallback and ambient credential exclusion. Broader tools, production delegation and tuning remain disabled.
 - User approval of a collaboration plan does not execute it or grant permissions. Explicit Start execution dispatches sequential tasks under existing admission, cancellation and recovery checks.
 - Global activation ownership was rejected and reverted. Credential-filter improvements remain. Conversation-level coordination and socket-mutex results are research, not an accepted implementation. No database or migration is approved.
 - Node 24 is approved as the CI development baseline. Actual host compatibility, metadata alignment and three-platform acceptance remain implementation/verification work.
+- Accepted CI stabilization: ordinary and coverage tests share complete shell-independent discovery and fatal test results. Validate LCOV separately; only the external Codecov upload is nonfatal. Native release tests retain those semantics. Local fixture checks do not close hosted-platform or publishing acceptance.
 
 Evidence, alternatives and native verification limits are in [research](research.md). Existing amendments below describe the historical sequence; these current decisions supersede contradictory discovery assumptions.
 
@@ -302,3 +303,39 @@ terminal, adapter and MCP cleanup before clean release. Only an unexpected host
 crash or genuinely uncertain/rejected cleanup retains the boot-epoch reservation.
 The previous unconditional runtime-start rule is superseded; no timeout/PID-based
 recovery, credential or delegation relaxation is introduced.
+
+## Single active extension host — accepted 2026-12-20
+
+The owner approved an extension-wide exclusion gate, warning/retry and crash
+recovery. Before constructing state services or running recovery, canonicalize
+`globalStorageUri` and acquire an exclusive IPv4 loopback listener. Map the real
+storage path (case folded on Windows/macOS) to one fixed port in 49152–65535 with
+SHA-256. A collision or foreign listener blocks activation; never choose a fallback
+port. No application data is exchanged. No dependencies or data migration.
+
+Hold the listener for the entire extension-host process lifetime, including after
+`deactivate`: disposing providers does not prove that all pending callbacks have
+finished. Closing/reloading the owning VS Code window ends that process and the
+OS releases the listener, including after a crash. Blocked windows register only
+an explanatory view and commands that offer Retry (reload this window). Legacy
+boot-epoch reservations remain unused. This supersedes their OS-restart recovery
+policy for extension-host exclusion only.
+
+Scope is cooperating hosts sharing a local storage directory and network namespace.
+This prevents concurrent live Orpheus hosts; it does not prove provider-descendant
+cleanup, cross-process SecretStorage completion, or transactional crash recovery.
+Hosted Windows/macOS and real VS Code two-window acceptance remain required.
+
+## Copilot permission prompt correction — accepted 2026-12-21
+
+Route Copilot SDK permission callbacks to the existing inline approval registry
+and native picker fallback. Bind the SDK invocation session ID to the account's
+saved provider thread; require a trusted workspace and known workspace session.
+Show the exact request, command/diff and runtime warnings. Offer Approve once and
+Deny, plus explicit command-identifier or file-write session scopes when the SDK
+advertises them. Managed requests and sandbox escalation get no remembered approval.
+Enable the Copilot composer selector for manual, assisted and allow-all modes in
+the selected conversation; confirm allow-all and reapply modes on subsequent
+create/resume. Do not expose Codex sandbox tiers or its independent approval-policy
+selector as Copilot guarantees. Preserve managed restrictions and the existing narrow
+Orpheus MCP allowlist. Cancelled or completed turns must not accept a late approval.

@@ -282,6 +282,7 @@ test("T059: cancelling one agent's task in a session does not cancel an unrelate
         /* drain */
       }
     })();
+    const coxCancelled = assert.rejects(coxRunning, /cancelled/);
     const otherRunning = (async () => {
       for await (const _e of orchestration.handlePrompt('session-1', 'other', 'other task')) {
         /* drain */
@@ -290,7 +291,7 @@ test("T059: cancelling one agent's task in a session does not cancel an unrelate
     await coxReady;
     await otherReady;
     await orchestration.cancel('session-1', 'cox');
-    await assert.rejects(coxRunning, /cancelled/);
+    await coxCancelled;
     assert.equal(orchestration.isAliasActive('session-1', 'other'), true);
     releaseOther();
     await otherRunning;

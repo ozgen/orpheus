@@ -75,9 +75,9 @@ test('spawn passes an explicit cwd through to the child process — never defaul
   client.spawn(process.execPath, ['--experimental-strip-types', fixturePath], process.env, dir);
   try {
     const result = await client.request<{ cwd: string }>('test/inspect', {});
-    assert.equal(result.cwd, dir);
+    assert.equal(await realpath(result.cwd), dir);
   } finally {
-    client.dispose();
+    await client.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -1,3 +1,4 @@
+import { ownershipHost } from '../../fixtures/vscode/windowOwnership.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, chmod, readFile, rm } from 'node:fs/promises';
@@ -5,26 +6,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
+import { nodeExecutableModules } from '../../fixtures/nodeExecutable.ts';
 import type { ManagementRenderState } from '../../../src/ui/management/managementProtocol.ts';
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 
 test(
   'Antigravity configuration revalidates once; native sign-in and quota refresh update both views',
-  {
-    skip:
-      process.platform === 'win32'
-        ? 'POSIX executable fixture; native Windows verification remains outstanding'
-        : false,
-  },
+  {},
   async () => {
     const dir = await mkdtemp(join(tmpdir(), 'orpheus-agy-extension-'));
     const oldHome = process.env.HOME,
       oldProfile = process.env.USERPROFILE;
     process.env.HOME = dir;
     process.env.USERPROFILE = dir;
+    const host = ownershipHost();
     const subscriptions: { dispose(): void }[] = [],
       commands = new Map<string, (...args: unknown[]) => unknown>();
-    const executable = join(dir, 'agy-fixture'),
+    const executable = join(dir, process.platform === 'win32' ? 'agy-fixture.exe' : 'agy-fixture'),
       calls = join(dir, 'calls.jsonl'),
       login = join(dir, 'fixture-login'),
       exhausted = join(dir, 'fixture-exhausted');
@@ -175,9 +173,10 @@ else process.exit(4);
             },
           },
         },
+        { ...nodeExecutableModules(executable), ...host.modules },
       );
       deactivate = extension.deactivate;
-      extension.activate({
+      await extension.activate({
         extensionMode: 2,
         globalStorageUri: { fsPath: join(dir, 'storage') },
         extensionUri: { fsPath: dir },
@@ -261,6 +260,7 @@ else process.exit(4);
     } finally {
       for (const subscription of subscriptions) subscription.dispose();
       await deactivate?.();
+      await host.exit();
       if (oldHome === undefined) delete process.env.HOME;
       else process.env.HOME = oldHome;
       if (oldProfile === undefined) delete process.env.USERPROFILE;

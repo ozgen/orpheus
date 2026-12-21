@@ -628,11 +628,9 @@ export class ManagementPanelProvider {
           : account.provider === 'claude' &&
               !this.deps.claudeAdapters.statusFor?.(account.id).inferenceReady
             ? 'executionBlocked'
-            : account.authenticationMethod === 'native'
-              ? 'accountUnsupported'
-              : this.registryFor(agent.provider).isConnected(agent.accountId)
-                ? 'active'
-                : 'accountDisconnected';
+            : this.registryFor(agent.provider).isConnected(agent.accountId)
+              ? 'active'
+              : 'accountDisconnected';
       return {
         id: agent.id,
         alias: agent.alias,
@@ -643,6 +641,7 @@ export class ManagementPanelProvider {
         instructions: agent.instructions,
         model: agent.model,
         reasoningEffort: agent.reasoningEffort,
+        speed: agent.speed,
         permissionMode: agent.permissionMode,
         approvalPolicy: agent.approvalPolicy,
         networkAccess: agent.networkAccess,

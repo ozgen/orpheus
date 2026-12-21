@@ -1,3 +1,4 @@
+import { ownershipHost } from '../../fixtures/vscode/windowOwnership.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
 import { FileStorage } from '../../../src/storage/storage.ts';
 import { ExecutionOwnership } from '../../../src/storage/executionOwnership.ts';
+import { acquireWindowOwnership } from '../../../src/storage/windowOwnership.ts';
 
 test('legacy ownership records cannot block repeated single-host activation, chat or Management', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-development-reload-'));
@@ -90,11 +92,13 @@ test('legacy ownership records cannot block repeated single-host activation, cha
           },
         },
       };
+      const host = ownershipHost();
       const extension = await loadHostModule<typeof import('../../../src/extension.ts')>(
         fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
         api,
+        host.modules,
       );
-      extension.activate({
+      await extension.activate({
         extensionMode: 2,
         globalStorageUri: { fsPath: dir },
         extensionUri: { fsPath: dir },
@@ -129,10 +133,85 @@ test('legacy ownership records cannot block repeated single-host activation, cha
       assert.equal(warnings.length, 0);
       for (const item of subscriptions) item.dispose();
       await extension.deactivate();
+      assert.equal(
+        await acquireWindowOwnership(dir),
+        undefined,
+        'ownership must outlive deactivation and pending callbacks until host exit',
+      );
+      await host.exit();
       assert.equal(await readFile(join(dir, 'accounts/fixture.json'), 'utf8'), account);
       assert.equal(await readFile(join(dir, 'agents/fixture.json'), 'utf8'), agent);
     }
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a second host exposes only the warning and retry before any state or provider setup', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-blocked-host-'));
+  const owner = await acquireWindowOwnership(dir);
+  assert.ok(owner);
+  try {
+    const commands = new Map<string, () => Promise<void>>();
+    const warnings: string[] = [];
+    const executed: string[] = [];
+    let chat: { resolveWebviewView(view: unknown): void } | undefined;
+    let retry = false;
+    const disposable = { dispose() {} };
+    const extension = await loadHostModule<typeof import('../../../src/extension.ts')>(
+      fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
+      {
+        commands: {
+          registerCommand: (id: string, handler: () => Promise<void>) => {
+            commands.set(id, handler);
+            return disposable;
+          },
+          executeCommand: async (id: string) => {
+            executed.push(id);
+          },
+        },
+        window: {
+          registerWebviewViewProvider: (_id: string, provider: typeof chat) => {
+            chat = provider;
+            return disposable;
+          },
+          createOutputChannel: () => assert.fail('inactive host must not initialize services'),
+          showWarningMessage: async (message: string) => {
+            warnings.push(message);
+            return retry ? 'Retry' : undefined;
+          },
+          showErrorMessage: async (message: string) => assert.fail(message),
+        },
+      },
+    );
+    await extension.activate({
+      globalStorageUri: { fsPath: dir },
+      subscriptions: [],
+      get secrets() {
+        return assert.fail('inactive host must not access credentials');
+      },
+    } as never);
+    assert.equal(warnings.length, 1);
+    assert.equal(commands.size, 10);
+    const view = { webview: { html: '' } };
+    chat!.resolveWebviewView(view);
+    assert.match(view.webview.html, /another VS Code window/);
+    for (const command of commands.values()) await command();
+    assert.equal(warnings.length, 11);
+    assert.deepEqual(executed, []);
+    retry = true;
+    await commands.get('orpheus.openChat')!();
+    assert.deepEqual(executed, ['workbench.action.reloadWindow']);
+    await extension.deactivate();
+    assert.equal(
+      await acquireWindowOwnership(dir),
+      undefined,
+      'an inactive host cannot release the owner',
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      owner.close((error) => (error ? reject(error) : resolve())),
+    );
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, chmod, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
+import { nodeExecutableModules } from '../../fixtures/nodeExecutable.ts';
 import { AccountStore } from '../../../src/accounts/accounts.ts';
 import { AgentStore } from '../../../src/agents/agents.ts';
 import { FileStorage } from '../../../src/storage/storage.ts';
@@ -11,6 +14,16 @@ import {
   ClaudeAdapterRegistry,
   CLAUDE_UNAVAILABLE_REASON,
 } from '../../../src/providers/claude/claudeAdapterRegistry.ts';
+
+async function fixtureRegistry(executable: string) {
+  return loadHostModule<typeof import('../../../src/providers/claude/claudeAdapterRegistry.ts')>(
+    fileURLToPath(
+      new URL('../../../src/providers/claude/claudeAdapterRegistry.ts', import.meta.url),
+    ),
+    undefined,
+    nodeExecutableModules(executable),
+  );
+}
 
 test('production Claude registry always refuses execution without authentication or runtime I/O', async () => {
   const registry = new ClaudeAdapterRegistry();
@@ -67,12 +80,14 @@ else if (args.join(' ') === 'auth status') {
       throw new Error('Must never start MCP for account management');
     },
   };
-  const registry = new ClaudeAdapterRegistry(options);
+  const { ClaudeAdapterRegistry: Registry } = await fixtureRegistry(executable);
+  const registry = new Registry(options);
   return {
     accounts,
     agents,
     registry,
     options,
+    Registry,
     create: () => createClaudeAccount({ accounts, claudeAdapters: registry }, 'Claude account'),
     failRuntime: (message?: string) => {
       failure = message;
@@ -124,7 +139,7 @@ test('real account management persists records, isolates native authentication, 
     const adapter = await t.registry.ensureConnected(first.id);
     assert.equal(t.registry.resolve(first.id), adapter);
     assert.equal(t.registry.isConnected(first.id), true);
-    const reloadedDirect = new ClaudeAdapterRegistry(t.options);
+    const reloadedDirect = new t.Registry(t.options);
     assert.equal(reloadedDirect.statusFor(first.id).authentication, 'unchecked');
     // A restart must not block a genuinely authenticated account just because its in-memory
     // cache is empty: ensureConnected has nothing recorded to "drift" from yet, so it must
@@ -134,7 +149,7 @@ test('real account management persists records, isolates native authentication, 
     assert.equal(reloadedDirect.statusFor(first.id).authentication, 'authenticated');
     await reloadedDirect.shutdown(first.id);
 
-    const reloaded = new ClaudeAdapterRegistry(t.options);
+    const reloaded = new t.Registry(t.options);
     assert.equal(reloaded.statusFor(first.id).authentication, 'unchecked');
     assert.equal((await reloaded.refreshAccount(first.id)).authentication, 'authenticated');
     await reloaded.signIn(first.id);
@@ -274,7 +289,8 @@ else if (args.join(' ') === 'auth status') {
     },
     confirmNativeExecution,
   };
-  const registry = new ClaudeAdapterRegistry(options);
+  const { ClaudeAdapterRegistry: Registry } = await fixtureRegistry(executable);
+  const registry = new Registry(options);
   const account = await createClaudeAccount(
     { accounts, claudeAdapters: registry },
     'Claude account',
@@ -354,7 +370,7 @@ test('a real submitted turn passes the exact accountId, sessionId and cwd to con
     for await (const event of adapter.streamResponse(threadRef)) events.push(event);
     assert.equal(events.at(-1)?.type, 'done');
     assert.equal(received.length, 1);
-    assert.deepEqual(received[0], {
+    assert.deepEqual(JSON.parse(JSON.stringify(received[0])), {
       accountId: t.accountId,
       context: { sessionId: 'session-42', cwd: t.dir },
     });

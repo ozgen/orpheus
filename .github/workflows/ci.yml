@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Run tests
+        if: ${{ matrix.os != 'ubuntu-latest' }}
+        run: npm test
+        timeout-minutes: 10
+
+      - name: Run tests with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: npm run test:cov
+        timeout-minutes: 10
+
+      - name: Validate LCOV report
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const report = readFileSync('coverage.info', 'utf8');
+          assert.match(report, /^SF:src\//m);
+          assert.match(report, /^DA:\d+,\d+/m);
+          assert.match(report, /^end_of_record$/m);
+          JS
+
+      - name: Upload coverage reports to Codecov
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          slug: ozgen/orpheus
+          files: coverage.info
+          fail_ci_if_error: false
+
+      - name: Package extension
+        run: npm run package

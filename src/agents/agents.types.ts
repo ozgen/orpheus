@@ -23,6 +23,8 @@ export interface Agent {
   instructions?: string;
   model?: string;
   reasoningEffort?: string;
+  // Codex-only; unset defaults to Standard.
+  speed?: 'standard' | 'fast';
   permissionMode?: PermissionMode;
   approvalPolicy?: ApprovalPolicy;
   /** Independent of permissionMode: workspaceWrite never implies network access. */

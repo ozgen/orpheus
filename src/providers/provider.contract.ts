@@ -22,11 +22,15 @@ export interface ModelInfo {
   displayName?: string;
   isDefault?: boolean;
   reasoningEfforts?: ModelReasoningEffort[];
+  // Codex-only today: true only when the live catalog reports a tier it calls "Fast".
+  supportsFastSpeed?: boolean;
 }
 
 export interface PromptOptions {
   model?: string;
   reasoningEffort?: string;
+  // Codex-only: maps to the app-server's serviceTier. Unset/omitted means Standard.
+  speed?: 'standard' | 'fast';
   instructions?: string;
   // Scopes a Claude native-execution authorization grant to this conversation; unused by
   // other providers.

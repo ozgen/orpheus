@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CodexAdapterRegistry } from '../../../src/providers/codex/codexAdapterRegistry.ts';
@@ -122,8 +122,8 @@ test('ensureConnected throws a clear error when no credentials are stored', asyn
   await assert.rejects(() => registry.ensureConnected('missing'), /No stored Codex credentials/);
 });
 
-test('ensureConnected refuses a native account (temporarily disabled), blocking direct and delegated execution without connecting', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-disabled-'));
+test('ensureConnected rejects a changed native identity and shuts down without loading SIWC credentials', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-native-identity-'));
   try {
     const accounts = new AccountStore(new FileStorage(dir));
     await accounts.create({
@@ -134,12 +134,27 @@ test('ensureConnected refuses a native account (temporarily disabled), blocking 
       authenticationMethod: 'native',
       nativeIdentity: { userId: 'user', accountId: 'workspace' },
     });
+    const home = join(dir, 'runtime', 'native', 'native-acc');
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'auth.json'), '{}');
     const connectCalls: string[] = [];
-    const credentials = new CodexCredentialStore(createFakeSecretStore());
+    const adapter = createFakeAdapter(connectCalls);
+    adapter.readNativeIdentity = async () => ({ userId: 'other-user', accountId: 'workspace' });
+    let stopped = false;
+    adapter.shutdown = async () => {
+      stopped = true;
+    };
+    const credentials = new CodexCredentialStore({
+      get: async () => {
+        throw new Error('Native login must not read SIWC secrets');
+      },
+      store: async () => {},
+      delete: async () => {},
+    });
     const registry = new CodexAdapterRegistry(
       credentials,
-      () => createFakeAdapter(connectCalls),
-      undefined,
+      () => adapter,
+      join(dir, 'runtime'),
       undefined,
       undefined,
       undefined,
@@ -147,8 +162,10 @@ test('ensureConnected refuses a native account (temporarily disabled), blocking 
       undefined,
       accounts,
     );
-    await assert.rejects(() => registry.ensureConnected('native-acc'), /temporarily unsupported/);
-    assert.equal(connectCalls.length, 0);
+    await assert.rejects(() => registry.ensureConnected('native-acc'), /identity changed/);
+    assert.equal(connectCalls.length, 1);
+    assert.equal(stopped, true);
+    assert.equal(registry.isConnected('native-acc'), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

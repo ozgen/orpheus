@@ -14,6 +14,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Permission-aware delegation, directed authorization grants and user-reviewed collaboration plans with explicit sequential execution controls.
 - Persistent prompt queues and provider-supported context usage, compaction and steering.
 - Experimental Codex MCP collaboration transport; the dynamic-tools path remains the default. Provider permission compatibility still gates all delegation.
+- Per-agent Speed selection (Standard/Fast) for Codex agents, mapped to the app-server's `serviceTier`, offered only for models whose live catalog entry reports a tier matching the real observed id (`priority`) and name (`Fast`); defaults to Standard and is never persisted for non-Codex agents.
 
 ### Fixed
 
@@ -26,3 +27,5 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 - Consolidated documentation into the existing Spec Kit structure, preserving provider evidence and verification limits.
 - Prepared preview Marketplace metadata and included user-facing documentation in package inputs. This does not resolve existing provider packaging restrictions or publish a release.
+- Added a Node 24, three-platform (macOS/Windows/Ubuntu) CI workflow with coverage reporting, and a manual release workflow (bump-and-release / publish-existing-tag) that builds a native-runner VSIX per Codex target platform and publishes to the VS Code Marketplace via OIDC Trusted Publishing instead of a long-lived token.
+- Raised the declared minimum Node version from `>=22.6.0` to `>=22.12.0`, the true floor set by `@microsoft/copilot-sdk`'s own `engines.node` range.

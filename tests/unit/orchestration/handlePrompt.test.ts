@@ -579,8 +579,13 @@ test('any queued prompt can steer the active turn; acceptance consumes it once w
       accept = resolve;
     });
     const instructions: string[] = [];
+    let steeringStarted!: () => void;
+    const steeringReady = new Promise<void>((resolve) => {
+      steeringStarted = resolve;
+    });
     adapter.steer = async (_thread, text) => {
       instructions.push(text);
+      steeringStarted();
       await gate;
       return { accepted: true };
     };
@@ -596,8 +601,7 @@ test('any queued prompt can steer the active turn; acceptance consumes it once w
     const first = await orchestration.enqueue('session-1', 'agent-1', 'First follow-up');
     const last = await orchestration.enqueue('session-1', 'agent-1', 'Promote last');
     const promotion = orchestration.steerQueued('session-1', 'agent-1', last.id, activeId, 'turn');
-    for (let i = 0; i < 100 && !(await sessions.getTask('session-1', last.id))?.steering; i++)
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    await steeringReady;
     assert.equal((await sessions.getTask('session-1', last.id))?.status, 'queued');
     await assert.rejects(
       () => orchestration.steerQueued('session-1', 'agent-1', last.id, activeId, 'turn'),

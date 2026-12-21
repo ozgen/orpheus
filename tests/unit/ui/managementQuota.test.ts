@@ -432,3 +432,156 @@ test('Gemini account management exposes native status, models and quota while ag
   assert.equal(saved.model, undefined);
   assert.equal(saved.networkAccess, undefined);
 });
+
+function openCodexAgentForEdit(ui: ReturnType<typeof mount>, agent: Record<string, unknown>) {
+  ui.send({
+    agents: [agent],
+    accounts: [{ id: 'one', label: 'Codex', provider: 'codex', connected: true, agentCount: 1 }],
+    modelsByAccount: {},
+  });
+  descendants(
+    ui.doc.getElementById('agents-list'),
+    (node) => node.tagName === 'button' && node.textContent === 'Edit',
+  )[0].dispatch('click');
+  return agent;
+}
+
+test('Speed preserves a saved Fast preference while the model catalog is still loading, and blocks saving until confirmed', () => {
+  const ui = mount();
+  openCodexAgentForEdit(ui, {
+    id: 'a',
+    alias: 'coder',
+    accountId: 'one',
+    provider: 'codex',
+    model: 'fake-model',
+    speed: 'fast',
+  });
+  assert.equal(ui.doc.getElementById('agent-speed').value, 'fast');
+  assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, true);
+  assert.equal(ui.doc.getElementById('agent-speed-unsupported').hidden, true);
+  assert.ok(ui.messages.some((m) => m.type === 'loadModels' && m.accountId === 'one'));
+
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  assert.equal(ui.doc.getElementById('agent-form-error').hidden, false);
+  assert.match(ui.doc.getElementById('agent-form-error').textContent, /not confirmed/);
+  assert.equal(
+    ui.messages.some((m) => m.type === 'updateAgent' || m.type === 'createAgent'),
+    false,
+  );
+});
+
+test('Speed keeps a Fast preference selected and allows saving once the catalog confirms support', () => {
+  const ui = mount();
+  const agent = openCodexAgentForEdit(ui, {
+    id: 'a',
+    alias: 'coder',
+    accountId: 'one',
+    provider: 'codex',
+    model: 'fake-model',
+    speed: 'fast',
+  });
+  ui.send({
+    agents: [agent],
+    accounts: [{ id: 'one', label: 'Codex', provider: 'codex', connected: true, agentCount: 1 }],
+    modelsByAccount: {
+      one: [{ id: 'fake-model', displayName: 'Fake model', supportsFastSpeed: true }],
+    },
+  });
+  assert.equal(ui.doc.getElementById('agent-speed').value, 'fast');
+  assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, false);
+  assert.equal(ui.doc.getElementById('agent-speed-unsupported').hidden, true);
+
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  const saved = ui.messages
+    .slice()
+    .reverse()
+    .find((m) => m.type === 'updateAgent')?.agent as Record<string, unknown>;
+  assert.equal(saved.speed, 'fast');
+});
+
+test('Speed never silently downgrades a Fast preference once the catalog rules it out — it warns and blocks saving until the user explicitly changes it', () => {
+  const ui = mount();
+  const agent = openCodexAgentForEdit(ui, {
+    id: 'a',
+    alias: 'coder',
+    accountId: 'one',
+    provider: 'codex',
+    model: 'fake-model-no-fast',
+    speed: 'fast',
+  });
+  ui.send({
+    agents: [agent],
+    accounts: [{ id: 'one', label: 'Codex', provider: 'codex', connected: true, agentCount: 1 }],
+    modelsByAccount: { one: [{ id: 'fake-model-no-fast', displayName: 'No fast' }] },
+  });
+  assert.equal(ui.doc.getElementById('agent-speed').value, 'fast');
+  assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, true);
+  assert.equal(ui.doc.getElementById('agent-speed-unsupported').hidden, false);
+
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  assert.equal(ui.doc.getElementById('agent-form-error').hidden, false);
+  assert.equal(
+    ui.messages.some((m) => m.type === 'updateAgent'),
+    false,
+  );
+
+  ui.doc.getElementById('agent-speed').value = 'standard';
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  const saved = ui.messages
+    .slice()
+    .reverse()
+    .find((m) => m.type === 'updateAgent')?.agent as Record<string, unknown>;
+  assert.equal(saved.speed, 'standard');
+});
+
+test('Speed field and its help text are hidden for non-Codex accounts, and a stale value is never persisted for them', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    accounts: [
+      { id: 'one', label: 'Codex', provider: 'codex', connected: true, agentCount: 0 },
+      { id: 'two', label: 'Copilot', provider: 'copilot', connected: true, agentCount: 0 },
+    ],
+    modelsByAccount: {},
+  });
+  ui.doc.getElementById('agent-new').dispatch('click');
+  assert.equal(ui.doc.getElementById('agent-speed-field').hidden, false);
+  ui.doc.getElementById('agent-accountId').value = 'two';
+  ui.doc.getElementById('agent-accountId').dispatch('change');
+  assert.equal(ui.doc.getElementById('agent-speed-field').hidden, true);
+  // Simulate a stale 'fast' value surviving on the (hidden) control regardless of how it got there.
+  ui.doc.getElementById('agent-speed').value = 'fast';
+  ui.doc.getElementById('agent-alias').value = 'helper';
+  ui.doc.getElementById('agent-form').dispatch('submit');
+  const saved = ui.messages
+    .slice()
+    .reverse()
+    .find((m) => m.type === 'createAgent')?.agent as Record<string, unknown>;
+  assert.equal(saved.provider, 'copilot');
+  assert.equal(saved.speed, undefined);
+});
+
+test('Changing the selected model within a Codex account re-evaluates Fast support and resets Speed to Standard', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    accounts: [{ id: 'one', label: 'Codex', provider: 'codex', connected: true, agentCount: 0 }],
+    modelsByAccount: {
+      one: [
+        { id: 'fake-model', displayName: 'Fake model', supportsFastSpeed: true },
+        { id: 'fake-model-no-fast', displayName: 'No fast' },
+      ],
+    },
+  });
+  ui.doc.getElementById('agent-new').dispatch('click');
+  ui.doc.getElementById('agent-model').value = 'fake-model';
+  ui.doc.getElementById('agent-model').dispatch('change');
+  assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, false);
+  ui.doc.getElementById('agent-speed').value = 'fast';
+
+  ui.doc.getElementById('agent-model').value = 'fake-model-no-fast';
+  ui.doc.getElementById('agent-model').dispatch('change');
+  assert.equal(ui.doc.getElementById('agent-speed').value, 'standard');
+  assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, true);
+  assert.equal(ui.doc.getElementById('agent-speed-unsupported').hidden, true);
+});

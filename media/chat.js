@@ -187,7 +187,7 @@
     if (agent?.provider === 'claude')
       return 'Native mode; no filesystem/network sandbox; each turn requires confirmation';
     if (agent?.provider === 'copilot')
-      return 'Copilot tool approval policy; no Codex-equivalent OS or network sandbox guarantee';
+      return `${{ readOnly: 'Ask for approval', workspaceWrite: 'Assisted approvals', dangerFullAccess: 'Allow all tools' }[agent.permissionMode] || 'Ask for approval'} · Copilot tool policy; no OS sandbox guarantee`;
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
     const mode =
       { readOnly: 'Read-only', workspaceWrite: 'Workspace write', dangerFullAccess: 'Full access' }[
@@ -218,7 +218,7 @@
       byId('model').textContent = agent?.model || 'Default model';
       byId('reasoning').textContent = agent?.reasoningEffort || 'Default reasoning';
       const permission = byId('permissions');
-      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'copilot' || agent?.provider === 'claude' || agent?.provider === 'antigravity' ? '.' : '. Change for this conversation only.'}`;
+      permission.title = `@${agent?.alias || 'Agent'} · ${permissionLabel(agent)}${agent?.provider === 'claude' || agent?.provider === 'antigravity' ? '.' : '. Change for this conversation only.'}`;
       permission.setAttribute('aria-label', permission.title);
       permission.dataset.mode =
         agent?.provider === 'copilot' ||
@@ -236,7 +236,11 @@
             : agent?.provider === 'claude'
               ? 'Native policy'
               : agent?.provider === 'copilot'
-                ? 'Tool approvals'
+                ? {
+                    readOnly: 'Tool approvals',
+                    workspaceWrite: 'Assisted',
+                    dangerFullAccess: 'Allow all tools',
+                  }[agent.permissionMode] || 'Tool approvals'
                 : currentState.workspaceFree
                   ? 'Chat only'
                   : {
@@ -256,7 +260,7 @@
           !agent ||
           !agentAvailable(agent) ||
           (['claude', 'antigravity'].includes(agent.provider) && id !== 'permissions') ||
-          (id === 'permissions' && agent.provider !== 'codex');
+          (id === 'permissions' && !['codex', 'copilot'].includes(agent.provider));
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
           ? 'Available after this turn finishes; changes apply to the next turn'

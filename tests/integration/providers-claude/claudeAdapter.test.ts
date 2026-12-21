@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -384,6 +385,92 @@ test('abort during MCP setup cleans the late connection without submitting', asy
   await adapter.shutdown();
   assert.equal(stopped, 1);
   assert.equal(launches, 0);
+});
+
+test('cancellation after process exit waits for stdio close without signalling an exited child', async () => {
+  const t = await setup();
+  let releaseClose: (() => void) | undefined;
+  try {
+    const { threadRef } = await t.submit('hold');
+    const iterator = t.adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).value?.type, 'delta');
+    const child = t.children[0];
+    const kill = child.kill.bind(child);
+    let attempts = 0;
+    child.kill = () => {
+      attempts++;
+      return false;
+    };
+    const emit = child.emit.bind(child);
+    const closePending = new Promise<void>((resolve) => {
+      // Hold the close notification to exercise the interval after exit deterministically.
+      child.emit = (event: string | symbol, ...args: unknown[]) => {
+        if (event !== 'close') return emit(event, ...args);
+        releaseClose = () => {
+          releaseClose = undefined;
+          child.emit = emit;
+          emit(event, ...args);
+        };
+        resolve();
+        return true;
+      };
+    });
+    const closed = once(child, 'close');
+    kill('SIGKILL');
+    await closePending;
+    const cancelled = t.adapter.cancel(threadRef);
+    void cancelled.catch(() => {});
+    await Promise.resolve();
+    assert.equal(attempts, 0);
+    releaseClose!();
+    await cancelled;
+    await closed;
+    assert.equal((await iterator.next()).value?.type, 'error');
+    await iterator.return?.();
+  } finally {
+    releaseClose?.();
+    await t.cleanup();
+  }
+});
+
+test('truncated stdout waits for process closure without signalling the exiting runtime', async () => {
+  const t = await setup();
+  let release: (() => void) | undefined;
+  try {
+    const { threadRef } = await t.submit('hold');
+    const iterator = t.adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).value?.type, 'delta');
+    const child = t.children[0];
+    const kill = child.kill.bind(child);
+    release = () => {
+      kill('SIGKILL');
+    };
+    let attempts = 0;
+    child.kill = () => {
+      attempts++;
+      return false;
+    };
+    child.stdout.emit('data', Buffer.from('{"type":'));
+    child.stdout.emit('end');
+    let settled = false;
+    const terminal = iterator.next().then((event) => {
+      settled = true;
+      return event;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts, 0);
+    assert.equal(settled, false);
+    const closed = once(child, 'close');
+    release();
+    await closed;
+    const event = (await terminal).value;
+    assert.equal(event?.type, 'error');
+    assert.match((event as { message: string }).message, /Truncated Claude runtime stream frame/);
+    assert.equal((await iterator.next()).done, true);
+  } finally {
+    release?.();
+    await t.cleanup();
+  }
 });
 
 test('launcher failure surfaces and interruption failure rejects until the owned child closes', async () => {

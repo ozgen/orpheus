@@ -148,6 +148,44 @@ rl.on('line', (line) => {
               isDefault: true,
               defaultReasoningEffort: 'medium',
               supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              // Real shape observed in the vendored catalog: the Fast tier's id is
+              // "priority", displayed under the catalog's own "Fast" label.
+              serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }],
+            },
+            {
+              model: 'fake-model-no-fast',
+              displayName: 'Fake model (no Fast)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [],
+            },
+            {
+              model: 'fake-model-fast-default',
+              displayName: 'Fake model (Fast is the catalog default)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              // The catalog's own default can legitimately be the Fast tier; Orpheus
+              // must never treat defaultServiceTier as meaning "Standard".
+              defaultServiceTier: 'priority',
+              serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed' }],
+            },
+            {
+              model: 'fake-model-bad-tier-id',
+              displayName: 'Fake model (tier name matches, id does not)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [{ id: 'not-priority', name: 'Fast', description: 'decoy' }],
+            },
+            {
+              model: 'fake-model-bad-tier-name',
+              displayName: 'Fake model (tier id matches, name does not)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [{ id: 'priority', name: 'Not Fast', description: 'decoy' }],
             },
           ],
           nextCursor: null,
@@ -188,6 +226,24 @@ rl.on('line', (line) => {
         break;
       }
       const input = req.params.input as { text: string }[];
+      if (input[0].text === 'retry-error' || input[0].text === 'terminal-error') {
+        const failed = input[0].text === 'terminal-error';
+        send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        notify('error', {
+          threadId,
+          error: { message: 'Fixture provider error' },
+          willRetry: !failed,
+        });
+        if (!failed) notify('item/agentMessage/delta', { threadId, delta: 'Recovered' });
+        notify('turn/completed', {
+          threadId,
+          turn: {
+            status: failed ? 'failed' : 'completed',
+            error: failed ? { message: 'Fixture provider error' } : null,
+          },
+        });
+        break;
+      }
       if (input[0].text === 'presentation') {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         notify('item/agentMessage/delta', {

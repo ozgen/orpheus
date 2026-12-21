@@ -20,6 +20,28 @@ async function createConnectedAdapter(): Promise<CodexAdapter> {
   return adapter;
 }
 
+for (const failed of [false, true]) {
+  test(`provider error notifications preserve the ${failed ? 'failed' : 'recovered'} turn status`, async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        failed ? 'terminal-error' : 'retry-error',
+      );
+      const events = [];
+      for await (const event of adapter.streamResponse(threadRef)) events.push(event);
+      assert.deepEqual(
+        events,
+        failed
+          ? [{ type: 'error', message: 'Fixture provider error' }]
+          : [{ type: 'delta', text: 'Recovered' }, { type: 'done' }],
+      );
+    } finally {
+      await adapter.shutdown();
+    }
+  });
+}
+
 test('submitPrompt starts a thread and streamResponse yields deltas then done', async () => {
   const adapter = await createConnectedAdapter();
   try {
@@ -391,7 +413,7 @@ test('the pinned real binary initializes with isolated SIWC configuration (no in
       /-32600: codex account authentication required to read rate limits/,
     );
   } finally {
-    adapter.dispose();
+    await adapter.shutdown();
     await rm(home, { recursive: true, force: true });
   }
 });
@@ -421,6 +443,129 @@ test('agent configuration and explicit native security settings reach the wire',
     assert.deepEqual(sent.turn.input, [{ type: 'text', text: 'inspect', text_elements: [] }]);
   } finally {
     adapter.dispose();
+  }
+});
+
+test('listModels reports supportsFastSpeed only for a catalog tier matching both the real id and name', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const models = await adapter.listModels();
+    const byId = Object.fromEntries(models.map((m) => [m.id, m]));
+    assert.equal(byId['fake-model'].supportsFastSpeed, true);
+    assert.equal(byId['fake-model-no-fast'].supportsFastSpeed, undefined);
+    assert.equal(byId['fake-model-fast-default'].supportsFastSpeed, true);
+    assert.equal(byId['fake-model-bad-tier-id'].supportsFastSpeed, undefined);
+    assert.equal(byId['fake-model-bad-tier-name'].supportsFastSpeed, undefined);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('a model whose catalog default is Fast still sends an explicit "default" serviceTier for Standard (defaultServiceTier never means Standard)', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      model: 'fake-model-fast-default',
+    });
+    assert.equal(sent.thread.serviceTier, 'default');
+    assert.equal(sent.turn.serviceTier, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('speed: "fast" resolves to the real catalog tier id, never a hardcoded "fast" literal', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const { sent } = await inspectSentConfig(adapter, undefined, {
+      model: 'fake-model',
+      speed: 'fast',
+    });
+    assert.equal(sent.thread.serviceTier, 'priority');
+    assert.equal(sent.turn.serviceTier, 'priority');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+for (const model of ['fake-model-no-fast', 'fake-model-bad-tier-id', 'fake-model-bad-tier-name']) {
+  test(`requesting speed: "fast" against ${model} is rejected, never silently downgraded to Standard`, async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      await assert.rejects(
+        () => adapter.submitPrompt(undefined, 'inspect', { model, speed: 'fast' }),
+        /Fast speed is not supported by the selected model/,
+      );
+    } finally {
+      adapter.dispose();
+    }
+  });
+}
+
+test('switching from Fast to Standard on the same thread explicitly resets the service tier on the next turn', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const first = await inspectSentConfig(adapter, undefined, {
+      model: 'fake-model',
+      speed: 'fast',
+    });
+    assert.equal(first.sent.turn.serviceTier, 'priority');
+    const second = await inspectSentConfig(adapter, first.threadRef, {
+      model: 'fake-model',
+      speed: 'standard',
+    });
+    assert.equal(second.sent.turn.serviceTier, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('switching from Fast to a model without a Fast tier explicitly sends the default service tier, never carrying the prior Fast selection forward', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const first = await inspectSentConfig(adapter, undefined, {
+      model: 'fake-model',
+      speed: 'fast',
+    });
+    assert.equal(first.sent.turn.serviceTier, 'priority');
+    // The thread is already loaded, so only turn/start fires again (thread/start
+    // or thread/resume is not resent) — the turn-level reset is what matters here.
+    const second = await inspectSentConfig(adapter, first.threadRef, {
+      model: 'fake-model-no-fast',
+    });
+    assert.equal(second.sent.turn.serviceTier, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('switching from Fast to Standard across thread/resume explicitly resets the service tier', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'orpheus-speed-resume-'));
+  const make = () =>
+    new CodexAdapter(() => ({
+      command: process.execPath,
+      args: ['--experimental-strip-types', fixturePath],
+    }));
+  let adapter = make();
+  try {
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    const started = await inspectSentConfig(adapter, undefined, {
+      model: 'fake-model',
+      speed: 'fast',
+    });
+    assert.equal(started.sent.thread.serviceTier, 'priority');
+
+    await adapter.shutdown();
+    adapter = make();
+    await adapter.connect({ authenticationMethod: 'native', codexHome: home });
+    const resumed = await inspectSentConfig(adapter, started.threadRef, {
+      model: 'fake-model',
+      speed: 'standard',
+    });
+    assert.equal(resumed.sent.thread.serviceTier, 'default');
+  } finally {
+    await adapter.shutdown();
+    await rm(home, { recursive: true, force: true });
   }
 });
 
@@ -841,6 +986,10 @@ test('native login handles early completion, persists across restart and uses na
     // Native omits modelProvider so the binary uses its own logged-in provider,
     // rather than an unregistered, unverified override (T078 investigation).
     assert.equal(first.sent.thread.modelProvider, undefined);
+    assert.equal(
+      (first.sent.thread.config as Record<string, unknown>).default_permissions,
+      'orpheus-account-write-offline',
+    );
     assert.equal(first.sent.thread.sandbox, undefined);
     assert.equal(first.sent.turn.sandboxPolicy, undefined);
     assert.equal(first.sent.turn.permissions, 'orpheus-account-write-offline');
@@ -894,6 +1043,10 @@ test('native omits modelProvider at thread/start, thread/resume and turn/start; 
     await native.connect({ authenticationMethod: 'native', codexHome: home });
     const resumed = await inspectSentConfig(native, started.threadRef, { cwd: '/workspace' });
     assert.equal(resumed.sent.thread.modelProvider, undefined);
+    assert.equal(
+      (resumed.sent.thread.config as Record<string, unknown>).default_permissions,
+      'orpheus-account-read-offline',
+    );
   } finally {
     await native.shutdown();
     await rm(home, { recursive: true, force: true });
