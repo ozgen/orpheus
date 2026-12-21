@@ -28,6 +28,7 @@ export interface AgentDetail {
   instructions?: string;
   model?: string;
   reasoningEffort?: string;
+  speed?: 'standard' | 'fast';
   permissionMode?: PermissionMode;
   approvalPolicy?: ApprovalPolicy;
   networkAccess?: boolean;

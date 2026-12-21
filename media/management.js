@@ -136,12 +136,18 @@
       select.value = previous;
   }
 
-  function populateModelOptions(accountId, selectedModel, selectedEffort) {
+  function populateModelOptions(accountId, selectedModel, selectedEffort, selectedSpeed) {
+    const catalogLoaded = currentState.modelsByAccount[accountId] !== undefined;
     const models = currentState.modelsByAccount[accountId] || [];
     const modelSelect = byId('agent-model');
     modelSelect.replaceChildren(new Option('Provider default', ''));
     for (const model of models) {
       modelSelect.appendChild(new Option(model.displayName ?? model.id, model.id));
+    }
+    if (selectedModel && !models.some((m) => m.id === selectedModel)) {
+      // Catalog not loaded yet (or model no longer offered); keep the id selected
+      // so a later catalog load can resolve it instead of silently reverting to default.
+      modelSelect.appendChild(new Option(selectedModel, selectedModel));
     }
     modelSelect.value = selectedModel || '';
 
@@ -153,7 +159,24 @@
     }
     effortSelect.value = selectedEffort || '';
 
-    if (!currentState.modelsByAccount[accountId] && accountId) {
+    const speedSelect = byId('agent-speed');
+    speedSelect.replaceChildren(new Option('Standard', 'standard'), new Option('Fast', 'fast'));
+    const fastOption = speedSelect.lastElementChild;
+    const warning = byId('agent-speed-unsupported');
+    const fastConfirmedSupported = catalogLoaded && !!current?.supportsFastSpeed;
+    const fastConfirmedUnsupported = catalogLoaded && !current?.supportsFastSpeed;
+    // Disabled whenever support isn't positively confirmed yet — blocks a *new*
+    // Fast pick both while loading and once it's confirmed unsupported, but
+    // never clears an already-selected value out from under the user.
+    fastOption.disabled = !fastConfirmedSupported;
+    speedSelect.value = selectedSpeed === 'fast' ? 'fast' : 'standard';
+    // Never silently downgrade a saved Fast preference. While pending, leave it
+    // selected with no warning (it may yet be confirmed). Once the catalog
+    // positively rules it out, keep it selected but surface the conflict and
+    // require the user to explicitly change it (enforced again at submit).
+    warning.hidden = !(selectedSpeed === 'fast' && fastConfirmedUnsupported);
+
+    if (!catalogLoaded && accountId) {
       vscode.postMessage({ type: 'loadModels', accountId });
     }
   }
@@ -169,6 +192,7 @@
     byId('agent-permissionMode-field').hidden = !isCodex;
     byId('agent-approvalPolicy-field').hidden = !isCodex;
     byId('agent-networkAccess-field').hidden = !isCodex;
+    byId('agent-speed-field').hidden = !isCodex;
   }
 
   function openAgentForm(agent) {
@@ -185,7 +209,12 @@
     byId('agent-delegationAuthorization').value = agent?.delegationAuthorization || '';
     populateAccountOptions(agent);
     byId('agent-accountId').value = agent?.accountId || currentState.accounts[0]?.id || '';
-    populateModelOptions(byId('agent-accountId').value, agent?.model, agent?.reasoningEffort);
+    populateModelOptions(
+      byId('agent-accountId').value,
+      agent?.model,
+      agent?.reasoningEffort,
+      agent?.speed,
+    );
     updateCapabilityFieldsVisibility(byId('agent-accountId').value);
     byId('agent-duplicate').hidden = !agent;
     byId('agent-delete').hidden = !agent;
@@ -198,8 +227,13 @@
     byId('agent-form').hidden = true;
   });
   byId('agent-accountId').addEventListener('change', (event) => {
-    populateModelOptions(event.target.value, undefined, undefined);
+    populateModelOptions(event.target.value, undefined, undefined, undefined);
     updateCapabilityFieldsVisibility(event.target.value);
+  });
+  byId('agent-model').addEventListener('change', (event) => {
+    // Fast's availability is model-level, not account-level; re-evaluate it
+    // whenever the model changes, resetting effort/speed for the new model.
+    populateModelOptions(byId('agent-accountId').value, event.target.value, undefined, undefined);
   });
   byId('agent-duplicate').addEventListener('click', () => {
     if (editingId) vscode.postMessage({ type: 'duplicateAgent', id: editingId });
@@ -226,6 +260,16 @@
       errorEl.hidden = false;
       return;
     }
+    if (
+      providerOf(accountId) === 'codex' &&
+      byId('agent-speed').value === 'fast' &&
+      byId('agent-speed').lastElementChild.disabled
+    ) {
+      errorEl.textContent =
+        'Fast speed is not confirmed for the selected model. Choose Standard, or select a model that supports Fast.';
+      errorEl.hidden = false;
+      return;
+    }
     const agent = {
       id: editingId || undefined,
       alias,
@@ -236,6 +280,7 @@
       instructions: byId('agent-instructions').value.trim() || undefined,
       model: byId('agent-model').value || undefined,
       reasoningEffort: byId('agent-reasoningEffort').value || undefined,
+      speed: providerOf(accountId) === 'codex' ? byId('agent-speed').value || undefined : undefined,
       permissionMode: byId('agent-permissionMode').value || undefined,
       approvalPolicy: byId('agent-approvalPolicy').value || undefined,
       networkAccess: byId('agent-networkAccess').checked,
@@ -899,6 +944,7 @@
         byId('agent-accountId').value,
         byId('agent-model').value,
         byId('agent-reasoningEffort').value,
+        byId('agent-speed').value,
       );
     }
     byId('delegation-unavailable').hidden = currentState.agents.length >= 2;

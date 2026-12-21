@@ -43,6 +43,7 @@ Gemini initially supports one native Google account with multiple independent ag
 - Agent-led collaboration planning: any eligible agent can propose a multi-task plan for you to edit, approve, or reject. Approval never starts execution by itself.
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
 - Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
+- Per-agent Speed selection for Codex (Standard/Fast), mapped to the app-server's `serviceTier`; Fast is offered only when the selected model's live catalog reports support for it, and defaults to Standard.
 - Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. No Orpheus-level sandbox; runs under the CLI's own policy and billing.
 
 ## MCP, discovery and delegation

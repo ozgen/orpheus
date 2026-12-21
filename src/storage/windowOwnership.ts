@@ -15,7 +15,9 @@ export async function acquireWindowOwnership(storage: string): Promise<Server | 
   const server = createServer((socket) => socket.destroy());
   return new Promise((resolve, reject) => {
     const failed = (error: NodeJS.ErrnoException) => {
-      if (error.code === 'EADDRINUSE') resolve(undefined);
+      // Windows can report an already-held exclusive port as EACCES rather than
+      // EADDRINUSE; both mean the same thing here: another process owns this port.
+      if (error.code === 'EADDRINUSE' || error.code === 'EACCES') resolve(undefined);
       else reject(error);
     };
     server.once('error', failed);

@@ -14,6 +14,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Permission-aware delegation, directed authorization grants and user-reviewed collaboration plans with explicit sequential execution controls.
 - Persistent prompt queues and provider-supported context usage, compaction and steering.
 - Experimental Codex MCP collaboration transport; the dynamic-tools path remains the default. Provider permission compatibility still gates all delegation.
+- Per-agent Speed selection (Standard/Fast) for Codex agents, mapped to the app-server's `serviceTier`, offered only for models whose live catalog entry reports a tier matching the real observed id (`priority`) and name (`Fast`); defaults to Standard and is never persisted for non-Codex agents.
 
 ### Fixed
 

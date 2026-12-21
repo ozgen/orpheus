@@ -148,6 +148,44 @@ rl.on('line', (line) => {
               isDefault: true,
               defaultReasoningEffort: 'medium',
               supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              // Real shape observed in the vendored catalog: the Fast tier's id is
+              // "priority", displayed under the catalog's own "Fast" label.
+              serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }],
+            },
+            {
+              model: 'fake-model-no-fast',
+              displayName: 'Fake model (no Fast)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [],
+            },
+            {
+              model: 'fake-model-fast-default',
+              displayName: 'Fake model (Fast is the catalog default)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              // The catalog's own default can legitimately be the Fast tier; Orpheus
+              // must never treat defaultServiceTier as meaning "Standard".
+              defaultServiceTier: 'priority',
+              serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed' }],
+            },
+            {
+              model: 'fake-model-bad-tier-id',
+              displayName: 'Fake model (tier name matches, id does not)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [{ id: 'not-priority', name: 'Fast', description: 'decoy' }],
+            },
+            {
+              model: 'fake-model-bad-tier-name',
+              displayName: 'Fake model (tier id matches, name does not)',
+              isDefault: false,
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }],
+              serviceTiers: [{ id: 'priority', name: 'Not Fast', description: 'decoy' }],
             },
           ],
           nextCursor: null,

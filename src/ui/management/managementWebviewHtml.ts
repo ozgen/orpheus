@@ -52,6 +52,13 @@ export function renderManagementHtml({
       <label>Reasoning effort
         <select id="agent-reasoningEffort"><option value="">Provider default</option></select>
       </label>
+      <div id="agent-speed-field">
+        <label>Speed
+          <select id="agent-speed"></select>
+        </label>
+        <div class="info-line">Fast responds more quickly but consumes credits faster than Standard.</div>
+        <div class="info-line" id="agent-speed-unsupported" hidden>Fast is not available for the selected model. Choose Standard to continue, or select a model that supports Fast.</div>
+      </div>
       <label>Custom instructions <textarea id="agent-instructions"></textarea></label>
       <label id="agent-permissionMode-field">Permission mode
         <select id="agent-permissionMode">

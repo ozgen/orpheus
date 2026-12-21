@@ -24,7 +24,7 @@ export function nativeBootIdentity(): string {
         '-Command',
         "(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime().ToString('o')",
       ],
-      { encoding: 'utf8', timeout: 10000, windowsHide: true },
+      { encoding: 'utf8', timeout: 30000, windowsHide: true },
     ).trim();
   throw new Error('Unsupported execution ownership platform');
 }

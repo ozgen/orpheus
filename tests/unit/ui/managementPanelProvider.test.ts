@@ -153,10 +153,12 @@ test('management host creates, edits, duplicates, deletes and renames with share
         accountId: 'account',
         provider: 'codex',
         executionTimeoutSeconds: 0,
+        speed: 'fast',
       },
     });
     const agent = (await agents.list())[0];
     assert.equal(agent.alias, 'coder');
+    assert.equal(agent.speed, 'fast');
     assert.equal(
       messages.some((message) => message.type === 'agentSaved'),
       true,
@@ -169,6 +171,7 @@ test('management host creates, edits, duplicates, deletes and renames with share
     const duplicate = (await agents.list()).find((entry) => entry.id !== agent.id);
     assert.equal(duplicate?.instructions, 'Updated');
     assert.equal(duplicate?.executionTimeoutSeconds, 0);
+    assert.equal(duplicate?.speed, 'fast');
     await host.handleMessage({ type: 'deleteAgent', id: agent.id });
     assert.equal(await agents.get(agent.id), undefined);
     await host.handleMessage({ type: 'renameAccount', id: 'account' });

@@ -91,6 +91,15 @@ export interface CodexModel {
   isDefault: boolean;
   defaultReasoningEffort: string;
   supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
+  serviceTiers?: { id: string; name: string; description: string }[];
+}
+
+// Matched against the real tier the vendored Codex catalog reports for "Fast"
+// ({id: "priority", name: "Fast"}, verified via the vendored binary). Checking
+// both guards against trusting either an opaque-by-spec id or a display-only
+// name alone.
+function isFastServiceTier(tier: { id: string; name: string }): boolean {
+  return tier.id === 'priority' && tier.name?.trim().toLowerCase() === 'fast';
 }
 interface TurnStream {
   queue: StreamEvent[];
@@ -566,6 +575,13 @@ export class CodexAdapter implements ProviderAdapter {
       throw new Error('Configured model is not present in the Codex catalog; select a model');
     const model = options?.model ?? selectedModel?.model;
     const effort = options?.reasoningEffort ?? selectedModel?.defaultReasoningEffort;
+    const fastTier = selectedModel?.serviceTiers?.find(isFastServiceTier);
+    const requestedSpeed = options?.speed ?? 'standard';
+    if (requestedSpeed === 'fast' && !fastTier)
+      throw new Error('Fast speed is not supported by the selected model');
+    // Sent unconditionally (never omitted) so a prior Fast selection can never persist:
+    // the app-server's serviceTier is sticky across subsequent turns within a thread.
+    const serviceTier = requestedSpeed === 'fast' ? fastTier!.id : 'default';
     const approvalPolicy = options?.workspaceFree
       ? 'never'
       : (options?.approvalPolicy ?? 'on-request');
@@ -585,6 +601,7 @@ export class CodexAdapter implements ProviderAdapter {
     const denies = Object.fromEntries(this.protectedPaths.map((path) => [path, 'deny']));
     const config = {
       model,
+      serviceTier,
       developerInstructions: options?.instructions,
       cwd,
       // Native already has its own logged-in provider; only SIWC needs an explicit
@@ -669,6 +686,7 @@ export class CodexAdapter implements ProviderAdapter {
         input: [{ type: 'text', text: prompt, text_elements: [] }],
         model,
         effort,
+        serviceTier,
         approvalPolicy,
         approvalsReviewer: 'user',
         sandboxPolicy: permissionProfile
@@ -1003,6 +1021,7 @@ export class CodexAdapter implements ProviderAdapter {
         effort: r.reasoningEffort,
         description: r.description,
       })),
+      supportsFastSpeed: model.serviceTiers?.some(isFastServiceTier) || undefined,
     }));
   }
   async readAccount(): Promise<unknown> {

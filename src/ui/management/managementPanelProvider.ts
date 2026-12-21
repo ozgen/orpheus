@@ -641,6 +641,7 @@ export class ManagementPanelProvider {
         instructions: agent.instructions,
         model: agent.model,
         reasoningEffort: agent.reasoningEffort,
+        speed: agent.speed,
         permissionMode: agent.permissionMode,
         approvalPolicy: agent.approvalPolicy,
         networkAccess: agent.networkAccess,
