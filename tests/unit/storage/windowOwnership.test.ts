@@ -91,7 +91,7 @@ test('an unrelated listener blocks ownership without selecting another port', as
     first = undefined;
     await new Promise<void>((resolve, reject) => {
       foreign.once('error', reject);
-      foreign.listen({ host: '0.0.0.0', port, exclusive: true }, resolve);
+      foreign.listen({ host: '127.0.0.1', port, exclusive: true }, resolve);
     });
     assert.equal(await acquireWindowOwnership(root), undefined);
   } finally {
