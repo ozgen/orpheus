@@ -25,6 +25,9 @@ import {
   stopAntigravityProcess,
 } from './antigravityRuntime.ts';
 
+// CLI versions verified live for conversation-only execution (same restricted toolset, no extra capabilities).
+export const VERIFIED_ANTIGRAVITY_VERSIONS = ['1.5.32', '1.6.2'];
+
 export interface AntigravityHandle {
   executable: string;
   identity: string;
@@ -279,7 +282,7 @@ export class AntigravityAdapter implements ProviderAdapter {
       );
       if (
         initialized.protocolVersion !== PROTOCOL_VERSION ||
-        initialized.agentInfo?.version !== '1.5.32'
+        !VERIFIED_ANTIGRAVITY_VERSIONS.includes(initialized.agentInfo?.version ?? '')
       )
         throw new Error(
           'This Antigravity runtime version has not been verified for conversation-only execution',

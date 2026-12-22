@@ -127,6 +127,59 @@ test('official SDK transport streams independent sessions, denies permissions, c
   }
 });
 
+test('runtime version verification accepts CLI 1.6.2 alongside 1.5.32 and rejects an unverified version', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orpheus-agy-version-'));
+  const old = process.env.HOME,
+    oldProfile = process.env.USERPROFILE;
+  process.env.HOME = root;
+  process.env.USERPROFILE = root;
+  const handle = { executable: process.execPath, identity: 'fixture@example.invalid' };
+  const makeAdapter = (fixtureVersion: string) =>
+    new AntigravityAdapter({
+      runtimeRoot: join(root, 'runtime'),
+      checkAccess: () => {},
+      verify: async () => handle,
+      models: async () => [],
+      quota: async () => undefined,
+      failure: () => {},
+      launch: (invocation) =>
+        spawn(process.execPath, ['--experimental-strip-types', fixture, ...invocation.args], {
+          cwd: invocation.cwd,
+          env: { ...invocation.env, FIXTURE_HISTORY: root, FIXTURE_VERSION: fixtureVersion },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: process.platform !== 'win32',
+        }),
+    });
+  try {
+    const verified = makeAdapter('1.6.2');
+    await verified.connect(handle);
+    const result = await verified.submitPrompt(undefined, 'marker', {
+      conversationDirectory: join(root, 'verified'),
+    });
+    const text: string[] = [];
+    for await (const event of verified.streamResponse(result.threadRef))
+      if (event.type === 'delta') text.push(event.text);
+    assert.equal(text.join(''), 'marker 🌍');
+    await verified.shutdown();
+
+    const unverified = makeAdapter('9.9.9');
+    await unverified.connect(handle);
+    await assert.rejects(
+      unverified.submitPrompt(undefined, 'marker', {
+        conversationDirectory: join(root, 'unverified'),
+      }),
+      /has not been verified for conversation-only execution/,
+    );
+    await unverified.shutdown();
+  } finally {
+    if (old === undefined) delete process.env.HOME;
+    else process.env.HOME = old;
+    if (oldProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = oldProfile;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test(
   'native capacity retries are visible, completion settles progress, and cancellation works before the first text',
   { timeout: 5000 },

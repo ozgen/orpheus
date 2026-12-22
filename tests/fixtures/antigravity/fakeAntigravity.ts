@@ -9,7 +9,7 @@ const entitlement = { antigravity: { tier: { id: process.env.FIXTURE_TIER ?? 'fr
 const app = agent()
   .onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
-    agentInfo: { name: 'agy-fixture', version: '1.5.32' },
+    agentInfo: { name: 'agy-fixture', version: process.env.FIXTURE_VERSION ?? '1.5.32' },
     agentCapabilities: { loadSession: true },
   }))
   .onRequest('session/new', async () => {

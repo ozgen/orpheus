@@ -1,4 +1,8 @@
-import { AntigravityAdapter, type AntigravityHandle } from './antigravityAdapter.ts';
+import {
+  AntigravityAdapter,
+  VERIFIED_ANTIGRAVITY_VERSIONS,
+  type AntigravityHandle,
+} from './antigravityAdapter.ts';
 import { randomUUID } from 'node:crypto';
 import type { AccountStore } from '../../accounts/accounts.ts';
 import type { Account } from '../../accounts/accounts.types.ts';
@@ -226,9 +230,9 @@ export class AntigravityAdapterRegistry implements AdapterRegistry {
       try {
         const failure = this.executionFailures.get(accountId);
         if (failure) throw new Error(failure);
-        if (state.version !== '1.5.32')
+        if (!VERIFIED_ANTIGRAVITY_VERSIONS.includes(state.version ?? ''))
           throw new Error(
-            'Conversation-only chat is verified for Antigravity CLI 1.5.32. This runtime version requires verification.',
+            `Conversation-only chat is verified for Antigravity CLI ${VERIFIED_ANTIGRAVITY_VERSIONS.join(', ')}. This runtime version requires verification.`,
           );
         const quota = this.quotaFor(accountId);
         if (

@@ -114,6 +114,12 @@ test('native management persists a single account and multiple agents; changed i
     usage = true;
     version = '1.5.33';
     assert.equal((await registry.refreshAccount(account.id)).inferenceReady, false);
+    version = '1.6.2';
+    assert.equal(
+      (await registry.refreshAccount(account.id)).inferenceReady,
+      true,
+      'CLI 1.6.2 is verified for conversation-only execution alongside 1.5.32',
+    );
     version = '1.5.32';
     reset = new Date(Date.now() - 1000).toISOString();
     assert.equal((await registry.refreshAccount(account.id)).inferenceReady, false);

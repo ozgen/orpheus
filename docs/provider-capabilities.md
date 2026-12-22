@@ -234,6 +234,19 @@ Independent credential isolation is unsupported. Windows/Ubuntu native live
 checks, other versions/tiers and actual quota exhaustion remain outstanding.
 No API integration, credential extraction or runtime redistribution is introduced.
 
+### Version verification addendum: 2026-12-22
+
+Orpheus's adapter and account registry each hard-pinned conversation-only chat to exactly
+CLI `1.5.32`, rejecting a user's already-authenticated, correctly-detected `1.6.2` install with
+"this runtime version requires verification." Two live probes against that real account and
+CLI `1.6.2` build (fresh session + a turn; and session resume after a simulated extension-host
+restart) confirmed identical behavior to the `1.5.32` verification above: same restricted
+conversation-only toolset, no extra tool calls, correct `free-tier` entitlement recognition,
+and correct history recall on resume. Both version checks (`antigravityAdapter.ts`'s `open()`
+and `antigravityAdapterRegistry.ts`'s `checkAccount()`) now accept `1.5.32` and `1.6.2` via a
+single shared `VERIFIED_ANTIGRAVITY_VERSIONS` list; any other version is still rejected with
+the same explicit error. No other behavior changed.
+
 ---
 
 ## Cross-cutting ToS/policy flags carried into `docs/security.md` and `docs/technical-feasibility.md`

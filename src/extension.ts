@@ -868,6 +868,26 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
   });
 
+  // Claude/Antigravity accounts otherwise default to an "unchecked" status until something
+  // actually uses them, which the chat panel renders as a warning even for an account unrelated
+  // to the agent currently in use. Check every existing account once at activation so the panel
+  // reflects genuine availability from the start (2026-12-22, F5 finding).
+  void (async () => {
+    const existing = await accounts.list();
+    await Promise.allSettled([
+      ...existing
+        .filter((account) => account.provider === 'claude')
+        .map((account) => claudeAdapters.refreshAccount(account.id)),
+      ...existing
+        .filter((account) => account.provider === 'antigravity')
+        .map((account) => antigravityAdapters.refreshAccount(account.id)),
+    ]);
+    await chatViewProvider.refresh();
+    await managementProvider.refresh();
+  })().catch((error: Error) =>
+    output.appendLine(`Initial account status check failed: ${error.message}`),
+  );
+
   const authorizationSettings = vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('orpheus.antigravityExecutablePath')) {
       void (async () => {

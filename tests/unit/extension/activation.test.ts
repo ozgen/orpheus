@@ -6,9 +6,12 @@ import { join } from 'node:path';
 import { loadHostModule } from '../../fixtures/vscode/loadModule.ts';
 import { nodeExecutableModules } from '../../fixtures/nodeExecutable.ts';
 import { build } from 'esbuild';
-import { mkdtemp, writeFile, chmod, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { AMBIENT_CREDENTIAL_ENV_VARS } from '../../../src/providers/claude/claudeRuntime.ts';
+import { FileStorage } from '../../../src/storage/storage.ts';
+import { AccountStore } from '../../../src/accounts/accounts.ts';
+import { AgentStore } from '../../../src/agents/agents.ts';
 
 test('prepared runtime code is guarded and does not bundle Claude Code or the SDK', async () => {
   const result = await build({
@@ -254,5 +257,125 @@ test('bundled composition root registers sidebar and commands without connecting
   await deactivate();
   await host.exit();
 
+  await rm(runtimeDirectory, { recursive: true, force: true });
+});
+
+test('an existing Claude account is checked at activation, before any agent uses it or any manual action', async () => {
+  const commands = new Map<string, (section?: string) => unknown>();
+  const subscriptions: { dispose: () => void }[] = [];
+  const disposable = { dispose() {} };
+  let chatProvider!: { view: unknown; refresh: () => Promise<void> };
+  const runtimeDirectory = await mkdtemp(join(tmpdir(), 'orpheus-runtime-boot-check-'));
+  const storageDirectory = join(runtimeDirectory, 'storage');
+  const executable = join(
+    runtimeDirectory,
+    process.platform === 'win32' ? 'claude-test.exe' : 'claude-test',
+  );
+  await writeFile(
+    executable,
+    `#!${process.execPath}\nconst args=process.argv.slice(2); if(args.join(' ')==='--version') console.log('2.1.351 (Claude Code)'); else if(args.join(' ')==='auth status') console.log(JSON.stringify({authMethod:'claude.ai', configDirectory:process.env.CLAUDE_CONFIG_DIR})); else process.exitCode=2;\n`,
+  );
+  await chmod(executable, 0o700);
+  const configDirectory = join(storageDirectory, 'claude', 'preexisting');
+  await mkdir(configDirectory, { recursive: true });
+  const storage = new FileStorage(storageDirectory);
+  const accounts = new AccountStore(storage);
+  await accounts.create({
+    id: 'preexisting',
+    label: 'Claude account',
+    provider: 'claude',
+    credentialHandle: { configDirectory, executable },
+  });
+  await new AgentStore(storage, accounts).create({
+    id: 'claude-agent',
+    alias: 'claude',
+    provider: 'claude',
+    accountId: 'preexisting',
+  });
+  const host = ownershipHost();
+  const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
+    fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
+    {
+      ExtensionMode: { Development: 2 },
+      Uri: {
+        joinPath: (base: { fsPath: string }, ...paths: string[]) => ({
+          fsPath: join(base.fsPath, ...paths),
+        }),
+        file: (path: string) => ({ fsPath: path }),
+      },
+      commands: {
+        registerCommand: (id: string, handler: (section?: string) => unknown) => {
+          commands.set(id, handler);
+          return disposable;
+        },
+      },
+      workspace: {
+        isTrusted: true,
+        getConfiguration: () => ({
+          get: (_key: string, fallback: unknown) => fallback,
+          inspect: () => ({ globalValue: executable, workspaceValue: '/must-not-execute' }),
+        }),
+        onDidChangeConfiguration: () => disposable,
+      },
+      window: {
+        showInformationMessage: async () => undefined,
+        showWarningMessage: async () => undefined,
+        showErrorMessage: async () => undefined,
+        createWebviewPanel: () => ({
+          reveal: () => {},
+          onDidDispose: () => disposable,
+          webview: {
+            html: '',
+            cspSource: 'local:',
+            asWebviewUri: (uri: { fsPath: string }) => ({ toString: () => uri.fsPath }),
+            onDidReceiveMessage: () => disposable,
+            postMessage: () => {},
+          },
+        }),
+        registerWebviewViewProvider: (id: string, provider: unknown) => {
+          if (id === 'orpheus.chatView') chatProvider = provider as typeof chatProvider;
+          return disposable;
+        },
+        createOutputChannel: () => ({ appendLine: () => {}, dispose: () => {} }),
+      },
+      ViewColumn: { Active: 1 },
+    },
+    { ...nodeExecutableModules(executable), ...host.modules },
+  );
+  await activate({
+    extensionMode: 2,
+    globalStorageUri: { fsPath: storageDirectory },
+    extensionUri: { fsPath: '/unused-extension' },
+    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
+    workspaceState: { get: (_key: string, fallback: unknown) => fallback },
+    subscriptions,
+  } as never);
+  const states: unknown[] = [];
+  chatProvider.view = {
+    webview: {
+      postMessage: (message: { type: string; state?: unknown }) => {
+        if (message.type === 'state') states.push(message.state);
+      },
+      asWebviewUri: (uri: { fsPath: string }) => ({ toString: () => uri.fsPath }),
+    },
+  };
+  // The boot-time check runs as soon as activate() returns, asynchronously, and posts its own
+  // refreshed state once done; poll for that rather than asserting on the very first render,
+  // without this test ever manually checking authentication or submitting a prompt itself.
+  await chatProvider.refresh();
+  const settled = () => (states.at(-1) as { warning: string } | undefined)?.warning === '';
+  for (let i = 0; i < 300 && !settled(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  const state = states.at(-1) as {
+    claudeAvailable: boolean;
+    warning: string;
+    agents: { status: string }[];
+  };
+  assert.equal(state.agents.length, 1);
+  assert.equal(state.claudeAvailable, true);
+  assert.equal(state.warning, '');
+  for (const item of subscriptions) item.dispose();
+  await deactivate();
+  await host.exit();
   await rm(runtimeDirectory, { recursive: true, force: true });
 });
