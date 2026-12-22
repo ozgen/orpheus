@@ -23,12 +23,12 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 ## Supported providers
 
-| Provider             | Status                                                                    |
-| -------------------- | ------------------------------------------------------------------------- |
-| OpenAI Codex         | Implemented (sign in with ChatGPT)                                        |
-| GitHub Copilot       | Implemented (device-code sign-in); currently requires running from source |
-| Anthropic Claude     | Implemented (native CLI, dev host only)                                   |
-| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat)               |
+| Provider             | Status                                                      |
+| -------------------- | ----------------------------------------------------------- |
+| OpenAI Codex         | Implemented (sign in with ChatGPT)                          |
+| GitHub Copilot       | Implemented (device-code sign-in, bundled CLI runtime)      |
+| Anthropic Claude     | Implemented (native CLI, dev host only)                     |
+| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat) |
 
 Each account uses its provider's supported authentication flow. For Codex, select **Add account → ChatGPT (Codex) → Native Codex** to use Codex-managed browser login, or select **Sign in with ChatGPT (SIWC)** for Orpheus plan-sharing authorization. Native login remains subject to your organization's Codex access controls; it does not override them. Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](specs/001-orpheus-foundation/research.md#claude-native-f5) and the [Antigravity integration scope](specs/001-orpheus-foundation/research.md#antigravity-integration-plan).
 
@@ -81,11 +81,11 @@ Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:ch
 
 - VS Code Workspace Trust is required; Orpheus does not run in untrusted or virtual workspaces.
 - Delegation grants and Orpheus-managed credentials use `SecretStorage`; native runtimes manage their own credential storage. This does not isolate them from another process running as the same OS user.
-- Codex's native runtime is bundled. Copilot CLI platform packages are not included in the release package, so use Copilot from source for now (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude and Antigravity launch your own installed executables.
+- Codex's and Copilot's native runtimes are bundled (the official `@github/copilot` CLI, spawned out-of-process over its own supported stdio JSON-RPC transport). The Copilot SDK's platform-specific packages, which embed a proprietary Microsoft OneAuth component with no redistribution rights, are deliberately excluded and never bundled (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude and Antigravity launch your own installed executables.
 
 ## License
 
-GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The Copilot SDK declares MIT; the native CLI and embedded OneAuth components have separate distribution terms. See the limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The GitHub Copilot CLI is bundled under its own license's redistribution grant; the Copilot SDK itself is MIT, but its platform-specific packages (embedding a proprietary, non-redistributable Microsoft OneAuth component) are never bundled. See the limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Learn more
 

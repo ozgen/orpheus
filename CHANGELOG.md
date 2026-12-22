@@ -8,7 +8,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 - Local chat with streaming, cancellation, persisted conversations and multiple independent agent aliases per account.
 - Codex integration through the pinned app-server and ChatGPT sign-in.
-- GitHub Copilot device-code authentication, model discovery and quota display. Copilot currently requires running from source because native runtime distribution remains restricted.
+- GitHub Copilot device-code authentication, model discovery and quota display, with the official CLI runtime bundled in the packaged extension.
 - Native Claude CLI integration with scoped execution consent, limited to the extension development host. No Orpheus-level sandbox or quota/model discovery is claimed.
 - Gemini (Antigravity) through the official ACP SDK and installed native runtime: one Google account, independent sessions, native model/quota discovery and restricted conversation-only chat. The verified profile is CLI 1.5.32 with Starter Quota on macOS; Windows/Ubuntu live acceptance remains open. Executable tools, production MCP/delegation, tuning, steering and compaction remain disabled.
 - Permission-aware delegation, directed authorization grants and user-reviewed collaboration plans with explicit sequential execution controls.
@@ -29,3 +29,5 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Prepared preview Marketplace metadata and included user-facing documentation in package inputs. This does not resolve existing provider packaging restrictions or publish a release.
 - Added a Node 24, three-platform (macOS/Windows/Ubuntu) CI workflow with coverage reporting, and a manual release workflow (bump-and-release / publish-existing-tag) that builds a native-runner VSIX per Codex target platform and publishes to the VS Code Marketplace via OIDC Trusted Publishing instead of a long-lived token.
 - Raised the declared minimum Node version from `>=22.6.0` to `>=22.12.0`, the true floor set by `@microsoft/copilot-sdk`'s own `engines.node` range.
+- Copilot's runtime connection now spawns the bundled `@github/copilot` CLI out-of-process (the SDK's officially supported `RuntimeConnection.forSpawnedStdio` transport) instead of requiring the Copilot SDK's OneAuth-encumbered in-process runtime, which stays permanently excluded from the packaged VSIX. No change to authentication, account isolation, session management, MCP, delegation or permission enforcement.
+- Added a `validate-only` mode to the release workflow: builds and validates all six platform-specific VSIX packages and uploads them as workflow artifacts, without bumping the version, creating a commit or tag, creating a GitHub Release, or publishing to the Marketplace.

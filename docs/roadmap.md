@@ -7,7 +7,7 @@ Codex, Copilot, Claude and Gemini (Antigravity) are implemented with provider-sp
 ## Remaining priorities
 
 1. Complete outstanding single-host provider, account lifecycle, permission, cancellation, recovery and UI acceptance.
-2. Resolve packaging and native platform acceptance, particularly Copilot redistribution and Windows/Ubuntu behavior.
+2. Copilot redistribution is resolved (bundled CLI runtime via the SDK's spawned-stdio transport; the OneAuth-bearing SDK platform packages stay permanently excluded). Remaining: validate all six release targets (only darwin-arm64 is locally built/verified) and complete Windows/Ubuntu native platform acceptance.
 3. Reconcile development/runtime Node requirements and implement the approved Node 24 three-platform CI baseline when implementation is authorized.
 4. Review multi-window coordination before implementation. The global ownership restriction is rejected; conversation ownership and short metadata synchronization remain unimplemented.
 

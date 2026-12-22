@@ -363,7 +363,7 @@ Stopping a provider retains credentials; sign-out and removal are distinct actio
 
 ### Phase 2 MCP provider boundary
 
-Copilot sessions reuse the Orpheus MCP host and bridge with one token-bound host per native session. The host supplies the thread identity; request metadata cannot override it. Discovery checks current delegation eligibility. Both providers use the same consent, task persistence, cancellation and writer reservations. Receiver adapters must enforce the inherited ceiling: Copilot rejects restricted/offline/stronger-approval delegation because its callback gates do not provide Codex-equivalent sandbox isolation. The existing UI does not expose an unrestricted Copilot receiver configuration; positive live acceptance remains open. Copilot steering/compaction and packaging/security blockers remain deferred.
+Copilot sessions reuse the Orpheus MCP host and bridge with one token-bound host per native session. The host supplies the thread identity; request metadata cannot override it. Discovery checks current delegation eligibility. Both providers use the same consent, task persistence, cancellation and writer reservations. Receiver adapters must enforce the inherited ceiling: Copilot rejects restricted/offline/stronger-approval delegation because its callback gates do not provide Codex-equivalent sandbox isolation. The existing UI does not expose an unrestricted Copilot receiver configuration; positive live acceptance remains open. Copilot steering/compaction remain deferred. The Copilot CLI runtime packaging/redistribution question is resolved (bundled, spawned out-of-process); the OneAuth-bearing SDK platform package remains permanently excluded.
 
 ## Claude native development boundary (2026-12-17)
 

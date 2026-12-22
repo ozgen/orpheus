@@ -7,7 +7,7 @@ on:
         description: 'What to do?'
         required: true
         type: choice
-        options: [bump-and-release, publish-existing-tag]
+        options: [bump-and-release, publish-existing-tag, validate-only]
 
       bump:
         description: 'Version bump type (only for bump-and-release)'
@@ -58,7 +58,7 @@ jobs:
           REF: ${{ github.ref }}
           TARGETS_INPUT: ${{ inputs.targets }}
         run: |
-          if [ "$REF" != "refs/heads/main" ]; then
+          if [ "$MODE" != "validate-only" ] && [ "$REF" != "refs/heads/main" ]; then
             echo "Releases must be triggered from main."
             exit 1
           fi
@@ -85,6 +85,8 @@ jobs:
                 exit 1
               fi
               ;;
+
+            validate-only) ;;
 
             *)
               echo "Unsupported release mode."
@@ -134,11 +136,11 @@ jobs:
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
           echo "targets=$TARGETS_CSV" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout main
+      - name: Checkout ref
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: main
+          ref: ${{ inputs.mode == 'validate-only' && github.ref || 'main' }}
 
       - name: Checkout existing release tag
         if: ${{ inputs.mode == 'publish-existing-tag' }}
@@ -201,6 +203,18 @@ jobs:
           BUMP: ${{ inputs.bump }}
           TAG: ${{ inputs.tag }}
         run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SHA=$(git rev-parse HEAD)
+
+          if [ "$MODE" = "validate-only" ]; then
+            {
+              echo "release_tag="
+              echo "checkout_sha=$SHA"
+              echo "version=$VERSION"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if [ "$MODE" = "bump-and-release" ]; then
             RELEASE_TAG="$(npm version "$BUMP" -m "chore(release): v%s")"
           else
@@ -208,7 +222,6 @@ jobs:
           fi
 
           VERSION=$(node -p "require('./package.json').version")
-          SHA=$(git rev-parse HEAD)
 
           if [ "$RELEASE_TAG" != "v$VERSION" ]; then
             echo "Release tag does not match package version."
@@ -372,6 +385,7 @@ jobs:
 
   publish:
     needs: [prepare, package]
+    if: ${{ inputs.mode != 'validate-only' }}
 
     runs-on: ubuntu-latest
     timeout-minutes: 30
