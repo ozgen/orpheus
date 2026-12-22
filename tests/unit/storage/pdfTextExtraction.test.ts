@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractPdfText, PdfExtractionError } from '../../../src/storage/pdfTextExtraction.ts';
+import {
+  extractPdfText,
+  PdfExtractionError,
+  STANDARD_FONT_DATA_URL,
+} from '../../../src/storage/pdfTextExtraction.ts';
 
 function buildPdf(objects: string[]): Buffer {
   let pdf = '%PDF-1.4\n';
@@ -86,6 +90,14 @@ test('extraction never depends on GlobalWorkerOptions.workerSrc (regression: VS 
   const pdfjsWorker = (globalThis as { pdfjsWorker?: { WorkerMessageHandler?: unknown } })
     .pdfjsWorker;
   assert.ok(pdfjsWorker?.WorkerMessageHandler, 'globalThis.pdfjsWorker was not installed');
+});
+
+test("the standard font data URL is forward-slash-only, satisfying pdf.js's trailing-slash check on every platform (regression: Windows CI)", () => {
+  // pdf.js's getFactoryUrlProp() hardcodes `val.endsWith('/')`, a literal forward slash,
+  // regardless of host platform. node:path's join()/dirname() would normalize to backslashes
+  // on win32 and fail that check with "must include trailing slash" (reproduced in real CI).
+  assert.ok(!STANDARD_FONT_DATA_URL.includes('\\'), STANDARD_FONT_DATA_URL);
+  assert.ok(STANDARD_FONT_DATA_URL.endsWith('/'), STANDARD_FONT_DATA_URL);
 });
 
 test('extracts the exact text layer from a valid PDF', async () => {

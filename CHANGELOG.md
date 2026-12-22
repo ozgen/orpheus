@@ -26,6 +26,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Provider-neutral Add account wording in the gear menu.
 - Development activation and reload after removing the rejected global ownership gate. Multi-window persistence, revocation and repository-write coordination remain unresolved.
 - Release workflow: the ARM64 Linux release target now allows the unprivileged user namespaces Codex's native sandbox requires (a host-runner prerequisite, not a sandbox or security policy change). Removed an unused `@github/copilot-linuxmusl-<arch>` package that `npm ci` installed alongside the correct glibc variant on both Linux release targets, due to neither package declaring an npm `libc` field.
+- PDF text extraction on Windows: pdf.js's own trailing-slash check for its standard-font-data path hardcodes a forward slash regardless of platform, which Windows's native backslash path separator failed, breaking every PDF attachment on Windows CI. The path is now built forward-slash-only on every platform. Also fixed an unrelated source-encoding defect found while investigating: a filename-sanitizing regex in attachment storage contained raw control bytes instead of escape-sequence text (same resulting behavior, just no longer binary-looking to git and tooling).
 
 ### Changed
 

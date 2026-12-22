@@ -28,11 +28,11 @@ function moduleRequire(): NodeRequire {
 
 // Ships inside pdfjs-dist itself; required for text positioning even though we never render.
 // A plain filesystem path, not a file:// URL: Node's own fetchData() hands this straight to
-// fs.readFile(), which treats a string argument as a literal path.
-const STANDARD_FONT_DATA_URL = join(
-  dirname(moduleRequire().resolve('pdfjs-dist/package.json')),
-  'standard_fonts/',
-);
+// fs.readFile(), which treats a string argument as a literal path and accepts forward slashes
+// on every platform, including Windows. pdf.js's own getFactoryUrlProp() hardcodes a trailing
+// "/" check regardless of platform, so this must stay forward-slash-only even though
+// node:path's join()/dirname() would otherwise produce backslashes on Windows.
+export const STANDARD_FONT_DATA_URL = `${dirname(moduleRequire().resolve('pdfjs-dist/package.json')).replace(/\\/g, '/')}/standard_fonts/`;
 
 export type PdfExtractionFailureReason =
   'encrypted' | 'invalid' | 'scanned' | 'tooLarge' | 'unknown';
