@@ -39,10 +39,7 @@ test('bundled Copilot starts without process.report in an isolated home (no auth
     await adapter.connect({ copilotHome: home });
     assert.equal(adapter.isConnected, true);
     assert.equal(launched.length, 1);
-    assert.equal(
-      basename(launched[0]),
-      process.platform === 'win32' ? 'copilot-runtime.exe' : 'copilot-runtime',
-    );
+    assert.equal(basename(launched[0]), process.platform === 'win32' ? 'copilot.exe' : 'copilot');
     await adapter.shutdown();
     assert.equal(adapter.isConnected, false);
     process.env.COPILOT_CLI_PATH = process.execPath;
