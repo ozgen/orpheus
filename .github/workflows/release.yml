@@ -264,6 +264,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Allow unprivileged user namespaces for the native sandbox (Linux ARM runner only)
+        # Host-runner prerequisite for bubblewrap to work; does not change Orpheus's own sandbox.
+        if: ${{ matrix.target == 'linux-arm64' }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Remove non-matching Copilot libc variant (Linux only)
+        # Neither Linux package declares an npm "libc" field, so npm ci installs both.
+        if: ${{ startsWith(matrix.target, 'linux-') }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          ARCH="${TARGET#linux-}"
+          rm -rf "node_modules/@github/copilot-linuxmusl-${ARCH}"
+
       - name: Compile
         run: npm run compile
 

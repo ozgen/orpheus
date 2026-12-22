@@ -22,6 +22,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Ambient credential filtering, including mixed-case Windows environment variables, and native Claude terminal environment isolation.
 - Provider-neutral Add account wording in the gear menu.
 - Development activation and reload after removing the rejected global ownership gate. Multi-window persistence, revocation and repository-write coordination remain unresolved.
+- Release workflow: the ARM64 Linux release target now allows the unprivileged user namespaces Codex's native sandbox requires (a host-runner prerequisite, not a sandbox or security policy change). Removed an unused `@github/copilot-linuxmusl-<arch>` package that `npm ci` installed alongside the correct glibc variant on both Linux release targets, due to neither package declaring an npm `libc` field.
 
 ### Changed
 
