@@ -1,14 +1,39 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { ORPHEUS_MCP_TOOLS } from '../mcp/orpheusMcpTools.ts';
 import type {
   ExecutionActivity,
+  ModelInfo,
   PromptOptions,
   ProviderAdapter,
   StreamEvent,
   SubmitPromptResult,
 } from '../provider.contract.ts';
+
+// Sourced directly from the installed CLI's own `--model` help text ("Use an alias for the
+// latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name"), confirmed against
+// the pinned 2.1.355 build — not a live catalog call, since the CLI exposes no such RPC.
+// This is deliberately a small, honest subset: the CLI accepts any other valid alias or full
+// model name too, but Orpheus has no way to verify one beyond these documented examples.
+// `sonnet` is marked isDefault because it was the model actually used when --model was
+// omitted in a real session, not because the CLI declares a fixed default.
+const CLAUDE_MODEL_CATALOG: ModelInfo[] = [
+  { id: 'fable', displayName: 'Fable' },
+  { id: 'opus', displayName: 'Opus' },
+  { id: 'sonnet', displayName: 'Sonnet', isDefault: true },
+].map((model) => ({
+  ...model,
+  // --effort is a session-level flag, not model-specific, so every entry gets the same set.
+  reasoningEfforts: [
+    { effort: 'low' },
+    { effort: 'medium' },
+    { effort: 'high' },
+    { effort: 'xhigh' },
+    { effort: 'max' },
+  ],
+}));
 
 export interface ClaudeAccountHandle {
   executable: string;
@@ -73,9 +98,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     resumeSession: false,
     resolvePermissionRequest: false,
     readQuota: false,
-    listModels: false,
+    // Confirmed real (2026-12-22) against the installed 2.1.355 CLI's own --model/--effort
+    // help text, not a live catalog RPC — see CLAUDE_MODEL_CATALOG above and
+    // docs/provider-capabilities.md. Unlike Codex/Copilot, this is not account-verified.
+    listModels: true,
     steer: false,
     requestCompaction: false,
+    // Confirmed by a live probe (2026-12-22) through --input-format stream-json against
+    // the installed 2.1.351 CLI; see docs/provider-capabilities.md. Gated the same as every
+    // other Claude turn by confirmNativeExecution/the development-host execution policy —
+    // not a broader allowance than what already applies to Claude inference generally.
+    attachments: { images: true, text: true },
   };
   requestTimeoutMs = 0;
   private handle?: ClaudeAccountHandle;
@@ -140,6 +173,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     return {
       active: [...this.turns.values()].some((turn) => turn.mcp?.isReady?.()) ? 'mcp' : 'mcpPending',
     };
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    return CLAUDE_MODEL_CATALOG;
   }
 
   async submitPrompt(
@@ -228,12 +265,35 @@ export class ClaudeAdapter implements ProviderAdapter {
           ORPHEUS_MCP_TOOLS.map((tool) => `mcp__orpheus__${tool.name}`).join(','),
         );
       }
+      const fullPrompt = options.teammatesContext
+        ? `${options.teammatesContext}\n\n${prompt}`
+        : prompt;
+      if (options.attachments?.length) args.push('--input-format', 'stream-json');
       const child = this.launch({ ...this.handle, args, cwd: options.cwd });
       turn.child = child;
       this.attach(turn, child);
-      child.stdin.end(
-        options.teammatesContext ? `${options.teammatesContext}\n\n${prompt}` : prompt,
-      );
+      if (options.attachments?.length) {
+        const blocks: Record<string, unknown>[] = [{ type: 'text', text: fullPrompt }];
+        for (const attachment of options.attachments) {
+          if (attachment.kind === 'image')
+            blocks.push({
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: attachment.mimeType,
+                data: readFileSync(attachment.path).toString('base64'),
+              },
+            });
+          else
+            blocks.push({
+              type: 'text',
+              text: `Attached file "${attachment.originalName}":\n\n${readFileSync(attachment.path, 'utf8')}`,
+            });
+        }
+        child.stdin.end(
+          `${JSON.stringify({ type: 'user', message: { role: 'user', content: blocks } })}\n`,
+        );
+      } else child.stdin.end(fullPrompt);
       this.assertRunning(turn);
       return { threadRef: id };
     } catch (error) {

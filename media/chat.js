@@ -5,6 +5,8 @@
   const historyEl = byId('history');
   const promptEl = byId('prompt');
   const mentionsEl = byId('mentions');
+  const attachmentsEl = byId('attachments');
+  const attachBtn = byId('attach');
   const historyListEl = byId('history-list');
   const historyItemsEl = byId('history-items');
   const historySearchEl = byId('history-search');
@@ -259,7 +261,11 @@
           working ||
           !agent ||
           !agentAvailable(agent) ||
-          (['claude', 'antigravity'].includes(agent.provider) && id !== 'permissions') ||
+          // Antigravity has no listModels capability at all; Claude's model/reasoning are
+          // real CLI flags (--model/--effort), just not account-verified — see
+          // ClaudeAdapter.listModels(). Permissions stay Codex/Copilot-only: Claude only
+          // has one enforceable ceiling (dangerFullAccess), so there is nothing to pick.
+          (id !== 'permissions' && agent.provider === 'antigravity') ||
           (id === 'permissions' && !['codex', 'copilot'].includes(agent.provider));
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
@@ -1415,10 +1421,116 @@
         ? 'Ready to connect'
         : 'Not signed in';
     renderExecutionControls();
+    renderAttachments();
     agentSelect.disabled = !currentState.agents.length;
     byId('workspace-label').textContent = currentState.workspaceLabel || '';
     byId('change-workspace').disabled = Boolean(currentState.busy);
   }
+  function selectedAgentId() {
+    return currentState.agents.find((a) => a.alias === agentSelect.value)?.id;
+  }
+  function currentDraftAttachments() {
+    const id = selectedAgentId();
+    return (id && currentState.draftAttachments?.[id]) || [];
+  }
+  const attachmentRejections = [];
+  function showAttachmentRejection(name, reason) {
+    attachmentRejections.push(`${name}: ${reason}`);
+    renderAttachments();
+  }
+  function renderAttachments() {
+    const items = currentDraftAttachments();
+    attachmentsEl.hidden = items.length === 0 && attachmentRejections.length === 0;
+    reconcile(
+      attachmentsEl,
+      items
+        .map((a) => {
+          const chip = document.createElement('span');
+          chip.className = 'attachment-chip' + (a.status !== 'ready' ? ' unsupported' : '');
+          if (a.kind === 'image' && a.status === 'ready') {
+            const img = document.createElement('img');
+            img.src = a.storagePath;
+            img.alt = '';
+            chip.appendChild(img);
+          }
+          const name = document.createElement('span');
+          name.className = 'attachment-name';
+          name.textContent =
+            a.status === 'ready'
+              ? a.originalName
+              : `${a.originalName} — ${a.statusDetail || a.status}`;
+          name.title = name.textContent;
+          chip.appendChild(name);
+          const remove = document.createElement('button');
+          remove.textContent = '×';
+          remove.setAttribute('aria-label', `Remove ${a.originalName}`);
+          remove.addEventListener('click', () => {
+            vscode.postMessage({
+              type: 'removeDraftAttachment',
+              sessionId: currentState.sessionId,
+              agentId: selectedAgentId(),
+              id: a.id,
+            });
+          });
+          chip.appendChild(remove);
+          return chip;
+        })
+        .concat(
+          attachmentRejections.splice(0).map((message) => {
+            const chip = document.createElement('span');
+            chip.className = 'attachment-chip unsupported';
+            chip.textContent = message;
+            return chip;
+          }),
+        ),
+    );
+  }
+  function sendAttachmentFile(file) {
+    const agentId = selectedAgentId();
+    if (!agentId) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataBase64 = String(reader.result).split(',')[1] || '';
+      vscode.postMessage({
+        type: 'addAttachment',
+        requestId: 'attach-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+        sessionId: currentState.sessionId,
+        agentId,
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        dataBase64,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+  attachBtn.addEventListener('click', () => {
+    const agentId = selectedAgentId();
+    if (!agentId) return;
+    vscode.postMessage({ type: 'attachFiles', sessionId: currentState.sessionId, agentId });
+  });
+  byId('composer').addEventListener('dragover', (event) => {
+    event.preventDefault();
+    byId('composer').classList.add('attach-dragover');
+  });
+  byId('composer').addEventListener('dragleave', () => {
+    byId('composer').classList.remove('attach-dragover');
+  });
+  byId('composer').addEventListener('drop', (event) => {
+    event.preventDefault();
+    byId('composer').classList.remove('attach-dragover');
+    for (const file of event.dataTransfer?.files || []) sendAttachmentFile(file);
+  });
+  promptEl.addEventListener('paste', (event) => {
+    const files = [...(event.clipboardData?.items || [])]
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (!files.length) return;
+    event.preventDefault();
+    for (const file of files) sendAttachmentFile(file);
+  });
+
   function submitComposer(mode) {
     const text = promptEl.value.trim();
     if (!text || !agentSelect.value || pendingPrompt) return;
@@ -1438,6 +1550,14 @@
         : isWorking(intendedAlias)
           ? mode || byId('submit-mode').value
           : 'queue';
+    const attachmentIds = currentDraftAttachments()
+      .filter((a) => a.status === 'ready')
+      .map((a) => a.id);
+    if (submitMode === 'steer' && attachmentIds.length) {
+      byId('error').textContent = 'Attachments cannot be sent while steering an active turn.';
+      byId('error').hidden = false;
+      return;
+    }
     if (text === '/compact') {
       vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text });
       return;
@@ -1461,6 +1581,7 @@
       mode: submitMode,
       taskId: submitMode === 'steer' ? execution?.taskId : undefined,
       turnId: submitMode === 'steer' ? execution?.turnId : undefined,
+      attachmentIds: attachmentIds.length ? attachmentIds : undefined,
     });
   }
   byId('send').addEventListener('click', () => submitComposer(byId('send').dataset.mode));
@@ -1992,6 +2113,10 @@
     }
     if (event.data?.type === 'clipboardResult') {
       clipboardResult(event.data);
+      return;
+    }
+    if (event.data?.type === 'attachmentRejected') {
+      showAttachmentRejection(event.data.name, event.data.reason);
       return;
     }
     if (event.data?.type === 'state') {

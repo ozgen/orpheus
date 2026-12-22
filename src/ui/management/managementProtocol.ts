@@ -78,6 +78,9 @@ export interface AccountMechanismStatus {
 export interface ManagementRenderState {
   claudeAvailable?: boolean;
   claudeAccountManagementAvailable?: boolean;
+  // When false, new Codex accounts offer only Native Codex, and any existing non-native
+  // ("SIWC"/legacy) account is shown as requiring migration via its Reauthenticate action.
+  codexSiwcEnabled?: boolean;
   accounts: AccountDetail[];
   agents: AgentDetail[];
   modelsByAccount: Record<string, ModelInfo[]>;

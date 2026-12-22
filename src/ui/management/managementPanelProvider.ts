@@ -44,6 +44,9 @@ export interface ManagementPanelDeps {
   configureAntigravityExecutable?: () => Promise<void>;
   reauthenticateAntigravity?: (accountId: string) => Promise<void>;
   buildSignInDeps: () => Omit<SignInFlowDeps, 'accounts' | 'credentials' | 'codexAdapters'>;
+  // Cheap, side-effect-free: safe to call from buildState(). buildSignInDeps() is reserved for
+  // actual sign-in/reauthentication actions and must not be invoked merely to render state.
+  codexSiwcAuthenticationEnabled?: () => boolean;
   credentials: SignInFlowDeps['credentials'];
   disconnectAccount: (accountId: string) => Promise<void>;
   onChange: () => Promise<void>;
@@ -380,18 +383,32 @@ export class ManagementPanelProvider {
           { accountId: message.id },
           'Account reauthentication requested',
         );
+        let migratedToNative = false;
         try {
-          await performReauthentication(
+          ({ migratedToNative } = await performReauthentication(
             {
               ...this.deps.buildSignInDeps(),
               accounts: this.deps.accounts,
               credentials: this.deps.credentials,
               codexAdapters: this.deps.codexAdapters,
+              siwcAuthenticationEnabled: this.deps.codexSiwcAuthenticationEnabled,
             },
             message.id,
-          );
+          ));
         } finally {
           release?.();
+        }
+        if (migratedToNative) {
+          // Codex's own thread/conversation state lives under the app-server's CODEX_HOME,
+          // which differs entirely between the SIWC and native homes for the same account —
+          // a thread created before migration cannot be resumed afterward. Clear every
+          // affected agent's stored thread reference so the next turn starts fresh instead
+          // of attempting (and failing) to resume an unknown thread.
+          for (const agent of await this.deps.agents.list())
+            if (agent.accountId === message.id) await this.deps.clearAgentThreadRefs(agent.id);
+          void vscode.window.showInformationMessage(
+            `Migrated "${account.label}" to Native Codex. Its existing conversation threads could not carry over and will start fresh on the next message; the agent, account and prior chat history are unchanged.`,
+          );
         }
         await this.afterChange();
         return;
@@ -725,6 +742,7 @@ export class ManagementPanelProvider {
     return {
       claudeAvailable: this.deps.claudeAvailable?.() === true,
       claudeAccountManagementAvailable: this.deps.claudeAccountManagementAvailable?.() === true,
+      codexSiwcEnabled: this.deps.codexSiwcAuthenticationEnabled?.() ?? true,
       accounts: accountDetails,
       agents: agentDetails,
       modelsByAccount: {

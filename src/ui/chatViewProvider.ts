@@ -51,6 +51,21 @@ import { summarizeSession, sortByRecentActivity } from './historyState.ts';
 import { liveContextUsage } from '../sessions/contextUsage.ts';
 import { formatRelativeTime } from './relativeTime.ts';
 import type { ChatRenderState, HostMessage, WebviewMessage } from './chatProtocol.ts';
+import type { AttachmentStorage } from '../storage/attachmentStorage.ts';
+import {
+  detectAttachmentKind,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  MAX_TEXT_ATTACHMENT_BYTES,
+  MAX_PDF_ATTACHMENT_BYTES,
+  MAX_AGGREGATE_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_PROMPT,
+  type AttachmentRef,
+} from '../sessions/attachments.types.ts';
+import { collectReferencedAttachmentIds } from '../sessions/sessions.ts';
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function summarizeApproval(request: CodexApproval): string {
   const params = request.params as
@@ -121,6 +136,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly log: (message: string) => void = () => {},
     claudeAvailable: () => boolean = () => false,
     private readonly antigravityAdapters?: AntigravityAdapterRegistry,
+    private readonly attachmentStorage?: AttachmentStorage,
   ) {
     this.onAgentChange = onAgentChange;
     this.ready = ready;
@@ -157,7 +173,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.view = webviewView;
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.extensionUri, 'media'),
+        ...(this.attachmentStorage ? [vscode.Uri.file(this.attachmentStorage.baseDir)] : []),
+      ],
     };
 
     const cssUri = webviewView.webview
@@ -379,6 +398,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             message.action,
             message.ids ?? [],
             text,
+            message.attachments,
           );
         }
         await this.postState();
@@ -444,6 +464,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       case 'selectWorkspace':
         await this.selectWorkspace();
+        return;
+      case 'attachFiles':
+        if (message.sessionId === this.sessionId) await this.attachFiles(message.agentId);
+        return;
+      case 'addAttachment':
+        if (message.sessionId === this.sessionId)
+          await this.addAttachment(
+            message.agentId,
+            message.name,
+            message.mimeType,
+            message.sizeBytes,
+            message.dataBase64,
+            message.requestId,
+          );
+        return;
+      case 'removeDraftAttachment':
+        if (message.sessionId === this.sessionId)
+          await this.removeDraftAttachment(message.agentId, message.id);
         return;
       case 'showContextUsageDetail':
         await this.showContextUsageDetail(message.agentAlias);
@@ -678,6 +716,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               warnings.push(executionBlockedReason);
             }
           }
+          const registry = this.registryFor(a.provider);
+          const attachmentSupport = registry.isConnected(a.accountId)
+            ? registry.resolve(a.accountId).capabilities?.attachments
+            : undefined;
           return {
             id: a.id,
             alias: a.alias,
@@ -688,6 +730,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             reasoningEffort: a.reasoningEffort,
             ...permissions,
             permissionsOverridden: !!session?.agentPermissions?.[a.id],
+            attachmentSupport,
           };
         }),
       warning: [...new Set(warnings)].join(' '),
@@ -753,7 +796,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       workspaceLabel: describeWorkspace(session?.workspacePath, folders),
       workspaceFree:
         session?.workspacePath === null || (!session?.workspacePath && folders.length === 0),
+      draftAttachments: this.toWebviewAttachments(session?.draftAttachments),
     };
+  }
+
+  // The webview never sees a real filesystem path — only a webview-scoped asset URI.
+  private toWebviewAttachments(
+    draftAttachments: Record<string, AttachmentRef[]> | undefined,
+  ): Record<string, AttachmentRef[]> | undefined {
+    if (!draftAttachments || !this.view) return draftAttachments;
+    const webview = this.view.webview;
+    return Object.fromEntries(
+      Object.entries(draftAttachments).map(([agentId, attachments]) => [
+        agentId,
+        attachments.map((a) => ({
+          ...a,
+          storagePath: webview.asWebviewUri(vscode.Uri.file(a.storagePath)).toString(),
+        })),
+      ]),
+    );
   }
 
   private async buildSessionSummaries() {
@@ -898,6 +959,103 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.postState();
   }
 
+  private async attachFiles(agentId: string): Promise<void> {
+    if (!this.attachmentStorage) return;
+    if (!vscode.workspace.isTrusted) {
+      await this.postError('Trust this workspace before attaching files');
+      return;
+    }
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      canSelectFiles: true,
+    });
+    await this.ensureSession();
+    for (const uri of picked ?? []) {
+      const bytes = Buffer.from(await vscode.workspace.fs.readFile(uri));
+      await this.storeDraftAttachment(agentId, parse(uri.fsPath).base, undefined, bytes);
+    }
+  }
+
+  private async addAttachment(
+    agentId: string,
+    name: string,
+    mimeType: string,
+    sizeBytes: number,
+    dataBase64: string,
+    requestId: string,
+  ): Promise<void> {
+    if (!this.attachmentStorage) return;
+    if (!vscode.workspace.isTrusted) {
+      this.post({
+        type: 'attachmentRejected',
+        requestId,
+        name,
+        reason: 'Trust this workspace before attaching files',
+      });
+      return;
+    }
+    await this.ensureSession();
+    const bytes = Buffer.from(dataBase64, 'base64');
+    await this.storeDraftAttachment(agentId, name, mimeType, bytes, requestId);
+  }
+
+  private async storeDraftAttachment(
+    agentId: string,
+    name: string,
+    declaredMimeType: string | undefined,
+    bytes: Buffer,
+    requestId?: string,
+  ): Promise<void> {
+    if (!this.attachmentStorage) return;
+    const reject = (reason: string) => {
+      this.post({ type: 'attachmentRejected', requestId, name, reason });
+    };
+    const detected = detectAttachmentKind(name, declaredMimeType, bytes);
+    if (!detected) return reject('Unsupported file type');
+    const limit =
+      detected.kind === 'image'
+        ? MAX_IMAGE_ATTACHMENT_BYTES
+        : detected.kind === 'pdf'
+          ? MAX_PDF_ATTACHMENT_BYTES
+          : MAX_TEXT_ATTACHMENT_BYTES;
+    if (bytes.length > limit)
+      return reject(`File exceeds the ${formatMb(limit)} limit (got ${formatMb(bytes.length)})`);
+    const session = await this.sessions.get(this.sessionId);
+    const existing = session?.draftAttachments?.[agentId] ?? [];
+    if (existing.length >= MAX_ATTACHMENTS_PER_PROMPT)
+      return reject(`Maximum of ${MAX_ATTACHMENTS_PER_PROMPT} attachments per prompt`);
+    const aggregate = existing.reduce((sum, a) => sum + a.sizeBytes, 0) + bytes.length;
+    if (aggregate > MAX_AGGREGATE_ATTACHMENT_BYTES)
+      return reject(
+        `Attachments would total ${formatMb(aggregate)}, over the ${formatMb(MAX_AGGREGATE_ATTACHMENT_BYTES)} limit per prompt`,
+      );
+    const { id, path } = await this.attachmentStorage.write(this.sessionId, name, bytes);
+    const attachment: AttachmentRef = {
+      id,
+      originalName: name,
+      kind: detected.kind,
+      mimeType: detected.mimeType,
+      sizeBytes: bytes.length,
+      storagePath: path,
+      status: 'ready',
+      addedAt: new Date().toISOString(),
+    };
+    await this.sessions.addDraftAttachment(this.sessionId, agentId, attachment);
+    this.post({ type: 'attachmentAdded', requestId, attachment });
+    await this.postState();
+  }
+
+  private async removeDraftAttachment(agentId: string, id: string): Promise<void> {
+    if (!this.attachmentStorage) return;
+    const session = await this.sessions.get(this.sessionId);
+    if (!session?.draftAttachments?.[agentId]?.some((a) => a.id === id)) return;
+    await this.sessions.removeDraftAttachment(this.sessionId, agentId, id);
+    const refreshed = await this.sessions.get(this.sessionId);
+    if (refreshed && !collectReferencedAttachmentIds(refreshed).has(id))
+      await this.attachmentStorage.remove(this.sessionId, id).catch(() => {});
+    await this.postState();
+  }
+
   private scheduleQueue(sessionId: string, agentId: string): Promise<void> {
     this.queueDrains.set(`${sessionId}:${agentId}`, { sessionId, agentId });
     return this.pumpQueue().catch((error) => this.postError(String(error)));
@@ -975,6 +1133,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.registryFor(agent.provider).ensureConnected(agent.accountId);
       const steering = message?.mode === 'steer';
       if (steering) {
+        if (message?.attachmentIds?.length)
+          throw new Error('Attachments cannot be sent while steering an active turn');
         this.log(
           `[steer-route] session=${sessionId} agent=${agent.id} requestedTask=${message?.taskId ?? 'none'} actualTask=${this.orchestration.activeTaskId(sessionId, agent.id) ?? 'none'} requestedTurn=${message?.turnId ?? 'none'} actualTurn=${this.orchestration.activeTurnId(sessionId, agent.id) ?? 'none'} thread=${(await this.sessions.getThreadRef(sessionId, agent.id)) ?? 'none'}`,
         );
@@ -983,7 +1143,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             'The native turn is not ready to steer. Wait for the selected agent to start, then try again.',
           );
         await this.orchestration.steer(sessionId, agent.id, message.taskId, message.turnId, text);
-      } else await this.orchestration.enqueue(sessionId, agent.id, text);
+      } else {
+        const drafts = (await this.sessions.get(sessionId))?.draftAttachments?.[agent.id] ?? [];
+        const attachments = message?.attachmentIds?.length
+          ? drafts.filter((a) => message.attachmentIds!.includes(a.id))
+          : undefined;
+        await this.orchestration.enqueue(sessionId, agent.id, text, attachments);
+        if (attachments?.length) await this.sessions.clearDraftAttachments(sessionId, agent.id);
+      }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });
       await this.postState();
       if (!steering) {
@@ -1520,6 +1687,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
     if (choice !== 'Delete') return;
     await this.sessions.remove(sessionId);
+    await this.attachmentStorage?.removeSession(sessionId).catch(() => {});
     if (sessionId === this.sessionId) {
       this.sessionId = DEFAULT_SESSION_ID;
       await this.workspaceState.update('orpheus.activeSession', this.sessionId);

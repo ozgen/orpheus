@@ -50,10 +50,14 @@ export function renderChatHtml({
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>
+      <div id="attachments" hidden></div>
 
       <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>
+        <button id="attach" class="quiet" title="Attach files or images" aria-label="Attach files or images">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 4.5 5.5 10a2 2 0 1 0 2.8 2.8L13.8 7.3a3.5 3.5 0 1 0-5-5L3.3 7.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+        </button>
         <button id="permissions" class="quiet permissions-button" title="Permissions for the selected agent" aria-label="Configure permissions for this conversation">
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13 3.5v4c0 3-2.5 5.5-5 7-2.5-1.5-5-4-5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
           <span id="permission-label">Read-only</span>

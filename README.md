@@ -23,14 +23,14 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 ## Supported providers
 
-| Provider             | Status                                                      |
-| -------------------- | ----------------------------------------------------------- |
-| OpenAI Codex         | Implemented (sign in with ChatGPT)                          |
-| GitHub Copilot       | Implemented (device-code sign-in, bundled CLI runtime)      |
-| Anthropic Claude     | Implemented (native CLI, dev host only)                     |
-| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat) |
+| Provider             | Status                                                                 |
+| -------------------- | ---------------------------------------------------------------------- |
+| OpenAI Codex         | Implemented (Native Codex; SIWC temporarily disabled for new accounts) |
+| GitHub Copilot       | Implemented (device-code sign-in, bundled CLI runtime)                 |
+| Anthropic Claude     | Implemented (native CLI, dev host only)                                |
+| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat)            |
 
-Each account uses its provider's supported authentication flow. For Codex, select **Add account → ChatGPT (Codex) → Native Codex** to use Codex-managed browser login, or select **Sign in with ChatGPT (SIWC)** for Orpheus plan-sharing authorization. Native login remains subject to your organization's Codex access controls; it does not override them. Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](specs/001-orpheus-foundation/research.md#claude-native-f5) and the [Antigravity integration scope](specs/001-orpheus-foundation/research.md#antigravity-integration-plan).
+Each account uses its provider's supported authentication flow. For Codex, select **Add account → ChatGPT (Codex)** — Native Codex (Codex-managed browser login) is the only method offered; the picker is skipped since it's currently the only option. Native login remains subject to your organization's Codex access controls; it does not override them. Sign in with ChatGPT (SIWC) is temporarily disabled for new accounts (a product decision, reactivatable); an existing SIWC account is shown as requiring migration and is never silently converted or dropped — reauthenticating it performs a fresh Native Codex sign-in and moves that same account to native in place, preserving its id, label, agent assignments and conversation history, though its existing provider-side threads cannot be resumed afterward (a fresh thread starts on the next message). Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](specs/001-orpheus-foundation/research.md#claude-native-f5) and the [Antigravity integration scope](specs/001-orpheus-foundation/research.md#antigravity-integration-plan).
 
 Gemini initially supports one native Google account with multiple independent agents and ACP sessions. Configure `orpheus.antigravityExecutablePath` if automatic detection cannot find `agy`/`agy.exe`. The verified profile uses CLI **1.5.32** and native **Starter Quota** on macOS. Windows/Ubuntu live verification remains outstanding. File, terminal, web, MCP and delegation tools, model tuning, steering and compaction remain disabled for this profile. Native capacity retries appear as progress activity. Existing Google authentication is retained when an Orpheus account is removed.
 
@@ -44,7 +44,8 @@ Gemini initially supports one native Google account with multiple independent ag
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
 - Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
 - Per-agent Speed selection for Codex (Standard/Fast), mapped to the app-server's `serviceTier`; Fast is offered only when the selected model's live catalog reports support for it, and defaults to Standard.
-- Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. No Orpheus-level sandbox; runs under the CLI's own policy and billing.
+- Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. Model and reasoning effort are configurable from a small set of CLI-documented values (no live catalog exists to verify account access). No Orpheus-level sandbox; runs under the CLI's own policy and billing, so permission mode is not selectable.
+- Attach files, images and PDFs to a prompt via the composer's attach button, drag-and-drop, or clipboard paste. Images use each provider's own native mechanism; text content is inlined directly for Codex and Claude, and delivered via Copilot's own native path-backed attachment. PDFs use Copilot's native document delivery where confirmed, and fall back to local, text-layer-only extraction (no OCR) for providers without a native PDF mechanism. Attachments survive prompt queuing, editing, reordering, retry and session recovery; unsupported types/sizes, scanned/encrypted/corrupt PDFs are always reported, never silently dropped. Gemini (Antigravity) support is pending verification against its pinned CLI.
 
 ## MCP, discovery and delegation
 
@@ -60,7 +61,7 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 ## Current limitations
 
-**Restricted:** Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude is limited to the extension development host and has no quota/model/reasoning discovery.
+**Restricted:** Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude is limited to the extension development host and has no quota discovery, no live/account-verified model catalog (a small set of documented CLI aliases is offered instead), and no permission-mode selection — its CLI has no sandbox Orpheus can verify, so only one, fully-unrestricted ceiling is ever used.
 
 **Planned:** packaging Claude support for a non-development build; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
 

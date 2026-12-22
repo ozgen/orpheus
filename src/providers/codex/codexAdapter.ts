@@ -8,6 +8,7 @@ import {
   type ApprovalOption,
 } from './codexApprovals.ts';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveCodexBinaryPathForCurrentPlatform } from './binaryResolver.ts';
@@ -92,6 +93,9 @@ export interface CodexModel {
   defaultReasoningEffort: string;
   supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
   serviceTiers?: { id: string; name: string; description: string }[];
+  // Confirmed via a live probe against the pinned app-server (2026-12-22): a model reporting
+  // "image" here genuinely receives and uses a localImage UserInput item, not just accepts it.
+  inputModalities?: string[];
 }
 
 // Matched against the real tier the vendored Codex catalog reports for "Fast"
@@ -167,6 +171,12 @@ export class CodexAdapter implements ProviderAdapter {
     readQuota: true,
     resolvePermissionRequest: true,
     listModels: true,
+    // Confirmed by a live probe (2026-12-22): localImage/mention UserInput items against the
+    // pinned 0.177.4 app-server; see docs/provider-capabilities.md. pdf is deliberately
+    // omitted: the pinned app-server's UserInput union (text/image/localImage/audio/
+    // localAudio/skill/mention) has no document content type at all, so Orchestration falls
+    // back to local text-layer extraction (never OCR) for a PDF sent to this adapter.
+    attachments: { images: true, text: true },
   };
   requestTimeoutMs = 0;
   connectionTimeoutMs = 0;
@@ -680,10 +690,30 @@ export class CodexAdapter implements ProviderAdapter {
     const stream: TurnStream = { queue: [], done: false, lastActivityAt: Date.now() };
     this.streams.set(threadId, stream);
     try {
+      const attachmentItems: Record<string, unknown>[] = [];
+      let promptWithAttachments = prompt;
+      for (const attachment of options?.attachments ?? []) {
+        if (attachment.kind === 'image') {
+          if (!selectedModel?.inputModalities?.includes('image'))
+            throw new Error(`Model "${model}" does not accept image attachments`);
+          attachmentItems.push({ type: 'localImage', path: attachment.path, detail: 'auto' });
+          continue;
+        }
+        // A "mention" item is never actually read by the model (confirmed live 2026-12-22):
+        // the model only discovers files via its own cwd exploration, never resolves a
+        // mentioned path on its own, so a mention pointing outside cwd — true of every
+        // attachment, since Orpheus's attachment storage never lives in the workspace —
+        // silently goes unread. Non-image attachments are inlined directly into the prompt
+        // text instead, mirroring the same approach already used for Claude.
+        promptWithAttachments += `\n\nAttached file "${attachment.originalName}":\n\n${readFileSync(attachment.path, 'utf8')}`;
+      }
       // Reassert cwd each turn because Codex otherwise retains the previous directory.
       const turnParams: Record<string, unknown> = {
         threadId,
-        input: [{ type: 'text', text: prompt, text_elements: [] }],
+        input: [
+          { type: 'text', text: promptWithAttachments, text_elements: [] },
+          ...attachmentItems,
+        ],
         model,
         effort,
         serviceTier,
@@ -1022,6 +1052,7 @@ export class CodexAdapter implements ProviderAdapter {
         description: r.description,
       })),
       supportsFastSpeed: model.serviceTiers?.some(isFastServiceTier) || undefined,
+      supportsImageInput: model.inputModalities?.includes('image') || undefined,
     }));
   }
   async readAccount(): Promise<unknown> {

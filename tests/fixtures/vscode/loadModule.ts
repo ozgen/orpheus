@@ -25,11 +25,15 @@ export async function loadHostModule<T>(
     bundles.set(entry, code);
   }
   const module = { exports: {} };
+  const sandboxRequire = Object.assign(
+    (id: string) =>
+      id === 'vscode' ? vscode : Object.hasOwn(modules, id) ? modules[id] : nativeRequire(id),
+    { resolve: nativeRequire.resolve },
+  );
   runInNewContext(code, {
     module,
     exports: module.exports,
-    require: (id: string) =>
-      id === 'vscode' ? vscode : Object.hasOwn(modules, id) ? modules[id] : nativeRequire(id),
+    require: sandboxRequire,
     __filename: entry,
     __dirname: dirname(entry),
     console,
@@ -49,6 +53,7 @@ export async function loadHostModule<T>(
     process,
     Buffer,
     DOMException,
+    Blob,
   });
   return module.exports as T;
 }

@@ -11,7 +11,11 @@ import {
 import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { sep } from 'node:path';
+import { rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { MAX_TEXT_ATTACHMENT_BYTES } from '../sessions/attachments.types.ts';
+import { extractPdfText, PdfExtractionError } from '../storage/pdfTextExtraction.ts';
 import type { AgentStore } from '../agents/agents.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { SessionStore } from '../sessions/sessions.ts';
@@ -21,7 +25,13 @@ import type {
   Session,
   SessionTask,
 } from '../sessions/sessions.types.ts';
-import type { ProviderAdapter, ResponsePart, StreamEvent } from '../providers/provider.contract.ts';
+import type { AttachmentRef } from '../sessions/attachments.types.ts';
+import type {
+  ProviderAdapter,
+  PromptAttachment,
+  ResponsePart,
+  StreamEvent,
+} from '../providers/provider.contract.ts';
 import {
   buildAgentIntroduction,
   buildPlanTaskPrompt,
@@ -102,6 +112,63 @@ export interface ExecutionHooks {
   ensureConnected?: (agent: Agent) => Promise<ProviderAdapter>;
 }
 
+function toPromptAttachment(attachment: AttachmentRef): PromptAttachment {
+  return {
+    path: attachment.storagePath,
+    originalName: attachment.originalName,
+    mimeType: attachment.mimeType,
+    kind: attachment.kind,
+  };
+}
+
+// Throws rather than silently dropping an attachment the adapter never declared support for.
+// A PDF going to a provider without native PDF delivery falls back to local text-layer
+// extraction (never OCR) when the provider at least supports text attachments; the extracted
+// text is written to a short-lived temp file cleaned up by the returned cleanup() once the
+// turn's submitPrompt() call has returned, since no persisted AttachmentRef ever points at it.
+async function resolvePromptAttachments(
+  adapter: ProviderAdapter,
+  attachments: AttachmentRef[] | undefined,
+): Promise<{ attachments: PromptAttachment[] | undefined; cleanup: () => Promise<void> }> {
+  if (!attachments?.length) return { attachments: undefined, cleanup: async () => {} };
+  const support = adapter.capabilities.attachments;
+  const tempFiles: string[] = [];
+  const resolved: PromptAttachment[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === 'pdf' && !support?.pdf) {
+      if (!support?.text) throw new Error('This provider does not support pdf attachments');
+      let text: string;
+      try {
+        text = await extractPdfText(attachment.storagePath, MAX_TEXT_ATTACHMENT_BYTES);
+      } catch (error) {
+        throw error instanceof PdfExtractionError
+          ? new Error(`Cannot send "${attachment.originalName}": ${error.message}`)
+          : error;
+      }
+      const tempPath = join(tmpdir(), `orpheus-pdf-extract-${randomUUID()}.txt`);
+      await writeFile(tempPath, text, 'utf8');
+      tempFiles.push(tempPath);
+      resolved.push({
+        path: tempPath,
+        originalName: `${attachment.originalName} (extracted text)`,
+        mimeType: 'text/plain',
+        kind: 'text',
+      });
+      continue;
+    }
+    const supported = attachment.kind === 'image' ? support?.images : support?.text;
+    if (attachment.kind !== 'pdf' && !supported)
+      throw new Error(`This provider does not support ${attachment.kind} attachments`);
+    resolved.push(toPromptAttachment(attachment));
+  }
+  return {
+    attachments: resolved,
+    cleanup: async () => {
+      await Promise.all(tempFiles.map((path) => rm(path, { force: true })));
+    },
+  };
+}
+
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
@@ -178,7 +245,12 @@ export class Orchestration {
     yield* this.runTurn(sessionId, agent, text, cwd);
   }
 
-  async enqueue(sessionId: string, agentId: string, text: string): Promise<SessionTask> {
+  async enqueue(
+    sessionId: string,
+    agentId: string,
+    text: string,
+    attachments?: AttachmentRef[],
+  ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
     const task: SessionTask = {
@@ -186,6 +258,7 @@ export class Orchestration {
       agentId,
       agentAlias: agent.alias,
       description: text,
+      attachments,
       status: 'queued',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1023,6 +1096,7 @@ export class Orchestration {
                 error: existingTask.error,
                 startedAt: existingTask.startedAt,
                 finishedAt: existingTask.finishedAt,
+                attachments: existingTask.attachments,
               },
             ]
           : existingTask;
@@ -1033,6 +1107,7 @@ export class Orchestration {
       parentTaskId: existingTask?.parentTaskId ?? parent?.task.id,
       delegatedBy: existingTask?.delegatedBy ?? delegatedBy,
       description: text,
+      attachments: existingTask?.attachments,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1052,6 +1127,7 @@ export class Orchestration {
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
+    let cleanupAttachments: () => Promise<void> = async () => {};
     try {
       if (task.delegatedBy) {
         if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
@@ -1082,6 +1158,7 @@ export class Orchestration {
         timestamp: task.startedAt,
         delegatedBy,
         taskId: task.id,
+        attachments: task.attachments,
       });
       await this.sessions.saveTask(sessionId, task);
       await this.agents.validateBinding(agent);
@@ -1162,6 +1239,9 @@ export class Orchestration {
         throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
       await admission?.validate();
       controller.signal.throwIfAborted();
+      const resolvedAttachments = await resolvePromptAttachments(adapter, task.attachments);
+      const attachments = resolvedAttachments.attachments;
+      cleanupAttachments = resolvedAttachments.cleanup;
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
@@ -1172,6 +1252,7 @@ export class Orchestration {
           conversationDirectory,
           instructions,
           teammatesContext: introduction,
+          attachments,
           signal: controller.signal,
           onThreadReady: async (ref) => {
             active.stop = async () => {
@@ -1226,6 +1307,7 @@ export class Orchestration {
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
+      await cleanupAttachments().catch(() => {});
       parent?.controller.signal.removeEventListener('abort', abortFromParent);
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
       if (!controller.signal.aborted) controller.abort(new Error('Parent task finished'));

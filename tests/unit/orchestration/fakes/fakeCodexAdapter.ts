@@ -12,7 +12,10 @@ export interface FakeCodexAdapterCall {
 
 export type FakeCodexAdapter = ProviderAdapter & { calls: FakeCodexAdapterCall[] };
 
-export function createFakeCodexAdapter(options?: { cancellable?: boolean }): FakeCodexAdapter {
+export function createFakeCodexAdapter(options?: {
+  cancellable?: boolean;
+  attachments?: { images: boolean; text: boolean; pdf?: boolean };
+}): FakeCodexAdapter {
   let threadCounter = 0;
   let cancelled = false;
   const calls: FakeCodexAdapterCall[] = [];
@@ -25,6 +28,7 @@ export function createFakeCodexAdapter(options?: { cancellable?: boolean }): Fak
       requestCompaction: true,
       readQuota: true,
       resolvePermissionRequest: true,
+      attachments: options?.attachments,
     },
     async connect() {},
     async submitPrompt(threadRef, prompt, promptOptions) {

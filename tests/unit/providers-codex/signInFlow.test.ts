@@ -413,3 +413,167 @@ test('native reauthentication rejects missing identity before starting login', a
     /identity is missing/,
   );
 });
+
+test('performSignIn refuses SIWC when SIWC authentication is disabled, before any OAuth round-trip', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  await assert.rejects(
+    () =>
+      performSignIn(
+        {
+          accounts,
+          credentials,
+          codexAdapters: {} as CodexAdapterRegistry,
+          openExternal: () => {},
+          siwcAuthenticationEnabled: () => false,
+          signIn: async () => {
+            throw new Error('SIWC login must not be attempted while disabled');
+          },
+        },
+        'ChatGPT Account',
+        'siwc',
+      ),
+    /disabled/i,
+  );
+  assert.deepEqual(await accounts.list(), []);
+});
+
+test('performReauthentication migrates a legacy SIWC account to native in place: same id, label and agent bindings; old credential untouched', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  await accounts.create({
+    id: 'acc-1',
+    provider: 'codex',
+    label: 'Old ChatGPT Account',
+    credentialHandle: {},
+  });
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  const oldTokens = { ...fakeTokens, subject: 'sub-1' };
+  await credentials.save('acc-1', oldTokens);
+
+  const disconnected: string[] = [];
+  const reconnected: string[] = [];
+  const codexAdapters = {
+    disconnect(accountId: string) {
+      disconnected.push(accountId);
+    },
+    async ensureConnected(accountId: string) {
+      reconnected.push(accountId);
+      return {} as never;
+    },
+  } as unknown as CodexAdapterRegistry;
+
+  const identity = { userId: 'native-user', accountId: 'workspace' };
+  const result = await performReauthentication(
+    {
+      accounts,
+      credentials,
+      codexAdapters,
+      openExternal: () => {},
+      siwcAuthenticationEnabled: () => false,
+      signIn: async () => {
+        throw new Error('SIWC login must not be used for migration');
+      },
+      nativeSignIn: async (accountId, expectedIdentity) => {
+        assert.equal(accountId, 'acc-1');
+        assert.equal(expectedIdentity, undefined);
+        return identity;
+      },
+    },
+    'acc-1',
+  );
+
+  assert.deepEqual(result, { migratedToNative: true });
+  const migrated = await accounts.get('acc-1');
+  assert.equal(migrated?.id, 'acc-1');
+  assert.equal(migrated?.label, 'Old ChatGPT Account');
+  assert.equal(migrated?.authenticationMethod, 'native');
+  assert.deepEqual(migrated?.nativeIdentity, identity);
+  // The old SIWC credential is never read, modified or deleted by migration.
+  assert.deepEqual(await credentials.load('acc-1'), oldTokens);
+  assert.deepEqual(disconnected, ['acc-1']);
+  assert.deepEqual(reconnected, ['acc-1']);
+});
+
+test('performReauthentication leaves a legacy account as SIWC if native sign-in fails during migration', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  await accounts.create({
+    id: 'acc-1',
+    provider: 'codex',
+    label: 'Old ChatGPT Account',
+    credentialHandle: {},
+  });
+  const credentials = new CodexCredentialStore(createFakeSecretStore());
+  await credentials.save('acc-1', { ...fakeTokens, subject: 'sub-1' });
+  const codexAdapters = {
+    disconnect() {
+      throw new Error('should not be called');
+    },
+    async ensureConnected() {
+      throw new Error('should not be called');
+    },
+  } as unknown as CodexAdapterRegistry;
+
+  await assert.rejects(
+    () =>
+      performReauthentication(
+        {
+          accounts,
+          credentials,
+          codexAdapters,
+          openExternal: () => {},
+          siwcAuthenticationEnabled: () => false,
+          nativeSignIn: async () => {
+            throw new Error('cancelled by user');
+          },
+        },
+        'acc-1',
+      ),
+    /cancelled by user/,
+  );
+
+  const unchanged = await accounts.get('acc-1');
+  assert.equal(unchanged?.authenticationMethod, undefined);
+  assert.equal(unchanged?.nativeIdentity, undefined);
+});
+
+test('performReauthentication keeps reauthenticating an already-native account unchanged, even while SIWC is disabled', async () => {
+  const accounts = new AccountStore(createInMemoryStorage());
+  const identity = { userId: 'native-user', accountId: 'workspace' };
+  await accounts.create({
+    id: 'native-acc',
+    provider: 'codex',
+    label: 'Native',
+    authenticationMethod: 'native',
+    nativeIdentity: identity,
+    credentialHandle: undefined,
+  });
+  const calls: string[] = [];
+  const codexAdapters = {
+    async ensureConnected(accountId: string) {
+      calls.push(accountId);
+    },
+  } as unknown as CodexAdapterRegistry;
+  const result = await performReauthentication(
+    {
+      accounts,
+      credentials: new CodexCredentialStore({
+        get: async () => {
+          throw new Error('Native reauth must not read SIWC credentials');
+        },
+        store: async () => {},
+        delete: async () => {},
+      }),
+      codexAdapters,
+      openExternal: () => {},
+      siwcAuthenticationEnabled: () => false,
+      nativeSignIn: async (accountId, expectedIdentity) => {
+        assert.equal(accountId, 'native-acc');
+        assert.deepEqual(expectedIdentity, identity);
+        return identity;
+      },
+    },
+    'native-acc',
+  );
+  assert.deepEqual(result, { migratedToNative: false });
+  assert.deepEqual(calls, ['native-acc']);
+});

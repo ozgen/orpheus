@@ -44,7 +44,12 @@ test('an available Claude agent is selectable and submits, while native-only con
       agents: [{ id: 'c', alias: 'claude', accountId: 'c', provider: 'claude' }],
     });
     assert.equal(ui.doc.getElementById('send').disabled, false);
-    for (const name of ['model', 'reasoning', 'permissions', 'compact-context'])
+    // model/reasoning are real Claude CLI flags (--model/--effort); permissions and
+    // compact-context stay disabled — Claude has only one enforceable permission ceiling
+    // and no native compaction exposed.
+    for (const name of ['model', 'reasoning'])
+      assert.equal(ui.doc.getElementById(name).disabled, false, name);
+    for (const name of ['permissions', 'compact-context'])
       assert.equal(ui.doc.getElementById(name).disabled, true, name);
     assert.match(ui.doc.getElementById('agent-status').textContent, /Available/);
     ui.doc.getElementById('prompt').value = 'Run this';

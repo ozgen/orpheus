@@ -183,12 +183,14 @@
 
   // Permission mode / approval policy are Codex-only capabilities today (enforced
   // host-side by ChatViewProvider.configurePermissions); hide them for other providers
-  // rather than show controls that silently do nothing.
+  // rather than show controls that silently do nothing. Antigravity has no listModels
+  // capability at all; Claude's model/reasoningEffort are real CLI flags, just not
+  // account-verified — see ClaudeAdapter.listModels().
   function updateCapabilityFieldsVisibility(accountId) {
     const isCodex = providerOf(accountId) === 'codex';
-    const isClaude = ['claude', 'antigravity'].includes(providerOf(accountId));
-    byId('agent-model').disabled = isClaude;
-    byId('agent-reasoningEffort').disabled = isClaude;
+    const isAntigravity = providerOf(accountId) === 'antigravity';
+    byId('agent-model').disabled = isAntigravity;
+    byId('agent-reasoningEffort').disabled = isAntigravity;
     byId('agent-permissionMode-field').hidden = !isCodex;
     byId('agent-approvalPolicy-field').hidden = !isCodex;
     byId('agent-networkAccess-field').hidden = !isCodex;
@@ -442,6 +444,16 @@
     parent.appendChild(group);
   }
 
+  // SIWC is temporarily disabled; an existing non-native Codex account can no longer
+  // authenticate/reconnect and needs an explicit migration to Native Codex (see Reauthenticate).
+  function isLegacySiwc(account) {
+    return (
+      account.provider === 'codex' &&
+      account.authenticationMethod !== 'native' &&
+      currentState.codexSiwcEnabled === false
+    );
+  }
+
   // Claude/Antigravity distinguish unsupported/unavailable/unauthenticated/disconnected.
   function accountStatusLabel(account) {
     if (account.provider === 'claude') {
@@ -488,7 +500,9 @@
               : account.provider === 'codex'
                 ? account.authenticationMethod === 'native'
                   ? ' · Native Codex'
-                  : ' · SIWC'
+                  : isLegacySiwc(account)
+                    ? ' · SIWC (legacy — migrate to Native Codex)'
+                    : ' · SIWC'
                 : ' · Unsupported provider';
       meta.append(title, subtitle);
       if (account.provider === 'claude') {
@@ -569,10 +583,11 @@
       });
       const reauthBtn = document.createElement('button');
       reauthBtn.className = 'secondary';
-      reauthBtn.textContent =
-        (account.provider === 'claude' && account.claude?.authentication !== 'authenticated') ||
-        (account.provider === 'antigravity' &&
-          account.antigravity?.authentication !== 'authenticated')
+      reauthBtn.textContent = isLegacySiwc(account)
+        ? 'Migrate to Native Codex'
+        : (account.provider === 'claude' && account.claude?.authentication !== 'authenticated') ||
+            (account.provider === 'antigravity' &&
+              account.antigravity?.authentication !== 'authenticated')
           ? 'Authenticate'
           : 'Reauthenticate';
       reauthBtn.disabled =
@@ -607,7 +622,7 @@
           : account.provider === 'claude'
             ? !currentState.claudeAccountManagementAvailable ||
               account.claude?.authentication === 'inProgress'
-            : !providerAvailable(account.provider);
+            : !providerAvailable(account.provider) || (isLegacySiwc(account) && !account.connected);
       connectionBtn.addEventListener('click', () =>
         vscode.postMessage({
           type:

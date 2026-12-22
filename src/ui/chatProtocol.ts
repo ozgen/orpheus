@@ -3,6 +3,7 @@ import type { ResponsePart, ContextUsage } from '../providers/provider.contract.
 import type { ProviderId } from '../accounts/accounts.types.ts';
 import type { SessionTask, CollaborationPlan } from '../sessions/sessions.types.ts';
 import type { SessionHistoryEntry } from '../sessions/sessions.types.ts';
+import type { AttachmentRef } from '../sessions/attachments.types.ts';
 import type { PendingApproval } from './approvalRegistry.ts';
 import type { SessionSummary } from './historyState.ts';
 import type { PlanPreview, PlanTaskInput } from '../orchestration/orchestration.ts';
@@ -25,6 +26,7 @@ export interface AgentSummary {
   permissionsOverridden?: boolean;
   networkAccess?: boolean;
   approvalPolicy?: 'untrusted' | 'on-request' | 'never';
+  attachmentSupport?: { images: boolean; text: boolean };
 }
 
 export interface ChatRenderState {
@@ -60,13 +62,17 @@ export interface ChatRenderState {
   sessions?: SessionSummary[];
   workspaceLabel?: string;
   workspaceFree?: boolean;
+  // agentId -> attachments staged in the composer but not yet submitted (host-persisted).
+  draftAttachments?: Record<string, AttachmentRef[]>;
 }
 
 // Host messages replace the full webview state; the webview does not accumulate deltas.
 export type HostMessage =
   | { type: 'state'; state: ChatRenderState }
   | { type: 'promptAccepted'; requestId: string }
-  | { type: 'clipboardResult'; requestId: string; ok: boolean };
+  | { type: 'clipboardResult'; requestId: string; ok: boolean }
+  | { type: 'attachmentAdded'; requestId?: string; attachment: AttachmentRef }
+  | { type: 'attachmentRejected'; requestId?: string; name: string; reason: string };
 
 export type WebviewMessage =
   | { type: 'ready' }
@@ -95,6 +101,7 @@ export type WebviewMessage =
       taskId?: string;
       turnId?: string;
       requestId?: string;
+      attachmentIds?: string[];
     }
   | {
       type: 'queueAction';
@@ -105,7 +112,20 @@ export type WebviewMessage =
       turnId?: string;
       ids?: string[];
       text?: string;
+      attachments?: AttachmentRef[];
     }
+  | { type: 'attachFiles'; sessionId: string; agentId: string }
+  | {
+      type: 'addAttachment';
+      requestId: string;
+      sessionId: string;
+      agentId: string;
+      name: string;
+      mimeType: string;
+      sizeBytes: number;
+      dataBase64: string;
+    }
+  | { type: 'removeDraftAttachment'; sessionId: string; agentId: string; id: string }
   | { type: 'cancel'; agentAlias: string; sessionId?: string; agentId?: string; taskId?: string }
   | { type: 'retryTask'; sessionId: string; taskId: string }
   | { type: 'composerAgentSelected'; agentAlias: string }

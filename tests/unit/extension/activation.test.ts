@@ -81,6 +81,7 @@ test('bundled composition root registers sidebar and commands without connecting
         joinPath: (base: { fsPath: string }, ...paths: string[]) => ({
           fsPath: join(base.fsPath, ...paths),
         }),
+        file: (path: string) => ({ fsPath: path }),
       },
       commands: {
         registerCommand: (id: string, handler: (section?: string) => unknown) => {

@@ -10,6 +10,21 @@ import type {
   SessionTask,
   StoredContextUsage,
 } from './sessions.types.ts';
+import type { AttachmentRef } from './attachments.types.ts';
+
+// Anything missing from this set is safe to delete.
+export function collectReferencedAttachmentIds(session: Session): Set<string> {
+  const ids = new Set<string>();
+  for (const task of session.tasks ?? []) {
+    for (const attachment of task.attachments ?? []) ids.add(attachment.id);
+    for (const attempt of task.previousAttempts ?? [])
+      for (const attachment of attempt.attachments ?? []) ids.add(attachment.id);
+  }
+  for (const entry of session.history) for (const a of entry.attachments ?? []) ids.add(a.id);
+  for (const drafts of Object.values(session.draftAttachments ?? {}))
+    for (const attachment of drafts) ids.add(attachment.id);
+  return ids;
+}
 
 export class SessionStore {
   beforeSecurityChange?: (
@@ -74,6 +89,34 @@ export class SessionStore {
         });
       }
     }
+  }
+
+  async addDraftAttachment(
+    sessionId: string,
+    agentId: string,
+    attachment: AttachmentRef,
+  ): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      session.draftAttachments ??= {};
+      session.draftAttachments[agentId] = [
+        ...(session.draftAttachments[agentId] ?? []),
+        attachment,
+      ];
+    });
+  }
+
+  async removeDraftAttachment(sessionId: string, agentId: string, id: string): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      const drafts = session.draftAttachments?.[agentId];
+      if (!drafts) return;
+      session.draftAttachments![agentId] = drafts.filter((a) => a.id !== id);
+    });
+  }
+
+  async clearDraftAttachments(sessionId: string, agentId: string): Promise<void> {
+    await this.mutate(sessionId, (session) => {
+      if (session.draftAttachments) delete session.draftAttachments[agentId];
+    });
   }
 
   async appendHistory(sessionId: string, entry: SessionHistoryEntry): Promise<void> {
@@ -257,6 +300,7 @@ export class SessionStore {
     action: 'edit' | 'remove' | 'reorder' | 'retry',
     ids: string[],
     text?: string,
+    attachments?: AttachmentRef[],
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const tasks = session.tasks ?? [];
@@ -293,6 +337,7 @@ export class SessionStore {
           if (task.status !== 'queued' || !text?.trim())
             throw new Error('Only pending prompts can be edited');
           task.description = text;
+          if (attachments !== undefined) task.attachments = attachments;
         }
         if (action === 'remove') task.dismissed = true;
         if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
@@ -306,6 +351,7 @@ export class SessionStore {
               error: task.error,
               startedAt: task.startedAt,
               finishedAt: task.finishedAt,
+              attachments: task.attachments,
             },
           ];
           task.status = 'queued';

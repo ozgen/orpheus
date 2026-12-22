@@ -1032,6 +1032,91 @@ test('management offers native authentication and separates provider stop, logou
   }
 });
 
+test("reauthenticateAccount migrates a legacy SIWC account to Native Codex and clears its agents' stale thread references", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-codex-migration-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir));
+    const agents = new AgentStore(new FileStorage(dir), accounts);
+    await accounts.create({
+      id: 'legacy',
+      provider: 'codex',
+      label: 'Old ChatGPT Account',
+      credentialHandle: {},
+    });
+    await accounts.create({
+      id: 'elsewhere',
+      provider: 'codex',
+      label: 'Unrelated account',
+      credentialHandle: {},
+      authenticationMethod: 'native',
+    });
+    await agents.create({ id: 'a1', alias: 'cox', provider: 'codex', accountId: 'legacy' });
+    await agents.create({ id: 'a2', alias: 'coxreviewer', provider: 'codex', accountId: 'legacy' });
+    await agents.create({ id: 'a3', alias: 'other', provider: 'codex', accountId: 'elsewhere' });
+
+    const { ManagementPanelProvider } = await loadHostModule<
+      typeof import('../../../src/ui/management/managementPanelProvider.ts')
+    >(entry, {
+      window: {
+        showInformationMessage: (..._args: unknown[]) => Promise.resolve(undefined),
+      },
+    });
+    const calls: string[] = [];
+    const cleared: string[] = [];
+    const provider = new ManagementPanelProvider({
+      accounts,
+      agents,
+      codexAdapters: {
+        isConnected: () => false,
+        mcpReadyFor: () => false,
+        mcpFailureReasonFor: () => undefined,
+        quotaFor: () => ({ status: 'unavailable', refreshing: false }),
+        disconnect: (id: string) => calls.push('disconnect:' + id),
+        ensureConnected: async (id: string) => {
+          calls.push('connect:' + id);
+        },
+      },
+      chooseProvider: async () => 'codex',
+      codexSiwcAuthenticationEnabled: () => false,
+      buildSignInDeps: () => ({
+        openExternal: () => {},
+        nativeSignIn: async (accountId: string) => {
+          calls.push('native-login:' + accountId);
+          return { userId: 'user', accountId: 'workspace' };
+        },
+      }),
+      credentials: {},
+      disconnectAccount: async () => {},
+      onChange: async () => {},
+      clearAgentThreadRefs: async (agentId: string) => {
+        cleared.push(agentId);
+      },
+      getDelegationContext: async () => ({ sessionId: 'default', busy: false }),
+      previewDelegation: async () => ({}),
+      requestDelegation: async () => ({}),
+      readOrpheusSettings: () => ({ delegationEnabled: true, mcpDelegationEnabled: false }),
+      updateOrpheusSetting: async () => ({}),
+    } as never);
+    const host = provider as unknown as {
+      handleMessage: (message: unknown) => Promise<void>;
+      buildState: () => Promise<ManagementRenderState>;
+    };
+
+    assert.equal((await host.buildState()).codexSiwcEnabled, false);
+    await host.handleMessage({ type: 'reauthenticateAccount', id: 'legacy' });
+
+    const migrated = await accounts.get('legacy');
+    assert.equal(migrated?.id, 'legacy');
+    assert.equal(migrated?.label, 'Old ChatGPT Account');
+    assert.equal(migrated?.authenticationMethod, 'native');
+    assert.deepEqual(calls, ['native-login:legacy', 'disconnect:legacy', 'connect:legacy']);
+    // Only the migrated account's own agents are reset — a2's pair, not the unrelated a3.
+    assert.deepEqual(cleared.sort(), ['a1', 'a2']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('directed batch grants require trusted, current user confirmation and expose revocation', async () => {
   const { SessionStore } = await import('../../../src/sessions/sessions.ts');
   const { DelegationAuthorization } =

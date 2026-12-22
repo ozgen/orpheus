@@ -171,6 +171,79 @@ test('ensureConnected rejects a changed native identity and shuts down without l
   }
 });
 
+test('ensureConnected refuses a legacy SIWC account when SIWC authentication is disabled, without reading or refreshing credentials', async () => {
+  const credentials = new CodexCredentialStore({
+    get: async () => {
+      throw new Error('SIWC credentials must not be read while SIWC is disabled');
+    },
+    store: async () => {
+      throw new Error('SIWC credentials must not be refreshed while SIWC is disabled');
+    },
+    delete: async () => {},
+  });
+  const registry = new CodexAdapterRegistry(
+    credentials,
+    () => createFakeAdapter([]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => false,
+  );
+  await assert.rejects(() => registry.ensureConnected('legacy-acc'), /SIWC.*disabled/i);
+  assert.equal(registry.isConnected('legacy-acc'), false);
+});
+
+test('ensureConnected still connects a native account, and preserves the default SIWC-enabled behavior for existing callers that omit the flag', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orpheus-siwc-disabled-native-ok-'));
+  try {
+    const accounts = new AccountStore(new FileStorage(dir));
+    await accounts.create({
+      id: 'native-acc',
+      provider: 'codex',
+      label: 'Native',
+      credentialHandle: undefined,
+      authenticationMethod: 'native',
+      nativeIdentity: { userId: 'user', accountId: 'workspace' },
+    });
+    const home = join(dir, 'runtime', 'native', 'native-acc');
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'auth.json'), '{}');
+    const connectCalls: string[] = [];
+    const adapter = createFakeAdapter(connectCalls);
+    adapter.readNativeIdentity = async () => ({ userId: 'user', accountId: 'workspace' });
+    const credentials = new CodexCredentialStore({
+      get: async () => {
+        throw new Error('Native login must not read SIWC secrets');
+      },
+      store: async () => {},
+      delete: async () => {},
+    });
+    const registry = new CodexAdapterRegistry(
+      credentials,
+      () => adapter,
+      join(dir, 'runtime'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      accounts,
+      undefined,
+      () => false,
+    );
+    const connected = await registry.ensureConnected('native-acc');
+    assert.equal(connected, adapter);
+    assert.equal(connectCalls.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('resolve throws before a connection has been established', () => {
   const credentials = new CodexCredentialStore(createFakeSecretStore());
   const registry = new CodexAdapterRegistry(credentials, () => createFakeAdapter([]));

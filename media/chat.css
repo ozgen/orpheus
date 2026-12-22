@@ -199,6 +199,69 @@ footer {
 #composer:focus-within {
   border-color: var(--vscode-focusBorder);
 }
+#composer.attach-dragover {
+  border-color: var(--vscode-focusBorder);
+  background: var(--vscode-list-dropBackground, var(--vscode-input-background));
+}
+#attachments[hidden] {
+  display: none;
+}
+#attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 2px 4px 2px 2px;
+  border-radius: 5px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  background: var(--vscode-input-background);
+  color: var(--vscode-foreground);
+  font-size: 11px;
+}
+.attachment-chip.unsupported {
+  background: var(--vscode-inputValidation-errorBackground);
+  color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+  border-color: var(--vscode-inputValidation-errorBorder);
+}
+.attachment-chip img {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.attachment-chip .attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+.attachment-chip button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+  color: var(--vscode-foreground);
+}
 #context-bar {
   display: flex;
   align-items: center;
@@ -1478,6 +1541,18 @@ button[data-copy-state='copied'] {
 }
 #composer-controls > #agent-select {
   flex: 1 1 90px;
+}
+#composer-controls #attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+}
+#composer-controls #attach svg {
+  flex-shrink: 0;
 }
 #composer-controls #context-bar {
   margin-left: auto;

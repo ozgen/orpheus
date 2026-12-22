@@ -418,3 +418,184 @@ test('pinned native runtime streams and resumes with retained credential-protect
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
+
+// T019/T015 regression: confirms the real pinned app-server accepts the adapter's
+// translated localImage input item without protocol rejection, and that the non-image
+// attachment's content is actually inlined into the sent request body — not referenced via
+// a "mention" item, which was found live (2026-12-22) to never be read by the model at all
+// (it only discovers files via its own cwd exploration; a mentioned path outside cwd, true
+// of every Orpheus-managed attachment, silently goes unread). See docs/provider-capabilities.md.
+test('pinned native runtime sends localImage and inlines non-image attachment content, never via a dead mention reference', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orpheus-attachment-protocol-'));
+  const home = join(root, 'native');
+  const conversation = join(root, 'conversation');
+  const attachments = join(root, 'attachments');
+  await Promise.all([home, conversation, attachments].map((path) => mkdir(path)));
+  const payload = {
+    email: 'fixture@example.com',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    'https://api.openai.com/auth': {
+      chatgpt_account_id: 'selected',
+      chatgpt_user_id: 'fixture-user',
+      chatgpt_plan_type: 'pro',
+    },
+  };
+  const token = [
+    Buffer.from('{"alg":"RS256","typ":"JWT"}').toString('base64url'),
+    Buffer.from(JSON.stringify(payload)).toString('base64url'),
+    'fixture',
+  ].join('.');
+  await writeFile(
+    join(home, 'auth.json'),
+    JSON.stringify({
+      auth_mode: 'chatgpt',
+      OPENAI_API_KEY: null,
+      tokens: {
+        id_token: token,
+        access_token: token,
+        refresh_token: 'fixture-refresh',
+        account_id: 'selected',
+      },
+      last_refresh: new Date().toISOString(),
+    }),
+  );
+  const imagePath = join(attachments, 'swatch.png');
+  const textPath = join(attachments, 'notes.txt');
+  // 1x1 solid-red PNG.
+  await writeFile(
+    imagePath,
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4z8AAAAMBAQAY3Y2wAAAAAElFTkSuQmCC',
+      'base64',
+    ),
+  );
+  await writeFile(textPath, 'fixture attachment text');
+  let responses = 0;
+  const requestBodies: string[] = [];
+  const server = createServer(
+    {
+      key: await readFile(join(tlsRoot, 'server-key.pem')),
+      cert: await readFile(join(tlsRoot, 'server.pem')),
+    },
+    (req, res) => {
+      if (req.url?.includes('/responses')) {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const bytes = Buffer.concat(chunks);
+          requestBodies.push(
+            (req.headers['content-encoding'] === 'zstd'
+              ? zstdDecompressSync(bytes)
+              : bytes
+            ).toString('utf8'),
+          );
+          responses++;
+          res.setHeader('content-type', 'text/event-stream');
+          const item = {
+            type: 'message',
+            id: 'fixture-message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'fixture reply' }],
+          };
+          for (const event of [
+            { type: 'response.created', response: { id: 'fixture-response' } },
+            { type: 'response.output_item.done', item },
+            {
+              type: 'response.completed',
+              response: {
+                id: 'fixture-response',
+                usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+              },
+            },
+          ])
+            res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+          res.end();
+        });
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      if (req.url?.includes('/accounts/check')) {
+        res.end(
+          JSON.stringify({
+            accounts: [
+              {
+                id: 'selected',
+                workspace_backend_origin: 'NO_CONSTRAINT',
+                account_routing_override: 'NO_CONSTRAINT',
+              },
+            ],
+          }),
+        );
+      } else res.end('{}');
+    },
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const baseUrl = `https://127.0.0.1:${address.port}/backend-api`;
+  const previousCa = process.env.SSL_CERT_FILE;
+  process.env.SSL_CERT_FILE = join(tlsRoot, 'ca.pem');
+  const adapter = new CodexAdapter(() => ({
+    command: resolveCodexBinaryPathForCurrentPlatform(),
+    args: [
+      'app-server',
+      '-c',
+      'cli_auth_credentials_store="file"',
+      '-c',
+      `chatgpt_base_url=${JSON.stringify(baseUrl)}`,
+      '-c',
+      `openai_base_url=${JSON.stringify(baseUrl + '/codex')}`,
+      '-c',
+      'features.plugins=false',
+      '-c',
+      'features.apps=false',
+      ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : []),
+    ],
+  }));
+  adapter.requestTimeoutMs = 30000;
+  adapter.inactivityTimeoutMs = 30000;
+  try {
+    await adapter.connect({
+      authenticationMethod: 'native',
+      codexHome: home,
+      conversationDirectory: conversation,
+      protectedPaths: [home],
+    });
+    if (process.platform === 'win32')
+      await setupWindowsSandbox((adapter as unknown as { client: JsonRpcClient }).client);
+    const result = await adapter.submitPrompt(undefined, 'fixture prompt', {
+      cwd: conversation,
+      permissionMode: 'readOnly',
+      attachments: [
+        { path: imagePath, originalName: 'swatch.png', mimeType: 'image/png', kind: 'image' },
+        { path: textPath, originalName: 'notes.txt', mimeType: 'text/plain', kind: 'text' },
+      ],
+    });
+    const events = [];
+    for await (const event of adapter.streamResponse(result.threadRef)) events.push(event);
+    assert.equal(events.at(-1)?.type, 'done', JSON.stringify(events));
+    assert.ok(
+      events.every((event) => event.type !== 'error'),
+      JSON.stringify(events),
+    );
+    assert.ok(responses >= 1);
+    const sent = requestBodies.join('\n');
+    assert.match(sent, /fixture attachment text/, 'attachment content must be inlined verbatim');
+    assert.doesNotMatch(
+      sent,
+      /"type":"mention"/,
+      'a mention item is never actually read by the model and must not be sent for non-image attachments',
+    );
+    // The app-server translates the RPC-level localImage item into its own outbound image
+    // shape for the real Responses API wire format; only the RPC-level shape is Orpheus's to
+    // verify, and that path/translation is unchanged and still covered by its own live probe.
+  } finally {
+    await adapter.shutdown();
+    if (previousCa === undefined) delete process.env.SSL_CERT_FILE;
+    else process.env.SSL_CERT_FILE = previousCa;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});

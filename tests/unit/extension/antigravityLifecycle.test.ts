@@ -101,6 +101,7 @@ else process.exit(4);
             joinPath: (base: { fsPath: string }, ...parts: string[]) => ({
               fsPath: join(base.fsPath, ...parts),
             }),
+            file: (path: string) => ({ fsPath: path }),
           },
           commands: {
             registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => {

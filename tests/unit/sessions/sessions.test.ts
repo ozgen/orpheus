@@ -4,7 +4,21 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileStorage } from '../../../src/storage/storage.ts';
-import { SessionStore } from '../../../src/sessions/sessions.ts';
+import { SessionStore, collectReferencedAttachmentIds } from '../../../src/sessions/sessions.ts';
+import type { AttachmentRef } from '../../../src/sessions/attachments.types.ts';
+
+function attachment(id: string): AttachmentRef {
+  return {
+    id,
+    originalName: `${id}.png`,
+    kind: 'image',
+    mimeType: 'image/png',
+    sizeBytes: 10,
+    storagePath: `/tmp/${id}`,
+    status: 'ready',
+    addedAt: '2026-12-22T00:00:00.000Z',
+  };
+}
 
 async function withTempStorage(fn: (storage: FileStorage) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-test-'));
@@ -644,5 +658,127 @@ test('cancelPlan is refused while execution is running or pausing', async () => 
       () => store.cancelPlan('session-1', 'plan-1', 2),
       /Stop execution before cancelling the plan/,
     );
+  });
+});
+
+test('manageQueue edit replaces attachments only when explicitly provided', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    await sessions.enqueue('s', {
+      id: 't',
+      agentId: 'a',
+      description: 'first',
+      attachments: [attachment('one')],
+      status: 'queued',
+      startedAt: 'same timestamp',
+      partialResult: '',
+    });
+    await sessions.manageQueue('s', 'a', 'edit', ['t'], 'edited text');
+    assert.deepEqual((await sessions.getTask('s', 't'))?.attachments, [attachment('one')]);
+    await sessions.manageQueue('s', 'a', 'edit', ['t'], 'edited again', [attachment('two')]);
+    assert.deepEqual((await sessions.getTask('s', 't'))?.attachments, [attachment('two')]);
+  });
+});
+
+test('manageQueue retry snapshots the prior attachments into previousAttempts and carries them forward', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    await sessions.enqueue('s', {
+      id: 't',
+      agentId: 'a',
+      description: 'prompt',
+      attachments: [attachment('one')],
+      status: 'queued',
+      startedAt: 'same timestamp',
+      partialResult: '',
+    });
+    const claimed = await sessions.claimNextQueuedTask('s', 'a');
+    await sessions.finishTask('s', {
+      ...claimed!,
+      status: 'failed',
+      error: 'boom',
+      finishedAt: 'later',
+    });
+    await sessions.manageQueue('s', 'a', 'retry', ['t']);
+    const retried = await sessions.getTask('s', 't');
+    assert.equal(retried?.status, 'queued');
+    assert.deepEqual(retried?.attachments, [attachment('one')]);
+    assert.deepEqual(retried?.previousAttempts?.[0]?.attachments, [attachment('one')]);
+  });
+});
+
+test('draft attachments persist across a simulated restart and are cleared independently per agent', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    await sessions.addDraftAttachment('s', 'agent-1', attachment('one'));
+    await sessions.addDraftAttachment('s', 'agent-1', attachment('two'));
+    await sessions.addDraftAttachment('s', 'agent-2', attachment('three'));
+
+    const reopened = new SessionStore(storage);
+    const session = await reopened.get('s');
+    assert.deepEqual(session?.draftAttachments?.['agent-1'], [
+      attachment('one'),
+      attachment('two'),
+    ]);
+    assert.deepEqual(session?.draftAttachments?.['agent-2'], [attachment('three')]);
+
+    await reopened.removeDraftAttachment('s', 'agent-1', 'one');
+    assert.deepEqual((await reopened.get('s'))?.draftAttachments?.['agent-1'], [attachment('two')]);
+
+    await reopened.clearDraftAttachments('s', 'agent-1');
+    const cleared = await reopened.get('s');
+    assert.equal(cleared?.draftAttachments?.['agent-1'], undefined);
+    assert.deepEqual(cleared?.draftAttachments?.['agent-2'], [attachment('three')]);
+  });
+});
+
+test('collectReferencedAttachmentIds covers tasks, previousAttempts, history and drafts, and nothing else', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    await sessions.enqueue('s', {
+      id: 'queued-task',
+      agentId: 'a',
+      description: 'x',
+      attachments: [attachment('queued')],
+      status: 'queued',
+      startedAt: 'same timestamp',
+      partialResult: '',
+    });
+    await sessions.saveTask('s', {
+      id: 'retried-task',
+      agentId: 'a',
+      description: 'y',
+      status: 'failed',
+      startedAt: 'same timestamp',
+      partialResult: '',
+      previousAttempts: [
+        {
+          status: 'failed',
+          partialResult: '',
+          startedAt: 'same timestamp',
+          attachments: [attachment('previous-attempt')],
+        },
+      ],
+    });
+    await sessions.appendHistory('s', {
+      agentId: 'a',
+      role: 'user',
+      content: 'z',
+      timestamp: 'same timestamp',
+      attachments: [attachment('history')],
+    });
+    await sessions.addDraftAttachment('s', 'a', attachment('draft'));
+
+    const session = await sessions.get('s');
+    const referenced = collectReferencedAttachmentIds(session!);
+    assert.deepEqual(
+      [...referenced].sort(),
+      ['draft', 'history', 'previous-attempt', 'queued'].sort(),
+    );
+    assert.equal(referenced.has('never-referenced'), false);
   });
 });

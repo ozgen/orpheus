@@ -50,8 +50,10 @@ test('Claude management and authentication are independent from inference readin
     .getElementById('agent-accountId')
     .children.find((node) => node.value === 'c');
   assert.equal(option?.disabled, false);
-  assert.equal(ui.doc.getElementById('agent-model').disabled, true);
-  assert.equal(ui.doc.getElementById('agent-reasoningEffort').disabled, true);
+  // Model/reasoningEffort are real Claude CLI flags (--model/--effort); only
+  // permission-mode-style fields stay Codex-only (asserted elsewhere in this file).
+  assert.equal(ui.doc.getElementById('agent-model').disabled, false);
+  assert.equal(ui.doc.getElementById('agent-reasoningEffort').disabled, false);
   ui.doc.getElementById('agent-alias').value = 'native';
   ui.doc.getElementById('agent-form').dispatch('submit');
   const created = ui.messages
@@ -584,4 +586,69 @@ test('Changing the selected model within a Codex account re-evaluates Fast suppo
   assert.equal(ui.doc.getElementById('agent-speed').value, 'standard');
   assert.equal(ui.doc.getElementById('agent-speed').lastElementChild.disabled, true);
   assert.equal(ui.doc.getElementById('agent-speed-unsupported').hidden, true);
+});
+
+test('a legacy SIWC Codex account is labeled for migration, offers "Migrate to Native Codex", and blocks a doomed reconnect', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    modelsByAccount: {},
+    codexSiwcEnabled: false,
+    accounts: [
+      {
+        id: 'legacy',
+        label: 'Old ChatGPT account',
+        provider: 'codex',
+        connected: false,
+        agentCount: 1,
+      },
+      {
+        id: 'native',
+        label: 'Native account',
+        provider: 'codex',
+        authenticationMethod: 'native',
+        connected: true,
+        agentCount: 1,
+      },
+    ],
+  });
+  const list = ui.doc.getElementById('accounts-list');
+  assert.match(list.textContent, /SIWC \(legacy — migrate to Native Codex\)/);
+  assert.doesNotMatch(list.textContent, /Native account.*SIWC/s);
+  const buttons = descendants(list, (node) => node.tagName === 'button');
+  const migrateBtn = buttons.find((button) => button.textContent === 'Migrate to Native Codex');
+  assert.ok(migrateBtn, 'expected a "Migrate to Native Codex" button for the legacy account');
+  assert.equal(migrateBtn?.disabled, false);
+  const reconnectBtn = buttons.find((button) => button.textContent === 'Reconnect');
+  assert.equal(reconnectBtn?.disabled, true);
+  migrateBtn!.dispatch('click');
+  const sent = ui.messages.find((m) => m.type === 'reauthenticateAccount') as
+    { type: string; id: string } | undefined;
+  assert.equal(sent?.type, 'reauthenticateAccount');
+  assert.equal(sent?.id, 'legacy');
+});
+
+test('a Native Codex account keeps ordinary Reauthenticate/Reconnect even while SIWC is disabled', () => {
+  const ui = mount();
+  ui.send({
+    agents: [],
+    modelsByAccount: {},
+    codexSiwcEnabled: false,
+    accounts: [
+      {
+        id: 'native',
+        label: 'Native account',
+        provider: 'codex',
+        authenticationMethod: 'native',
+        connected: false,
+        agentCount: 0,
+      },
+    ],
+  });
+  const list = ui.doc.getElementById('accounts-list');
+  assert.match(list.textContent, /Native Codex/);
+  assert.doesNotMatch(list.textContent, /legacy|migrate/i);
+  const buttons = descendants(list, (node) => node.tagName === 'button');
+  assert.equal(buttons.find((b) => b.textContent === 'Reauthenticate')?.disabled, false);
+  assert.equal(buttons.find((b) => b.textContent === 'Reconnect')?.disabled, false);
 });

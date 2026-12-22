@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { CodexAdapter } from './providers/codex/codexAdapter.ts';
 import { FileStorage } from './storage/storage.ts';
+import { AttachmentStorage } from './storage/attachmentStorage.ts';
 import { AccountStore } from './accounts/accounts.ts';
 import { CodexCredentialStore } from './accounts/codexCredentialStore.ts';
 import type { SecretStore } from './accounts/secretStore.types.ts';
@@ -13,6 +14,10 @@ import { Orchestration } from './orchestration/orchestration.ts';
 import { CodexAdapterRegistry } from './providers/codex/codexAdapterRegistry.ts';
 import type { CodexAuthenticationMethod, ProviderId } from './accounts/accounts.types.ts';
 import { performSignIn } from './providers/codex/signInFlow.ts';
+import {
+  SIWC_AUTHENTICATION_ENABLED,
+  chooseCodexAuthenticationMethod,
+} from './providers/codex/codexAccess.ts';
 import { CopilotAdapter } from './providers/copilot/copilotAdapter.ts';
 import { ClaudeAdapterRegistry } from './providers/claude/claudeAdapterRegistry.ts';
 import { CopilotAdapterRegistry } from './providers/copilot/copilotAdapterRegistry.ts';
@@ -99,6 +104,9 @@ function activateOwned(context: vscode.ExtensionContext): void {
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
   const sessions = new SessionStore(storage);
+  const attachmentStorage = new AttachmentStorage(
+    vscode.Uri.joinPath(context.globalStorageUri, 'attachments').fsPath,
+  );
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
   const nativeExecutionAuthorization = new NativeExecutionAuthorization(secrets);
   agents.beforeSecurityChange = (agentId, reason) => authorization.beginChange({ agentId }, reason);
@@ -112,7 +120,12 @@ function activateOwned(context: vscode.ExtensionContext): void {
   };
   sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
     authorization.beginChange({ sessionId, agentId }, reason);
-  const ready = sessions.recoverInterruptedTasks();
+  const ready = sessions.recoverInterruptedTasks().then(async () => {
+    const liveHashes = new Set(
+      (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
+    );
+    await attachmentStorage.sweepOrphans(liveHashes);
+  });
   void ready.catch((error: Error) =>
     vscode.window.showErrorMessage(`Orpheus task recovery failed: ${error.message}`),
   );
@@ -213,6 +226,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         await chatViewProvider.refresh();
       })();
     },
+    () => SIWC_AUTHENTICATION_ENABLED,
   );
   const copilotAdapters = new CopilotAdapterRegistry(
     vscode.Uri.joinPath(context.globalStorageUri, 'copilot').fsPath,
@@ -629,6 +643,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     (message) => output.appendLine(message),
     () => claudeDevelopmentAvailable(claudeDevelopment),
     antigravityAdapters,
+    attachmentStorage,
   );
 
   const buildSignInDeps = () => ({
@@ -636,24 +651,26 @@ function activateOwned(context: vscode.ExtensionContext): void {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
         throw new Error('Could not open the sign-in browser');
     },
-    chooseAuthenticationMethod: async (): Promise<CodexAuthenticationMethod | undefined> => {
-      const selected = await vscode.window.showQuickPick(
-        [
-          {
-            label: 'Native Codex',
-            description: 'Sign in through the Codex runtime',
-            method: 'native' as const,
-          },
-          {
-            label: 'Sign in with ChatGPT (SIWC)',
-            description: 'Authorize Orpheus to use your ChatGPT plan',
-            method: 'siwc' as const,
-          },
-        ],
-        { placeHolder: 'Choose how to authenticate this Codex account' },
-      );
-      return selected?.method;
-    },
+    siwcAuthenticationEnabled: () => SIWC_AUTHENTICATION_ENABLED,
+    chooseAuthenticationMethod: (): Promise<CodexAuthenticationMethod | undefined> =>
+      chooseCodexAuthenticationMethod(async () => {
+        const selected = await vscode.window.showQuickPick(
+          [
+            {
+              label: 'Native Codex',
+              description: 'Sign in through the Codex runtime',
+              method: 'native' as const,
+            },
+            {
+              label: 'Sign in with ChatGPT (SIWC)',
+              description: 'Authorize Orpheus to use your ChatGPT plan',
+              method: 'siwc' as const,
+            },
+          ],
+          { placeHolder: 'Choose how to authenticate this Codex account' },
+        );
+        return selected?.method;
+      }),
     nativeSignIn: async (
       accountId: string,
       identity?: import('./accounts/accounts.types.ts').NativeCodexIdentity,
@@ -819,6 +836,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     claudeAvailable: () => claudeDevelopmentAvailable(claudeDevelopment),
     credentials,
     buildSignInDeps,
+    codexSiwcAuthenticationEnabled: () => SIWC_AUTHENTICATION_ENABLED,
     disconnectAccount: disconnectAccountFlow,
     onChange: () => chatViewProvider.refresh(),
     clearAgentThreadRefs: (agentId) => sessions.clearThreadRefsForAgent(agentId),

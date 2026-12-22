@@ -3,6 +3,7 @@ import type {
   EffectivePermissions,
 } from '../permissions/agentPermissions.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
+import type { AttachmentRef } from './attachments.types.ts';
 
 // Identity-stamped so stale telemetry (thread replaced, model changed) is never shown.
 export interface StoredContextUsage extends ContextUsage {
@@ -22,6 +23,8 @@ export interface SessionHistoryEntry {
   timestamp: string;
   // Delegating agent id, when this turn is a handoff.
   delegatedBy?: string;
+  // What was actually sent; 'user' entries only.
+  attachments?: AttachmentRef[];
 }
 
 export interface Session {
@@ -40,6 +43,9 @@ export interface Session {
   /** agentId -> last known context usage for that agent's own thread */
   contextUsage?: Record<string, StoredContextUsage>;
   plans?: CollaborationPlan[];
+  // agentId -> attachments staged in the composer but not yet submitted. Host-persisted (not
+  // webview-local) so cleanup always knows what's still referenced, across windows/restarts.
+  draftAttachments?: Record<string, AttachmentRef[]>;
 }
 
 // dependsOn and the assignee drive startPlanExecution's dispatch order and delegation target.
@@ -104,6 +110,7 @@ export interface TaskAttempt {
   error?: string;
   startedAt: string;
   finishedAt?: string;
+  attachments?: AttachmentRef[];
 }
 
 export interface SessionTask {
@@ -116,6 +123,8 @@ export interface SessionTask {
   // Delegating agent id, retained for retry authorization.
   delegatedBy?: string;
   description: string;
+  // Never forwarded through delegation; carried forward unchanged on retry.
+  attachments?: AttachmentRef[];
   queueOrder?: number;
   steering?: { state: 'pending' | 'uncertain' | 'accepted'; taskId: string; turnId: string };
   dismissed?: boolean;

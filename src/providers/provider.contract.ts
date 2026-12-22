@@ -8,6 +8,10 @@ export interface ProviderCapabilities {
   readQuota: boolean;
   resolvePermissionRequest: boolean;
   listModels?: boolean;
+  // Set only once a live delivery probe (not just a type signature) confirms it; see docs/provider-capabilities.md.
+  // pdf omitted/false means no native PDF delivery mechanism; Orchestration falls back to
+  // local text-layer extraction when the provider at least supports text attachments.
+  attachments?: { images: boolean; text: boolean; pdf?: boolean };
 }
 
 // Minimal, shared model/reasoning-effort shape every provider maps its own
@@ -24,6 +28,15 @@ export interface ModelInfo {
   reasoningEfforts?: ModelReasoningEffort[];
   // Codex-only today: true only when the live catalog reports a tier it calls "Fast".
   supportsFastSpeed?: boolean;
+  // Codex-only today: true only when model/list's inputModalities reports "image".
+  supportsImageInput?: boolean;
+}
+
+export interface PromptAttachment {
+  path: string;
+  originalName: string;
+  mimeType: string;
+  kind: 'image' | 'text' | 'source' | 'log' | 'pdf';
 }
 
 export interface PromptOptions {
@@ -47,6 +60,9 @@ export interface PromptOptions {
   networkAccess?: boolean;
   // Refresh existing threads only when the roster changes; omit when no teammates exist.
   teammatesContext?: string;
+  // Each adapter translates this into its own native shape; callers must gate on
+  // capabilities.attachments first and throw rather than send an unsupported kind.
+  attachments?: PromptAttachment[];
 }
 
 export interface SubmitPromptResult {

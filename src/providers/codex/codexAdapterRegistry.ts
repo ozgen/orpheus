@@ -8,6 +8,7 @@ import { refreshTokens } from './codexAuth.ts';
 import { CodexAdapter } from './codexAdapter.ts';
 import type { CodexAccountHandle } from './codexAdapter.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
+import { SIWC_DISABLED_REASON } from './codexAccess.ts';
 import { hasQuotaData } from '../provider.contract.ts';
 import type { ProviderAdapter, QuotaState, ContextUsage } from '../provider.contract.ts';
 import type { McpServerHost } from '../mcp/mcpServerHost.ts';
@@ -43,6 +44,7 @@ export class CodexAdapterRegistry {
     usage: ContextUsage,
   ) => void;
   private readonly accounts?: AccountStore;
+  private readonly siwcAuthenticationEnabled: () => boolean;
   private nativeSignInAccount: string | undefined;
   get nativeAuthenticationPending(): boolean {
     return this.nativeSignInAccount !== undefined;
@@ -70,6 +72,9 @@ export class CodexAdapterRegistry {
       threadId: string,
       usage: ContextUsage,
     ) => void = () => {},
+    // Product-level policy, applied only by the real composition root; defaults to enabled so
+    // the SIWC connection/refresh path stays independently testable here.
+    siwcAuthenticationEnabled: () => boolean = () => true,
   ) {
     this.accounts = accounts;
     this.runtimeRoot = runtimeRoot;
@@ -81,6 +86,7 @@ export class CodexAdapterRegistry {
     this.log = log;
     this.onQuotaChange = onQuotaChange;
     this.onContextUsageChange = onContextUsageChange;
+    this.siwcAuthenticationEnabled = siwcAuthenticationEnabled;
   }
 
   mcpReadyFor(accountId: string): boolean {
@@ -110,6 +116,10 @@ export class CodexAdapterRegistry {
       const generation = this.generations.get(accountId) ?? 0;
       let tokens: CodexTokens | undefined;
       if (!native) {
+        if (!this.siwcAuthenticationEnabled()) {
+          this.log(`[auth] refusing SIWC connection for account ${accountId}: SIWC is disabled`);
+          throw new Error(SIWC_DISABLED_REASON);
+        }
         tokens = await this.credentials.load(accountId);
         if (!tokens) {
           this.log(`[auth] no stored credentials for account ${accountId} — sign-in required`);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -341,9 +341,10 @@ test('abort before launch and failed identity persistence never call the launche
     resumeSession: false,
     resolvePermissionRequest: false,
     readQuota: false,
-    listModels: false,
+    listModels: true,
     steer: false,
     requestCompaction: false,
+    attachments: { images: true, text: true },
   });
   await adapter.shutdown();
 });
@@ -501,4 +502,72 @@ test('launcher failure surfaces and interruption failure rejects until the owned
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT');
     await rm(t.dir, { recursive: true, force: true });
   }
+});
+
+// T019 regression: confirms the adapter switches to stream-json input and builds the
+// correct Messages-API content blocks when attachments are present. Genuine delivery (the
+// model actually using the image/text) was confirmed separately against a real account per
+// docs/provider-capabilities.md; this fixture never runs inference, so it only proves the
+// wire shape the adapter constructs, not comprehension.
+test('attachments switch to --input-format stream-json and build image/text content blocks', async () => {
+  const t = await setup();
+  try {
+    const imageBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4z8AAAAMBAQAY3Y2wAAAAAElFTkSuQmCC',
+      'base64',
+    );
+    const imagePath = join(t.dir, 'swatch.png');
+    const textPath = join(t.dir, 'notes.txt');
+    await writeFile(imagePath, imageBytes);
+    await writeFile(textPath, 'the secret codeword is PELICAN-7');
+    await t.bind();
+    const { threadRef } = await t.adapter.submitPrompt(undefined, 'hello', {
+      attachments: [
+        { path: imagePath, originalName: 'swatch.png', mimeType: 'image/png', kind: 'image' },
+        { path: textPath, originalName: 'notes.txt', mimeType: 'text/plain', kind: 'text' },
+      ],
+    });
+    const received = await events(t.adapter, threadRef);
+    assert.equal(received.at(-1)?.type, 'done');
+    assert.ok(t.invocations[0].args.includes('--input-format'));
+    assert.equal(
+      t.invocations[0].args[t.invocations[0].args.indexOf('--input-format') + 1],
+      'stream-json',
+    );
+    const state = JSON.parse(await readFile(join(t.dir, `${threadRef}.fixture.json`), 'utf8')) as {
+      prompt: string;
+    };
+    const sent = JSON.parse(state.prompt.trim());
+    assert.equal(sent.type, 'user');
+    const blocks = sent.message.content as { type: string; text?: string; source?: unknown }[];
+    assert.equal(blocks[0].type, 'text');
+    assert.equal(blocks[0].text, 'hello');
+    const image = blocks.find((b) => b.type === 'image');
+    assert.deepEqual(image?.source, {
+      type: 'base64',
+      media_type: 'image/png',
+      data: imageBytes.toString('base64'),
+    });
+    const textBlock = blocks.find((b) => b.type === 'text' && b.text?.includes('PELICAN-7'));
+    assert.match(textBlock?.text ?? '', /notes\.txt/);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("listModels returns a small static catalog sourced from the CLI's own --model/--effort help text, not a live call", async () => {
+  const adapter = new ClaudeAdapter(() => {
+    throw new Error('listModels must never launch the runtime');
+  });
+  const models = await adapter.listModels();
+  assert.ok(models.length > 0);
+  for (const model of models) {
+    assert.ok(model.id);
+    assert.ok(model.displayName);
+    assert.deepEqual(
+      model.reasoningEfforts?.map((e) => e.effort),
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+    );
+  }
+  assert.equal(models.filter((m) => m.isDefault).length, 1);
 });

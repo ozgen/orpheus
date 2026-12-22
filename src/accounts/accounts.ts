@@ -1,5 +1,5 @@
 import type { Storage } from '../storage/storage.types.ts';
-import type { Account } from './accounts.types.ts';
+import type { Account, NativeCodexIdentity } from './accounts.types.ts';
 import { ANTIGRAVITY_SINGLE_ACCOUNT_REASON } from './accounts.types.ts';
 
 export class AccountStore {
@@ -61,6 +61,29 @@ export class AccountStore {
       const account = await this.get(id);
       if (!account) throw new Error('Unknown account');
       await this.storage.write(`accounts/${id}`, { ...account, credentialHandle });
+    } finally {
+      release?.();
+    }
+  }
+
+  // Migrates an existing Codex account from SIWC to native authentication in place: same id,
+  // label, agent assignments and conversation history. Never touches the stored SIWC
+  // credential — that is removed only through the ordinary account-removal path, if at all.
+  async migrateCodexToNative(id: string, nativeIdentity: NativeCodexIdentity): Promise<void> {
+    const release = await this.beforeSecurityChange?.(
+      id,
+      'Codex account migrated from SIWC to native authentication',
+    );
+    try {
+      const account = await this.get(id);
+      if (!account) throw new Error('Unknown account');
+      if (account.provider !== 'codex')
+        throw new Error('Only Codex accounts can migrate to native authentication');
+      await this.storage.write(`accounts/${id}`, {
+        ...account,
+        authenticationMethod: 'native',
+        nativeIdentity,
+      });
     } finally {
       release?.();
     }

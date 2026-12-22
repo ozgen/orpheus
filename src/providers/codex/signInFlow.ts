@@ -13,6 +13,7 @@ import type {
 import type { AccountStore } from '../../accounts/accounts.ts';
 import type { CodexCredentialStore } from '../../accounts/codexCredentialStore.ts';
 import type { CodexAdapterRegistry } from './codexAdapterRegistry.ts';
+import { SIWC_DISABLED_REASON } from './codexAccess.ts';
 
 export interface SignInFlowDeps {
   openExternal: (url: string) => Promise<void> | void;
@@ -27,6 +28,9 @@ export interface SignInFlowDeps {
     accountId: string,
     expectedIdentity?: NativeCodexIdentity,
   ) => Promise<NativeCodexIdentity>;
+  // Product-level policy, applied only by the real composition root; defaults to enabled so
+  // the SIWC code paths below stay independently testable/reactivatable.
+  siwcAuthenticationEnabled?: () => boolean;
 }
 
 // Save secrets first so account creation cannot leave an entry without credentials.
@@ -35,6 +39,11 @@ export async function performSignIn(
   labelHint: string,
   authenticationMethod: CodexAuthenticationMethod = 'siwc',
 ): Promise<Account> {
+  if (
+    authenticationMethod === 'siwc' &&
+    (deps.siwcAuthenticationEnabled ?? (() => true))() === false
+  )
+    throw new Error(SIWC_DISABLED_REASON);
   if (authenticationMethod === 'native') {
     const accountId = (deps.randomId ?? randomUUID)();
     if (await deps.accounts.get(accountId)) throw new Error('Account already exists');
@@ -88,11 +97,13 @@ export async function performSignIn(
 }
 
 // Replace credentials only after identity and connection checks succeed.
-// A failed reauthentication must preserve the existing credentials.
+// A failed reauthentication must preserve the existing credentials. Returns whether this call
+// migrated a legacy SIWC account to native authentication, so the caller can reset any
+// now-unresumable provider thread references (see codexAdapterRegistry.ts's codexHome split).
 export async function performReauthentication(
   deps: SignInFlowDeps,
   accountId: string,
-): Promise<void> {
+): Promise<{ migratedToNative: boolean }> {
   const account = await deps.accounts.get(accountId);
   if (!account) throw new Error(`Unknown account: ${accountId}`);
   if (account.provider !== 'codex')
@@ -104,7 +115,21 @@ export async function performReauthentication(
     else
       await deps.codexAdapters.signInNative(accountId, deps.openExternal, account.nativeIdentity);
     await deps.codexAdapters.ensureConnected(accountId);
-    return;
+    return { migratedToNative: false };
+  }
+
+  if ((deps.siwcAuthenticationEnabled ?? (() => true))() === false) {
+    // Migration path: a fresh Native Codex sign-in, then move this same account record to it
+    // in place (same id, label, agent assignments, history). The old SIWC credential is never
+    // read, modified or deleted here — only the account's own authenticationMethod/identity
+    // change, through AccountStore.migrateCodexToNative's own dedicated write.
+    const identity = await (deps.nativeSignIn
+      ? deps.nativeSignIn(accountId)
+      : deps.codexAdapters.signInNative(accountId, deps.openExternal));
+    await deps.accounts.migrateCodexToNative(accountId, identity);
+    deps.codexAdapters.disconnect(accountId);
+    await deps.codexAdapters.ensureConnected(accountId);
+    return { migratedToNative: true };
   }
 
   const oldTokens = await deps.credentials.load(accountId);
@@ -133,4 +158,5 @@ export async function performReauthentication(
   await deps.credentials.save(accountId, newTokens);
   deps.codexAdapters.disconnect(accountId);
   await deps.codexAdapters.ensureConnected(accountId);
+  return { migratedToNative: false };
 }

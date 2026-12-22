@@ -57,6 +57,7 @@ test('legacy ownership records cannot block repeated single-host activation, cha
               return this.fsPath;
             },
           }),
+          file: (path: string) => ({ fsPath: path }),
         },
         commands: {
           registerCommand: (id: string, fn: (...args: unknown[]) => unknown) => {

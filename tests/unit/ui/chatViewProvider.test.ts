@@ -23,6 +23,7 @@ import type { CopilotAdapterRegistry } from '../../../src/providers/copilot/copi
 import type { ProviderAvailabilityCheck } from '../../../src/orchestration/orchestration.ts';
 import { nativeApprovalOptions } from '../../../src/providers/codex/codexApprovals.ts';
 import type { PendingApproval } from '../../../src/ui/approvalRegistry.ts';
+import { AttachmentStorage } from '../../../src/storage/attachmentStorage.ts';
 
 const entry = fileURLToPath(new URL('../../../src/ui/chatViewProvider.ts', import.meta.url));
 
@@ -32,8 +33,11 @@ async function setup(
   approveDelegation: () => Promise<boolean> = async () => false,
   claudeAdapters: ClaudeAdapterRegistry | Record<string, unknown> = new ClaudeAdapterRegistry(),
   claudeAvailable: () => boolean = () => false,
+  withAttachments = false,
 ) {
-  const adapter = createFakeCodexAdapter();
+  const adapter = createFakeCodexAdapter(
+    withAttachments ? { attachments: { images: true, text: true } } : undefined,
+  );
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-chat-host-'));
   const repo = join(dir, 'repo');
   await mkdir(join(repo, '.git'), { recursive: true });
@@ -52,6 +56,7 @@ async function setup(
   const clipboardWrites: string[] = [];
   const clipboardReplies: HostMessage[] = [];
   const picks: Record<string, unknown>[] = [];
+  const openDialogPicks: { fsPath: string }[][] = [];
   const menus: unknown[][] = [];
   const warnings: { message: string; detail?: string }[] = [];
   let warningChoice = 'Delete';
@@ -102,6 +107,7 @@ async function setup(
         lineCount: 100,
         lineAt: () => ({ text: 'some source text' }),
       }),
+      fs: { readFile: async (uri: { fsPath: string }) => readFile(uri.fsPath) },
     },
     window: {
       showTextDocument: async (document: unknown, options: unknown) => {
@@ -111,6 +117,7 @@ async function setup(
         menus.push(items);
         return picks.shift() ?? { mode: 'conversation' };
       },
+      showOpenDialog: async () => openDialogPicks.shift() ?? undefined,
       showInformationMessage: async () => undefined,
       showInputBox: async () => 'Renamed',
       showWarningMessage: async (message: string, options?: { detail?: string }) => {
@@ -151,6 +158,9 @@ async function setup(
     },
     isProviderAvailable,
   );
+  const attachmentStorage = withAttachments
+    ? new AttachmentStorage(join(dir, 'attachments'))
+    : undefined;
   provider = new ChatViewProvider(
     {} as never,
     accounts,
@@ -171,6 +181,8 @@ async function setup(
     undefined,
     undefined,
     claudeAvailable,
+    undefined,
+    attachmentStorage,
   );
   const host = provider as unknown as {
     view: unknown;
@@ -186,6 +198,7 @@ async function setup(
         if (message.type === 'state') states.push(message.state);
         else clipboardReplies.push(message);
       },
+      asWebviewUri: (uri: { fsPath: string }) => ({ toString: () => uri.fsPath }),
     },
   };
   return {
@@ -206,8 +219,10 @@ async function setup(
     diffCommands,
     gitChanges,
     picks,
+    openDialogPicks,
     menus,
     warnings,
+    attachmentStorage,
     setWarningChoice: (choice: string) => {
       warningChoice = choice;
     },
@@ -1867,6 +1882,334 @@ test('Copilot native picker offers supported session scope when the chat view is
     });
     assert.equal(decision, 'approve-session');
     assert.ok(menus[0].some((option) => (option as { id: string }).id === 'approve-session'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addAttachment stores a valid file as a draft attachment and posts an ack', async () => {
+  const { dir, sessions, host, clipboardReplies, attachmentStorage } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 5,
+      dataBase64: Buffer.from('hello').toString('base64'),
+    });
+    const added = clipboardReplies.find((m) => m.type === 'attachmentAdded');
+    assert.ok(added && added.type === 'attachmentAdded');
+    assert.equal(added.attachment.status, 'ready');
+    assert.equal(added.attachment.kind, 'text');
+    const drafts = (await sessions.get('default'))?.draftAttachments?.coder;
+    assert.equal(drafts?.length, 1);
+    assert.deepEqual(
+      await attachmentStorage!.read('default', added.attachment.id),
+      Buffer.from('hello'),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addAttachment is rejected in an untrusted workspace, never silently', async () => {
+  const { dir, api, sessions, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    (api.workspace as { isTrusted: boolean }).isTrusted = false;
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 5,
+      dataBase64: Buffer.from('hello').toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /Trust this workspace/);
+    assert.equal((await sessions.get('default'))?.draftAttachments, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an oversized image is rejected with a specific limit-exceeded reason, never stored', async () => {
+  const { dir, sessions, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const oversized = Buffer.alloc(11 * 1024 * 1024, 1);
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'huge.png',
+      mimeType: 'image/png',
+      sizeBytes: oversized.length,
+      dataBase64: oversized.toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /exceeds the 10\.0 MB limit/);
+    assert.equal((await sessions.get('default'))?.draftAttachments, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a PDF is stored as a draft attachment with kind pdf, detected by its magic bytes', async () => {
+  const { dir, sessions, host, clipboardReplies, attachmentStorage } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const pdf = Buffer.from('%PDF-1.4\n%%EOF');
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'doc.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: pdf.length,
+      dataBase64: pdf.toString('base64'),
+    });
+    const added = clipboardReplies.find((m) => m.type === 'attachmentAdded');
+    assert.ok(added && added.type === 'attachmentAdded');
+    assert.equal(added.attachment.status, 'ready');
+    assert.equal(added.attachment.kind, 'pdf');
+    const drafts = (await sessions.get('default'))?.draftAttachments?.coder;
+    assert.equal(drafts?.length, 1);
+    assert.deepEqual(await attachmentStorage!.read('default', added.attachment.id), pdf);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an oversized PDF is rejected against the PDF limit, not the text limit', async () => {
+  const { dir, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const oversized = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(11 * 1024 * 1024, 1)]);
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'huge.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: oversized.length,
+      dataBase64: oversized.toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /exceeds the 10\.0 MB limit/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unrecognized binary file is rejected as unsupported rather than silently attached', async () => {
+  const { dir, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const binary = Buffer.from([0, 1, 2, 3, 0, 4, 5]);
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'weird.bin',
+      mimeType: 'application/octet-stream',
+      sizeBytes: binary.length,
+      dataBase64: binary.toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /Unsupported file type/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('more than 10 attachments on one draft is rejected rather than silently capped', async () => {
+  const { dir, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    for (let i = 0; i < 10; i++) {
+      await host.handleMessage({
+        type: 'addAttachment',
+        requestId: `req-${i}`,
+        sessionId: 'default',
+        agentId: 'coder',
+        name: `file-${i}.txt`,
+        mimeType: 'text/plain',
+        sizeBytes: 1,
+        dataBase64: Buffer.from('x').toString('base64'),
+      });
+    }
+    clipboardReplies.length = 0;
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-11',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'one-too-many.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 1,
+      dataBase64: Buffer.from('x').toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /Maximum of 10 attachments/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('attachments whose combined size exceeds the 25 MB aggregate limit are rejected', async () => {
+  const { dir, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const nineMb = Buffer.alloc(9 * 1024 * 1024, 2);
+    for (let i = 0; i < 2; i++) {
+      await host.handleMessage({
+        type: 'addAttachment',
+        requestId: `req-${i}`,
+        sessionId: 'default',
+        agentId: 'coder',
+        name: `image-${i}.png`,
+        mimeType: 'image/png',
+        sizeBytes: nineMb.length,
+        dataBase64: nineMb.toString('base64'),
+      });
+    }
+    clipboardReplies.length = 0;
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-3',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'image-3.png',
+      mimeType: 'image/png',
+      sizeBytes: nineMb.length,
+      dataBase64: nineMb.toString('base64'),
+    });
+    const rejected = clipboardReplies.find((m) => m.type === 'attachmentRejected');
+    assert.ok(rejected && rejected.type === 'attachmentRejected');
+    assert.match(rejected.reason, /25\.0 MB limit per prompt/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('removeDraftAttachment drops the draft reference and deletes the file once unreferenced', async () => {
+  const { dir, sessions, host, clipboardReplies, attachmentStorage } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 5,
+      dataBase64: Buffer.from('hello').toString('base64'),
+    });
+    const added = clipboardReplies.find((m) => m.type === 'attachmentAdded');
+    assert.ok(added && added.type === 'attachmentAdded');
+    await host.handleMessage({
+      type: 'removeDraftAttachment',
+      sessionId: 'default',
+      agentId: 'coder',
+      id: added.attachment.id,
+    });
+    assert.equal((await sessions.get('default'))?.draftAttachments?.coder?.length, 0);
+    await assert.rejects(attachmentStorage!.read('default', added.attachment.id));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('attachFiles reads the picked file directly off disk and stores it as a draft attachment', async () => {
+  const { dir, sessions, host, openDialogPicks, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    const picked = join(dir, 'picked.txt');
+    await writeFile(picked, 'from disk');
+    openDialogPicks.push([{ fsPath: picked }]);
+    await host.handleMessage({ type: 'attachFiles', sessionId: 'default', agentId: 'coder' });
+    const added = clipboardReplies.find((m) => m.type === 'attachmentAdded');
+    assert.ok(added && added.type === 'attachmentAdded');
+    const drafts = (await sessions.get('default'))?.draftAttachments?.coder;
+    assert.equal(drafts?.length, 1);
+    assert.equal(drafts?.[0]?.originalName, 'picked.txt');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

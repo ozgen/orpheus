@@ -2,6 +2,7 @@ import { copilotSessionApproval, type CopilotApprovalDecision } from './copilotP
 import { copilotEnvironment } from './copilotAuth.ts';
 import { resolveCopilotCliBinaryPathForCurrentPlatform } from './copilotRuntime.ts';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { MCPServerConfig } from '@microsoft/copilot-sdk';
 import { CopilotClient, RuntimeConnection } from '@microsoft/copilot-sdk';
 import type {
@@ -64,6 +65,12 @@ export class CopilotAdapter implements ProviderAdapter {
     listModels: true,
     // steer intentionally omitted: no server-enforced precondition exists to detect a
     // steer landing after its turn ended (unlike Codex's expectedTurnId) — deferred.
+    // Confirmed by a live probe (2026-12-22): blob (image) and file (text) attachments
+    // against the bundled 1.0.127 CLI / 2.0.14 SDK; see docs/provider-capabilities.md.
+    // pdf confirmed by a separate live probe the same day: a real PDF sent as a path-backed
+    // "file" attachment (the same branch as text/source/log below) was read natively by the
+    // runtime's own document pipeline, not locally parsed by Orpheus.
+    attachments: { images: true, text: true, pdf: true },
   };
 
   private client: CopilotClient | undefined;
@@ -323,7 +330,27 @@ export class CopilotAdapter implements ProviderAdapter {
       throw new Error('This Copilot session already has an active turn');
     this.streams.set(sessionId, { queue: [], done: false });
     try {
-      await session.send({ prompt, mode: 'enqueue' });
+      // pdf falls into the same "file" branch as text/source/log: the runtime's own
+      // document pipeline reads and natively understands a path-backed PDF (confirmed live).
+      const attachments = (options?.attachments ?? []).map((attachment) =>
+        attachment.kind === 'image'
+          ? ({
+              type: 'blob' as const,
+              data: readFileSync(attachment.path).toString('base64'),
+              mimeType: attachment.mimeType,
+              displayName: attachment.originalName,
+            } as const)
+          : ({
+              type: 'file' as const,
+              path: attachment.path,
+              displayName: attachment.originalName,
+            } as const),
+      );
+      await session.send({
+        prompt,
+        mode: 'enqueue',
+        attachments: attachments.length ? attachments : undefined,
+      });
       if (options?.signal?.aborted) {
         await this.cancel(sessionId);
         options.signal.throwIfAborted();
