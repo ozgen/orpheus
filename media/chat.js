@@ -1849,10 +1849,21 @@
       sessionId,
       agent?.id,
       paused,
+      agent?.provider,
+      agentAvailable(agent),
       isWorking(agent?.alias),
       executionFor(agent?.alias),
       [...queueEditors.keys()],
-      tasks.map((t) => [t.id, t.description, t.status, t.queueOrder, t.steering, t.error]),
+      tasks.map((t) => [
+        t.id,
+        t.description,
+        t.status,
+        t.queueOrder,
+        t.steering,
+        t.error,
+        !!t.attachments?.length,
+        !!(t.reviewFor || t.returnThreadRef),
+      ]),
     ]);
     if (signature === queueSignature) return;
     queueSignature = signature;
@@ -2056,7 +2067,12 @@
         const separateTurn = !!(task.reviewFor || task.returnThreadRef);
         if (separateTurn) steer.title = 'Discussion requires a separate turn';
         steer.disabled =
-          separateTurn || !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
+          separateTurn ||
+          !!task.attachments?.length ||
+          !agentAvailable(agent) ||
+          !execution?.canSteer ||
+          !taskId ||
+          !turnId;
         steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');

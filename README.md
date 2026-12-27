@@ -23,7 +23,7 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 ## Discuss a reply with another agent
 
-Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread in the conversation.
+Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread and context usage in each conversation, even when aliases share an account. Switching back resumes that agent’s thread. The chat view shows messages from multiple agents, and their workspace permissions may allow access to the same files.
 
 1. Ask one agent for a proposal. On its completed reply, choose **Ask another agent**.
 2. Check the recipient and account above the composer. Change the agent selector to choose a different recipient.
@@ -33,6 +33,8 @@ Configure an alias for each account in Management. The agent selector shows the 
 The return shortcut requires the original agent, account and conversation thread. If the thread changes, use **Ask another agent** and include the context you want to share. Reviews and returns run as separate turns. When Codex identifies one final answer, the preview uses that answer. Otherwise, check the full text in the preview for progress notes before sending.
 
 The recipient receives the edited text and your guidance alongside its own existing thread. Orpheus does not attach the other agent’s transcript, files or tool events. The prompt asks for analysis only. The recipient retains its normal runtime permissions, so select read-only permissions where supported if edits must be prevented. Claude still requires the development host and its native execution authorization.
+
+After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
 ## Supported providers
 

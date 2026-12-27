@@ -4,7 +4,12 @@ Orpheus now allows one active extension host per shared global-storage directory
 
 ## Discussion MVP
 
-Completed reviews with a known source thread offer an editable return to the original agent. The host checks the original thread at submission and dispatch, including after reload. A changed thread stops the return. The initial Apple Silicon package passed the release content checks and installed in an isolated profile. Its activation and preview tests used a simulated VS Code host. Offline coverage includes persisted routing, rejection of a different destination, independent threads and explicit Send. Real two-account acceptance in an installed extension remains open. Automatic forwarding remains disabled because workspace-free Codex sessions can still expose tools. Older plans without recorded approval-time account IDs cannot be checked retroactively.
+Completed reviews with a known source thread offer an editable return to the original agent. The host checks the original thread at submission and dispatch, including after reload. A changed thread stops the return. Automatic forwarding remains disabled because workspace-free Codex sessions can still expose tools. Older plans without recorded approval-time account IDs cannot be checked retroactively.
+
+### Discussion release checks
+
+- At `e4df778`, [validation on six platforms](https://github.com/ozgen/orpheus/actions/runs/52137843131) passed. The installed Apple Silicon bundle ran in a simulated host with two fake Codex accounts. It kept the threads separate, returned only the edited quote on explicit Send, and interrupted the selected turn on Stop. Restoring a running-task snapshot paused the queue until Retry and Run now. The recorded permission ceiling stayed read-only with network access disabled.
+- Still open in a real VS Code window with a clean profile and two authorized Native Codex accounts. Send a synthetic proposal, edit the review quote and confirm only the intended text goes to the reviewer. Reload before returning the critique and verify the original thread resumes once. Stop a running turn, restart during another turn, and confirm the queue stays paused until explicit action. Verify a denied write leaves the file unchanged and one agent’s approval does not apply to the other.
 
 ## Implementation
 

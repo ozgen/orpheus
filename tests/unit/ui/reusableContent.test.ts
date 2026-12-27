@@ -549,6 +549,17 @@ test('Steer now targets any queued item and is disabled without a compatible tur
       buttons().map((b) => b.disabled),
       [false, false],
     );
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        tasks: [task('first', 1), { ...task('last', 2), returnThreadRef: 'source-thread' }],
+      },
+    });
+    const guarded = descendants(items, (n) => n.title === 'Discussion requires a separate turn');
+    assert.equal(guarded.length, 1);
+    assert.equal(guarded[0].disabled, true);
+    ui.send({ type: 'state', state });
     buttons()[1].dispatch('click');
     const message = ui.messages.find((m) => m.action === 'steer')!;
     assert.deepEqual(Array.from(message.ids as string[]), ['last']);
@@ -802,7 +813,20 @@ test('idle agents hide follow-up mode, expose Run now and keep independent Stop 
     const run = descendants(items, (node) => node.title === 'Run now');
     assert.equal(run.length, 2);
     assert.equal(run[1].hidden, false);
-    run[1].dispatch('click');
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        agents: [agents[0], { ...agents[1], executionBlockedReason: 'Provider unavailable' }],
+      },
+    });
+    const blocked = descendants(items, (node) => node.title === 'Run now');
+    assert.equal(blocked.length, 2);
+    assert.ok(blocked.every((button) => button.disabled));
+    ui.send({ type: 'state', state });
+    const restored = descendants(items, (node) => node.title === 'Run now');
+    assert.equal(restored[1].disabled, false);
+    restored[1].dispatch('click');
     const action = ui.messages.at(-1)!;
     assert.equal(action.action, 'run');
     assert.equal(action.agentId, 'b');
