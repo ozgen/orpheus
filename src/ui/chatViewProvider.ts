@@ -110,6 +110,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private streamState: ChatRenderState | undefined;
   private activeAlias: string | undefined;
   private executionSessionId: string | undefined;
+  private compactingKey?: string;
   private readonly queueWorkers = new Map<string, { sessionId: string; agentId: string }>();
   private readonly workspaceState: vscode.Memento;
   private view: vscode.WebviewView | undefined;
@@ -147,6 +148,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.agents = agents;
     this.sessions = sessions;
     this.orchestration = orchestration;
+    orchestration.onIdle = (sessionId, agentId) => {
+      if (!this.busy && this.queueDrains.has(`${sessionId}:${agentId}`))
+        void this.pumpQueue().catch((error) => this.postError(String(error)));
+    };
     this.codexAdapters = codexAdapters;
     this.copilotAdapters = copilotAdapters;
     this.claudeAdapters = claudeAdapters;
@@ -344,7 +349,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               'This agent is executing or dispatching a turn. Move this prompt to the front instead.',
             );
           this.queueWorkers.set(key, { sessionId: message.sessionId, agentId: message.agentId });
-          await this.runQueue(message.sessionId, message.agentId, message.ids[0]);
+          try {
+            await this.runQueue(message.sessionId, message.agentId, message.ids[0]);
+          } finally {
+            await this.pumpQueue();
+          }
           return;
         }
         if (message.action === 'steer') {
@@ -1064,7 +1073,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async pumpQueue(): Promise<void> {
     const workers: Promise<void>[] = [];
     for (const [key, context] of this.queueDrains) {
-      if (this.queueWorkers.has(key)) continue;
+      // Preserve wakeups while a plan, delegation, compaction or retry owns the turn.
+      if (
+        this.queueWorkers.has(key) ||
+        this.orchestration.activeTaskId(context.sessionId, context.agentId) ||
+        this.compactingKey === key
+      )
+        continue;
       this.queueDrains.delete(key);
       this.queueWorkers.set(key, context);
       const worker = this.runQueue(context.sessionId, context.agentId);
@@ -1182,6 +1197,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.postError('Cannot compact while execution is active');
       return;
     }
+    this.compactingKey = `${sessionId}:${agent.id}`;
     this.busy = true;
     this.executionSessionId = sessionId;
     this.activeAlias = agentAlias;
@@ -1197,6 +1213,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
+      this.compactingKey = undefined;
       await this.postState({ warning, error });
       void this.pumpQueue();
     }
