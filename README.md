@@ -17,6 +17,12 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 - **Elastic collaboration, not a fixed pipeline.** Any eligible agent can propose a plan for a complex objective; you review, edit, approve, or reject it before anything runs.
 - **Delegation never escalates permissions.** A handoff is always re-evaluated against the receiving agent's own policy, and every delegated or plan-driven task shows up in the conversation like any other turn.
 
+## Demo
+
+Watch Orpheus in the VS Code Extension Development Host. The walkthrough covers account and agent setup, MCP, delegation, repository permissions, skill completion and a review handoff.
+
+![Orpheus demo showing how to configure agents, assign repository access and preview a review request](media/demo.gif)
+
 ## Example
 
 `@architect` (Codex) is asked to add a feature. It discovers `@coder` (Codex) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it; nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
