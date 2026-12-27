@@ -144,7 +144,9 @@ The one invariant stated before this update still holds exactly: **delegation ca
 
 ### Request traces through the module structure
 
-**(a) Single-agent chat turn (Story 1).** `ui` → `orchestration.handlePrompt(sessionId, text)` → `orchestration` resolves the agent via `agents.resolve(alias)` and the session's provider thread ref via `sessions.get(sessionId)` → `orchestration` calls `providers.codex.submitPrompt(threadRef, text)` and consumes `streamResponse()` → deltas forwarded to `ui` → on completion `orchestration` calls `sessions.appendHistory(...)`, persisted via `storage`. Cancellation: `ui` → `orchestration.cancel(sessionId)` → `providers.codex.cancel(threadRef)` (capability-checked first). `ui` never touches `providers`/`sessions` directly; `providers` never knows about `sessions`/`ui`.
+**(a) Single-agent chat turn (Story 1).** The host enqueues a prompt with the selected agent and account. The same mutation validates and transfers the requested draft attachments. A scheduler retains pending wakeups per conversation and agent, including when a plan or a one-off run owns the turn. Dispatch rechecks the account binding. A retry reserves the original task ID and replaces its prior transcript entries in one mutation. Previous outputs remain in the task’s attempt history.
+
+**User-guided discussion.** A completed reply can seed an editable quote. The user chooses the destination and submits a new prompt. The host checks the session, source identity, target account and queue mode. This creates no delegation grant or plan. No other provider thread is copied. The prompt requests analysis, while normal provider permissions continue to govern tool execution.
 
 **(b) Two aliases, one account (Story 2).** Same per-alias flow as (a); `agents.resolve("cox")` and `agents.resolve("cal")` both bind to the same `accounts` entry. `orchestration` opens two distinct provider threads on one adapter instance (Codex app-server supports multiple concurrent threads), both recorded as participating agents/thread references on the one `sessions` entity. If independent-thread context leakage becomes a concrete problem here, this is the story that founds `context`, not a later one by default.
 
@@ -236,6 +238,12 @@ turns. User messages persist before provider connection. Running tasks carry
 cancellation signals, linked parentage, and persisted outcomes/partial output.
 Execution timeouts default to disabled and are configured separately from protocol
 request and stream inactivity timeouts. Delegation cannot revisit an active agent.
+
+## Streaming and recovery
+
+Each running attempt owns a response buffer. The first content event is saved immediately. Later events schedule a checkpoint after 750 ms and update the visible response at most once per 40 ms. A pending write finishes before the terminal mutation. A crash can lose output since the last durable checkpoint. Recovery still treats interrupted turns as uncertain.
+
+The webview receives numbered snapshots and smaller updates containing the active response parts. It checks the session, task, attempt start and sequence, requests a fresh snapshot after a gap, and batches paints with animation frames. Full snapshots rebuild task and reply indexes. Live updates reuse the row and unchanged Markdown blocks. A live response update still scales with that response’s size.
 
 ## Chat presentation increment
 
