@@ -894,10 +894,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
   });
 
-  // Claude/Antigravity accounts otherwise default to an "unchecked" status until something
-  // actually uses them, which the chat panel renders as a warning even for an account unrelated
-  // to the agent currently in use. Check every existing account once at activation so the panel
-  // reflects genuine availability from the start (2026-12-22, F5 finding).
+  // Check saved native bindings without opening a login flow or starting inference.
+  // Each provider can refresh its views independently while other checks finish.
   void (async () => {
     const existing = await accounts.list();
     await Promise.allSettled([

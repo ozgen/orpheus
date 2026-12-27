@@ -595,16 +595,37 @@ test('Gemini readiness changes refresh the composer without switching agents or 
     state.agents[0].executionBlockedReason = 'Unsupported permission configuration';
     update();
     assert.equal(doc.getElementById('send').disabled, true);
+    const banner = doc.getElementById('error');
+    assert.match(banner.textContent, /Unsupported permission configuration/);
+    const selector = doc.getElementById('agent-select');
+    state.accounts.push({ id: 'codex', connected: true });
+    state.agents.push({
+      id: 'coder',
+      alias: 'coder',
+      accountId: 'codex',
+      provider: 'codex',
+      executionBlockedReason: undefined,
+    });
+    update();
+    selector.value = 'coder';
+    selector.dispatch('change');
+    assert.equal(banner.hidden, true);
+    assert.equal(doc.getElementById('status').textContent, 'Connected');
+    selector.value = 'gem';
+    selector.dispatch('change');
+    assert.equal(banner.hidden, false);
+    assert.equal(doc.getElementById('status').textContent, 'Unavailable');
     state.agents[0].executionBlockedReason = undefined;
     update();
+    assert.equal(banner.hidden, true);
     assert.equal(doc.getElementById('send').disabled, false);
     state.antigravityAvailable = false;
     update();
     assert.equal(doc.getElementById('send').disabled, true);
     assert.equal(
       messages.filter((message) => message.type === 'composerAgentSelected').length,
-      1,
-      'readiness updates must not require another selection',
+      3,
+      'only initial selection and two explicit switches should trigger checks',
     );
   } finally {
     globalThis.document = previous;

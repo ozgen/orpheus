@@ -232,6 +232,23 @@
   let contextSignature;
   function renderSelection() {
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
+    const account = currentState.accounts.find((a) => a.id === agent?.accountId);
+    byId('status').textContent = agent?.checkingAccount
+      ? 'Checking…'
+      : agent && !agentAvailable(agent)
+        ? 'Unavailable'
+        : account?.connected
+          ? 'Connected'
+          : currentState.accounts.length
+            ? 'Ready to connect'
+            : 'Not signed in';
+    const messages = [
+      currentState.error,
+      currentState.warning,
+      agent?.provider === 'antigravity' ? agent.executionBlockedReason : undefined,
+    ].filter(Boolean);
+    byId('error').textContent = messages.join(' ');
+    byId('error').hidden = messages.length === 0;
     const signature = JSON.stringify([
       currentState.sessionId,
       agent,
@@ -1582,15 +1599,6 @@
     byId('composer').parentElement.hidden = inHistoryView;
     byId('sign-in').hidden = currentState.accounts.length > 0;
     byId('configure-agent').hidden = currentState.accounts.length === 0;
-    byId('error').textContent = [currentState.error, currentState.warning]
-      .filter(Boolean)
-      .join(' ');
-    byId('error').hidden = !currentState.error && !currentState.warning;
-    byId('status').textContent = currentState.accounts.some((a) => a.connected)
-      ? 'Connected'
-      : currentState.accounts.length
-        ? 'Ready to connect'
-        : 'Not signed in';
     renderExecutionControls();
     renderAttachments();
     agentSelect.disabled = !currentState.agents.length;

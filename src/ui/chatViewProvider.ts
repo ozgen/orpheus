@@ -680,16 +680,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.sessions.get(this.sessionId),
     ]);
     const warnings = agents.flatMap((agent) => {
-      if (
-        agent.provider === 'antigravity' &&
-        !this.antigravityAdapters?.statusFor(agent.accountId).inferenceReady
-      )
-        return [
-          this.antigravityAdapters?.statusFor(agent.accountId).authenticationReason ??
-            this.antigravityAdapters?.statusFor(agent.accountId).runtimeReason ??
-            this.antigravityAdapters?.statusFor(agent.accountId).inferenceReason ??
-            ANTIGRAVITY_EXECUTION_BLOCKED_REASON,
-        ];
+      // Gemini readiness belongs to its agent. The webview knows the actual selection,
+      // including while a previous selection's asynchronous refresh is completing.
+      if (agent.provider === 'antigravity') return [];
       if (agent.provider === 'claude') {
         if (!this.claudeAvailable()) return [CLAUDE_UNAVAILABLE_REASON];
         const status = this.claudeAdapters.statusFor?.(agent.accountId);
@@ -763,9 +756,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             workspaceFree,
           );
           let executionBlockedReason: string | undefined;
+          let checkingAccount: boolean | undefined;
           if (a.provider === 'antigravity') {
             const status = this.antigravityAdapters?.statusFor(a.accountId);
-            if (!status?.inferenceReady)
+            checkingAccount = this.antigravityAdapters?.isChecking(a.accountId);
+            if (!status?.inferenceReady && !checkingAccount && status?.runtime !== 'unchecked')
               executionBlockedReason =
                 status?.authenticationReason ??
                 status?.runtimeReason ??
@@ -775,7 +770,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               assertAntigravityExecutionOptions({ ...a, ...permissions });
             } catch (error) {
               executionBlockedReason = (error as Error).message;
-              warnings.push(executionBlockedReason);
             }
           }
           const registry = this.registryFor(a.provider);
@@ -788,6 +782,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             accountId: a.accountId,
             provider: a.provider,
             executionBlockedReason,
+            checkingAccount,
             model: a.model,
             reasoningEffort: a.reasoningEffort,
             ...permissions,
