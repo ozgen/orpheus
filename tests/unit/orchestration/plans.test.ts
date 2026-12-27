@@ -640,3 +640,42 @@ test('cancelling execution stops only the exact owned task, leaving an unrelated
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('cancel during provider availability check prevents dispatch', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    let planId: string;
+    const o = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => true,
+      {},
+      async () => {
+        await o.cancelPlanExecution('session-1', planId);
+        return { available: true };
+      },
+    );
+    const plan = await o.proposePlan('session-1', 'architect', 'Ship it', [
+      {
+        id: 't1',
+        description: 'Implement',
+        acceptanceCriteria: 'x',
+        suggestedAssigneeAlias: 'coder',
+      },
+    ]);
+    planId = plan.id;
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    try {
+      for await (const event of o.startPlanExecution('session-1', plan.id)) void event;
+    } catch (error) {
+      assert.match(String(error), /cancel/i);
+    }
+    assert.equal((await sessions.getPlan('session-1', plan.id))?.execution?.status, 'cancelled');
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
