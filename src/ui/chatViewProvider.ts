@@ -1,3 +1,4 @@
+import { QueueScheduler } from '../orchestration/queueScheduler.ts';
 import { discussionPrompt } from '../context/discussion.ts';
 import {
   copilotPermissionModes,
@@ -113,12 +114,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private activeAlias: string | undefined;
   private executionSessionId: string | undefined;
   private compactingKey?: string;
-  private readonly queueWorkers = new Map<string, { sessionId: string; agentId: string }>();
+  private readonly queues = new QueueScheduler(
+    ({ sessionId, agentId }) =>
+      !!this.orchestration.activeTaskId(sessionId, agentId) ||
+      this.compactingKey === `${sessionId}:${agentId}`,
+    (sessionId, agentId, taskId) => this.runQueue(sessionId, agentId, taskId),
+    (error) => this.postState({ error }),
+  );
   private readonly workspaceState: vscode.Memento;
   private view: vscode.WebviewView | undefined;
   private readonly approvalRegistry = new ApprovalRegistry();
   private renderView: 'chat' | 'history' = 'chat';
-  private readonly queueDrains = new Map<string, { sessionId: string; agentId: string }>();
   private readonly composerSelections = new Map<string, string>();
 
   constructor(
@@ -162,8 +168,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
     };
     orchestration.onIdle = (sessionId, agentId) => {
-      if (!this.busy && this.queueDrains.has(`${sessionId}:${agentId}`))
-        void this.pumpQueue().catch((error) => this.postError(String(error)));
+      if (!this.busy)
+        void this.queues.wake(sessionId, agentId).catch((error) => this.postError(String(error)));
     };
     this.codexAdapters = codexAdapters;
     this.copilotAdapters = copilotAdapters;
@@ -217,11 +223,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.onDidDispose(() => {
       this.view = undefined;
-      for (const identity of [...this.queueDrains.values(), ...this.queueWorkers.values()])
+      for (const identity of this.queues.dispose())
         void this.sessions
           .setQueuePaused(identity.sessionId, identity.agentId, true)
           .catch(() => {});
-      this.queueDrains.clear();
       this.approvalRegistry.rejectAll();
     });
     webviewView.webview.onDidReceiveMessage((message: WebviewMessage) => {
@@ -353,20 +358,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             !message.ids[0].trim()
           )
             throw new Error('Select one queued prompt in a trusted workspace');
-          const key = `${message.sessionId}:${message.agentId}`;
-          if (
-            this.queueWorkers.has(key) ||
-            this.orchestration.isActive(message.sessionId, message.agentId)
-          )
-            throw new Error(
-              'This agent is executing or dispatching a turn. Move this prompt to the front instead.',
-            );
-          this.queueWorkers.set(key, { sessionId: message.sessionId, agentId: message.agentId });
-          try {
-            await this.runQueue(message.sessionId, message.agentId, message.ids[0]);
-          } finally {
-            await this.pumpQueue();
-          }
+          await this.queues.start(
+            { sessionId: message.sessionId, agentId: message.agentId },
+            message.ids[0],
+          );
           return;
         }
         if (message.action === 'steer') {
@@ -759,7 +754,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       busy:
         !!composerAgent &&
         (this.orchestration.isActive(this.sessionId, composerAgent.id) ||
-          this.queueWorkers.has(`${this.sessionId}:${composerAgent.id}`) ||
+          this.queues.has(`${this.sessionId}:${composerAgent.id}`) ||
           (this.busy &&
             this.executionSessionId === this.sessionId &&
             this.activeAlias === composerAgent.alias)),
@@ -942,7 +937,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async selectWorkspace(): Promise<void> {
-    if (this.busy || this.queueWorkers.size) return;
+    if (this.busy || this.queues.size) return;
     const mode = await vscode.window.showQuickPick(
       [
         { label: 'Use a workspace', mode: 'workspace' },
@@ -950,7 +945,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ],
       { placeHolder: 'Choose conversation context' },
     );
-    if (!mode || this.busy || this.queueWorkers.size) return;
+    if (!mode || this.busy || this.queues.size) return;
     if (mode.mode === 'conversation') {
       await this.ensureSession();
       await this.sessions.setWorkspacePath(this.sessionId, null);
@@ -973,7 +968,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
       if (picked) root = findGitRoot(picked.uri.fsPath, existsSync) ?? picked.uri.fsPath;
     }
-    if (!root || this.busy || this.queueWorkers.size) return;
+    if (!root || this.busy || this.queues.size) return;
     const error = this.workspaceError(root);
     if (error) {
       await this.postError(error);
@@ -1082,30 +1077,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private scheduleQueue(sessionId: string, agentId: string): Promise<void> {
-    this.queueDrains.set(`${sessionId}:${agentId}`, { sessionId, agentId });
-    return this.pumpQueue().catch((error) => this.postError(String(error)));
+    return this.queues.schedule(sessionId, agentId).catch((error) => this.postError(String(error)));
   }
 
-  private async pumpQueue(): Promise<void> {
-    const workers: Promise<void>[] = [];
-    for (const [key, context] of this.queueDrains) {
-      // Preserve wakeups while a plan, delegation, compaction or retry owns the turn.
-      if (
-        this.queueWorkers.has(key) ||
-        this.orchestration.activeTaskId(context.sessionId, context.agentId) ||
-        this.compactingKey === key
-      )
-        continue;
-      this.queueDrains.delete(key);
-      this.queueWorkers.set(key, context);
-      const worker = this.runQueue(context.sessionId, context.agentId);
-      workers.push(worker);
-    }
-    await Promise.all(workers);
-    if (workers.length && this.queueDrains.size) await this.pumpQueue();
-  }
-
-  private async runQueue(sessionId: string, agentId: string, taskId?: string): Promise<void> {
+  private async runQueue(
+    sessionId: string,
+    agentId: string,
+    taskId?: string,
+  ): Promise<string | undefined> {
     let errorMessage: string | undefined;
     try {
       let announced: string | undefined;
@@ -1124,10 +1103,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.queueWorkers.delete(`${sessionId}:${agentId}`);
-      await this.postState({ error: errorMessage });
     }
+    return errorMessage;
   }
 
   private async submitPrompt(
@@ -1239,7 +1216,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async compactAgent(agentAlias: string): Promise<void> {
     const sessionId = this.sessionId;
     const agent = await this.agents.resolve(agentAlias);
-    if (this.busy || this.queueWorkers.has(`${sessionId}:${agent.id}`)) {
+    if (this.busy || this.queues.has(`${sessionId}:${agent.id}`)) {
       await this.postError('Cannot compact while execution is active');
       return;
     }
@@ -1261,7 +1238,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.activeAlias = undefined;
       this.compactingKey = undefined;
       await this.postState({ warning, error });
-      void this.pumpQueue();
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1310,7 +1287,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.busy = false;
       this.activeAlias = undefined;
       await this.postState({ error: executionError });
-      void this.pumpQueue();
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1827,7 +1804,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.busy = false;
       this.activeAlias = undefined;
       await this.postState({ error: executionError });
-      void this.pumpQueue();
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1883,7 +1860,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.busy = false;
       this.activeAlias = undefined;
       await this.postState({ error: executionError });
-      void this.pumpQueue();
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
