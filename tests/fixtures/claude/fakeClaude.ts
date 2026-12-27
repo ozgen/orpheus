@@ -9,10 +9,10 @@ const send = (message: object) =>
   process.stdout.write(JSON.stringify({ session_id: id, ...message }) + '\n');
 const result = (message: object = {}) =>
   send({ type: 'result', subtype: 'success', is_error: false, result: 'Hello 🌍', ...message });
-const delta = (text: string) =>
+const delta = (text: string, index = 0) =>
   send({
     type: 'stream_event',
-    event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    event: { type: 'content_block_delta', index, delta: { type: 'text_delta', text } },
   });
 
 process.on('SIGINT', () => {
@@ -41,6 +41,15 @@ async function run() {
   writeFileSync(state, JSON.stringify({ id, prompt, args }));
   send({ type: 'system', subtype: 'init' });
   send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'message-1' } } });
+  if (prompt === 'offset') {
+    delta('Hello ', 1);
+    delta('🌍', 1);
+    for (const id of ['message-1', 'message-1', 'message-2']) {
+      send({ type: 'assistant', message: { id, content: [{ type: 'text', text: 'Hello 🌍' }] } });
+    }
+    result();
+    return;
+  }
   if (prompt === 'mismatch') {
     send({ type: 'system', subtype: 'init', session_id: 'wrong' });
     return;

@@ -571,3 +571,19 @@ test("listModels returns a small static catalog sourced from the CLI's own --mod
   }
   assert.equal(models.filter((m) => m.isDefault).length, 1);
 });
+
+test('Claude reconciles reindexed final text only within its original message', async () => {
+  const t = await setup();
+  try {
+    const { threadRef } = await t.submit('offset');
+    const received = await events(t.adapter, threadRef);
+    assert.deepEqual(received, [
+      { type: 'delta', itemId: 'message-1:1', text: 'Hello ' },
+      { type: 'delta', itemId: 'message-1:1', text: '🌍' },
+      { type: 'message', itemId: 'message-2:0', text: 'Hello 🌍' },
+      { type: 'done' },
+    ]);
+  } finally {
+    await t.cleanup();
+  }
+});

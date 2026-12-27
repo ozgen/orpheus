@@ -72,7 +72,7 @@ interface Turn {
   finishClosure(): void;
   detachAbort(): void;
   messageId: string;
-  textBlocks: Set<string>;
+  textBlocks: Map<string, Map<number, string>>;
   finalBlocks: Set<string>;
   hasText: boolean;
   tools: Map<string, ExecutionActivity>;
@@ -218,7 +218,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       finishClosure: () => finishClosure(),
       detachAbort: () => {},
       messageId: id,
-      textBlocks: new Set(),
+      textBlocks: new Map(),
       finalBlocks: new Set(),
       hasText: false,
       tools: new Map(),
@@ -428,11 +428,17 @@ export class ClaudeAdapter implements ProviderAdapter {
       } else if (event.type === 'content_block_delta') {
         const delta = object(event.delta);
         if (delta.type !== 'text_delta') return;
-        if (typeof delta.text !== 'string' || !Number.isInteger(event.index))
+        if (
+          typeof delta.text !== 'string' ||
+          typeof event.index !== 'number' ||
+          !Number.isInteger(event.index)
+        )
           throw new Error('Invalid Claude text delta');
         const itemId = `${turn.messageId}:${event.index}`;
         if (turn.finalBlocks.has(itemId)) return;
-        turn.textBlocks.add(itemId);
+        const blocks = turn.textBlocks.get(turn.messageId) ?? new Map<number, string>();
+        blocks.set(event.index, (blocks.get(event.index) ?? '') + delta.text);
+        turn.textBlocks.set(turn.messageId, blocks);
         turn.hasText = true;
         this.push(turn, { type: 'delta', itemId, text: delta.text });
       } else if (event.type === 'content_block_start') {
@@ -448,7 +454,17 @@ export class ClaudeAdapter implements ProviderAdapter {
           if (typeof native.id !== 'string' || typeof block.text !== 'string')
             throw new Error('Invalid Claude assistant message');
           const itemId = `${native.id}:${index}`;
-          if (!turn.textBlocks.has(itemId) && !turn.finalBlocks.has(itemId)) {
+          // A final frame can omit thinking/tool blocks and renumber the remaining text.
+          const streamed = turn.textBlocks.get(native.id);
+          if (streamed && !streamed.has(index)) {
+            for (const [original, text] of streamed) {
+              if (text === block.text) {
+                turn.finalBlocks.add(`${native.id}:${original}`);
+                return;
+              }
+            }
+          }
+          if (!streamed?.has(index) && !turn.finalBlocks.has(itemId)) {
             this.push(turn, { type: 'message', itemId, text: block.text });
             turn.hasText = true;
           }
