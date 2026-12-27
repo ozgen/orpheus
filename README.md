@@ -38,6 +38,14 @@ The recipient receives the edited text and your guidance alongside its own exist
 
 After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
+## Remember Claude file approvals
+
+Select a workspace and your Claude agent, then click **File approvals** beside the composer. Choose **Read**, **Edit** or **Write** separately. Select **Ask when Claude requests permission**, **Allow for this conversation** or **Always allow in this workspace**. You can also remember a choice on an eligible approval card or choose **Allow once** or **Deny**.
+
+Conversation choices expire when the host reloads or the conversation changes workspace. Workspace choices persist across restarts for the same agent, account and runtime configuration. Revoke a choice under **Management → Accounts**. Revoking a choice affects future requests.
+
+Orpheus checks absolute file paths inside the selected project. Hidden paths, paths outside the project, ambiguous targets, delegated tasks, shell commands and external tools still need individual decisions when Claude asks. Native Claude can independently allow or deny an action. A saved choice cannot override a native denial.
+
 ## Use a personal skill with any agent
 
 Type `$` in the composer, filter by name, and choose a skill with the arrow keys and **Tab** or **Enter**. You can also click a match. For example, choose `@rev`, select `$review-it`, and type “Check this change for regressions.” Expand **Review instructions** to inspect the text or use **×** to remove it. The message header shows the selected skill names and recipient after submission. This records what was attached to the task. The model may still interpret the instructions differently or encounter a permission denial. Only a picker selection attaches instructions. Pasting a dollar-prefixed word alone leaves it as ordinary text in Orpheus.
@@ -69,7 +77,7 @@ Gemini initially supports one native Google account with multiple independent ag
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
 - Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
 - Per-agent Speed selection for Codex (Standard/Fast), mapped to the app-server's `serviceTier`; Fast is offered only when the selected model's live catalog reports support for it, and defaults to Standard.
-- Claude (native CLI, dev host only): streaming turns with scoped native-execution authorization (once, per conversation, or per workspace, revocable in Management) instead of a prompt every turn. When Claude asks for tool permission, review the tool name and input in chat and choose **Allow once** or **Deny**. Native execution consent does not approve these requests. Model and reasoning effort are configurable from a small set of CLI-documented values (no live catalog exists to verify account access). No Orpheus-level sandbox; runs under the CLI's own policy and billing, so permission mode is not selectable.
+- Claude (native CLI, development host only) supports model and reasoning selection from a static CLI catalog. Native execution consent is separate from individual tool approvals. Claude runs under its own policy and billing with no Orpheus filesystem or network sandbox.
 - Attach files, images and PDFs to a prompt via the composer's attach button, drag-and-drop, or clipboard paste. Images use each provider's own native mechanism; text content is inlined directly for Codex and Claude, and delivered via Copilot's own native path-backed attachment. PDFs use Copilot's native document delivery where confirmed, and fall back to local, text-layer-only extraction (no OCR) for providers without a native PDF mechanism. Attachments survive prompt queuing, editing, reordering, retry and session recovery; unsupported types/sizes, scanned/encrypted/corrupt PDFs are always reported, never silently dropped. Gemini (Antigravity) support is pending verification against its pinned CLI.
 
 ## MCP, discovery and delegation

@@ -521,6 +521,22 @@
           note.textContent = text;
           meta.append(note);
         }
+        for (const grant of (currentState.fileGrants || []).filter(
+          (g) => g.accountId === account.id,
+        )) {
+          const agent = currentState.agents.find((a) => a.id === grant.agentId);
+          const row = document.createElement('span');
+          row.className = 'info-line';
+          row.textContent = `@${agent?.alias || grant.agentId} · ${grant.tool} · ${grant.sessionId ? 'Conversation ' + grant.sessionId : 'Always in workspace'} · ${grant.workspace} `;
+          const revoke = document.createElement('button');
+          revoke.className = 'secondary';
+          revoke.textContent = 'Revoke';
+          revoke.addEventListener('click', () =>
+            vscode.postMessage({ type: 'revokeClaudeFileGrant', id: grant.id }),
+          );
+          row.append(revoke);
+          meta.append(row);
+        }
         for (const grant of (currentState.nativeExecutionGrants || []).filter(
           (g) => g.accountId === account.id && !g.revokedAt,
         )) {

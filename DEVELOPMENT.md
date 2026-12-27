@@ -6,6 +6,8 @@ Orpheus now allows one active extension host per shared global-storage directory
 
 In a trusted scratch workspace, use a fresh Claude conversation. Request a short local Markdown file with the Write tool. Review the path and content in the approval card. Deny first and check the file is absent. Repeat and allow once, then verify the exact file. Stop a third request while its card is open and verify the card disappears. Check that the streamed answer appears once even when thinking or tools precede text.
 
+Use **File approvals** to select a conversation or workspace grant for Write. Request another file and check reuse. Restart F5 and check only the workspace grant persists. Revoke in Management and verify the next native request prompts again.
+
 The offline fixture covers the bidirectional stream and simulated decisions. Live confirmation is still pending. Native CLI policy may independently allow or deny tools before a prompt reaches Orpheus.
 
 ## Discussion MVP

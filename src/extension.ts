@@ -1,3 +1,4 @@
+import { ClaudeFileGrants } from './providers/claude/claudeFileGrants.ts';
 import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
 import { mkdir } from 'node:fs/promises';
@@ -108,18 +109,39 @@ function activateOwned(context: vscode.ExtensionContext): void {
     vscode.Uri.joinPath(context.globalStorageUri, 'attachments').fsPath,
   );
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
+  const fileGrants = new ClaudeFileGrants(secrets);
   const nativeExecutionAuthorization = new NativeExecutionAuthorization(secrets);
-  agents.beforeSecurityChange = (agentId, reason) => authorization.beginChange({ agentId }, reason);
+  agents.beforeSecurityChange = async (agentId, reason) => {
+    const release = await authorization.beginChange({ agentId }, reason);
+    try {
+      if ((await agents.get(agentId))?.provider === 'claude')
+        await fileGrants.invalidateAgent(agentId);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
   accounts.beforeSecurityChange = async (accountId, reason) => {
     const release = await authorization.beginChange({ accountId }, reason);
-    await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
-    if ((await accounts.get(accountId))?.provider === 'antigravity')
-      for (const agent of await agents.list())
-        if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+    try {
+      if ((await accounts.get(accountId))?.provider === 'claude')
+        await fileGrants.invalidate(accountId);
+      await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
+      if ((await accounts.get(accountId))?.provider === 'antigravity')
+        for (const agent of await agents.list())
+          if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
+  sessions.beforeSecurityChange = async (sessionId, agentId, reason) => {
+    const release = await authorization.beginChange({ sessionId, agentId }, reason);
+    if (!agentId) await fileGrants.forgetSession(sessionId);
     return release;
   };
-  sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
-    authorization.beginChange({ sessionId, agentId }, reason);
   const ready = sessions.recoverInterruptedTasks().then(async () => {
     const liveHashes = new Set(
       (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
@@ -645,6 +667,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     () => claudeDevelopmentAvailable(claudeDevelopment),
     antigravityAdapters,
     attachmentStorage,
+    fileGrants,
   );
 
   const buildSignInDeps = () => ({
@@ -824,6 +847,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         await claudeAdapters.shutdown(accountId);
         for (const agent of await agents.list())
           if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+        await fileGrants.invalidate(accountId);
         await claudeAdapters.signIn(accountId);
         await nativeExecutionAuthorization.invalidateAccount(
           accountId,
@@ -844,6 +868,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     log: (message) => output.appendLine(message),
     authorization,
     nativeExecutionAuthorization,
+    fileGrants,
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),

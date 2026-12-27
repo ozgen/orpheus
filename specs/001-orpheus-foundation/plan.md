@@ -343,3 +343,7 @@ Orpheus MCP allowlist. Cancelled or completed turns must not accept a late appro
 ### Discussion round
 
 Accepted for manual return: persist the original agent, account and provider thread with the review task. Recheck the thread when sending and dispatching. Keep both turns separate from steering. Bind the return to its completed attempt. Reuse normal user submissions, threads and runtime permissions. Prefer explicitly marked final text for the editable quote. Preserve manual quoting for unclassified text. Never include activity records. Automatic return remains deferred pending evidence of enforceable tool isolation and authorization on both legs.
+
+### Claude file permissions (accepted)
+
+Keep Claude in default native mode. Answer individual stdio requests using an explicit decision or a matching user grant for the same account, agent, runtime configuration, canonical workspace and file tool. Conversation grants live in memory with the conversation ID. Save workspace grants separately in SecretStorage. Recheck paths on each request. This checks permission requests and provides no OS sandbox or protection against simultaneous filesystem replacement.

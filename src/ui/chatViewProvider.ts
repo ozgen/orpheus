@@ -1,3 +1,10 @@
+import {
+  eligibleFileTool,
+  fileTools,
+  type ClaudeFileGrants,
+  type FileScope,
+} from '../providers/claude/claudeFileGrants.ts';
+import { nativeExecutionConfiguration } from '../providers/claude/nativeExecutionAuthorization.ts';
 import type { ClaudeToolRequest } from '../providers/claude/claudePermissions.ts';
 import { discoverSkills, resolveSkills } from '../context/skills.ts';
 import { QueueScheduler } from '../orchestration/queueScheduler.ts';
@@ -148,6 +155,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     claudeAvailable: () => boolean = () => false,
     private readonly antigravityAdapters?: AntigravityAdapterRegistry,
     private readonly attachmentStorage?: AttachmentStorage,
+    private readonly fileGrants?: ClaudeFileGrants,
   ) {
     this.onAgentChange = onAgentChange;
     this.ready = ready;
@@ -1409,6 +1417,98 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return this.requestProviderApproval(accountId, 'codex', request);
   }
 
+  private fileScope(
+    accountId: string,
+    agentId: string,
+    cwd: string,
+    tool: FileScope['tool'],
+  ): FileScope | undefined {
+    const status = this.claudeAdapters.statusFor?.(accountId);
+    if (
+      !this.fileGrants ||
+      !this.claudeAvailable() ||
+      !status?.inferenceReady ||
+      !status.executable ||
+      !status.configDirectory ||
+      !vscode.workspace.isTrusted
+    )
+      return;
+    return {
+      accountId,
+      agentId,
+      tool,
+      workspace: realpathSync(cwd),
+      configuration: nativeExecutionConfiguration(status),
+    };
+  }
+
+  private async configureClaudeFiles(agent: Agent, sessionId: string) {
+    await this.ensureSession();
+    const cwd = await this.prepareWorkspace(sessionId);
+    if (!cwd || !this.fileGrants) {
+      await vscode.window.showInformationMessage(
+        'Select a workspace before configuring Claude file permissions.',
+      );
+      return;
+    }
+    const items = await Promise.all(
+      fileTools.map(async (tool) => {
+        const scope = this.fileScope(agent.accountId, agent.id, cwd, tool);
+        if (!scope) throw new Error('Check Claude sign-in and workspace trust first.');
+        const grant = await this.fileGrants!.find(scope, sessionId);
+        return {
+          label: tool,
+          scope,
+          grant,
+          description: grant
+            ? grant.sessionId
+              ? 'This conversation'
+              : 'Always in this workspace'
+            : 'Ask when Claude requests permission',
+        };
+      }),
+    );
+    const item = await vscode.window.showQuickPick(items, {
+      title: `@${agent.alias} · File approvals in ${cwd}`,
+    });
+    if (!item?.scope) return;
+    const mode = await vscode.window.showQuickPick(
+      [
+        { label: 'Ask when Claude requests permission', id: 'ask' },
+        { label: 'Allow for this conversation', id: 'conversation' },
+        { label: 'Always allow in this workspace', id: 'workspace' },
+      ],
+      {
+        title: `@${agent.alias} · ${item.label} · ${cwd}`,
+        placeHolder: 'Applies to eligible files only. Native Claude rules still apply.',
+      },
+    );
+    if (!mode || !['ask', 'conversation', 'workspace'].includes(mode.id)) return;
+    if (
+      mode.id !== 'ask' &&
+      (await vscode.window.showWarningMessage(
+        `Allow @${agent.alias} to use ${item.label} on eligible files in ${cwd} without further prompts ${mode.id === 'workspace' ? 'across conversations and restarts' : 'during this conversation until VS Code reloads'}?`,
+        { modal: true },
+        'Allow',
+      )) !== 'Allow'
+    )
+      return;
+    await this.agents.validateBinding(agent);
+    const fresh = this.fileScope(agent.accountId, agent.id, cwd, item.scope.tool);
+    if (
+      !fresh ||
+      fresh.configuration !== item.scope.configuration ||
+      fresh.workspace !== item.scope.workspace ||
+      this.sessionId !== sessionId ||
+      (await this.sessions.get(sessionId))?.workspacePath !== cwd
+    )
+      throw new Error('Claude or workspace changed. Review permissions again.');
+    if (item.grant) await this.fileGrants.revoke(item.grant.id);
+    if (mode.id === 'workspace' || mode.id === 'conversation')
+      await this.fileGrants.remember(fresh, sessionId, mode.id);
+    await this.onAgentChange();
+  }
+
   async requestClaudeApproval(accountId: string, request: ClaudeToolRequest): Promise<boolean> {
     const { signal, sessionId, threadId, cwd, tool, input } = request;
     const current = async () => {
@@ -1438,6 +1538,36 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (!this.view || signal.aborted || !vscode.workspace.isTrusted) return false;
       const before = await current();
       if (!before) return false;
+      const scopeForRequest = async () => {
+        if (!this.fileGrants) return;
+        const task = await this.sessions.getTask(sessionId, before.taskId);
+        if (
+          !task ||
+          task.status !== 'running' ||
+          task.delegatedBy ||
+          task.parentTaskId ||
+          task.agentId !== before.agentId ||
+          (task.recipientAccountId && task.recipientAccountId !== accountId)
+        )
+          return;
+        const name = await eligibleFileTool(tool, input, cwd);
+        if (name) return this.fileScope(accountId, before.agentId, cwd, name);
+      };
+      const scope = await scopeForRequest();
+      const stillCurrent = async () => {
+        const after = await current();
+        if (after?.agentId !== before.agentId || after.taskId !== before.taskId) return false;
+        if (!scope) return !signal.aborted;
+        const fresh = await scopeForRequest();
+        return (
+          fresh?.configuration === scope.configuration &&
+          fresh.workspace === scope.workspace &&
+          !signal.aborted &&
+          vscode.workspace.isTrusted
+        );
+      };
+      if (scope && (await this.fileGrants?.find(scope, sessionId).catch(() => undefined)))
+        return await stillCurrent();
       await vscode.commands.executeCommand('orpheus.openChat');
       if (!this.view || signal.aborted || !vscode.workspace.isTrusted) return false;
       const decision = this.approvalRegistry.register({
@@ -1448,20 +1578,35 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         requestedAt: Date.now(),
         method: 'claude/can_use_tool',
         summary: tool,
-        reason: 'Claude requests one use of this tool. Review the full input before allowing it.',
+        reason: scope
+          ? `Review the input. Remembered choices cover ${tool} on eligible files in ${cwd} for this agent.`
+          : 'Review the full input before allowing this tool once.',
         context: { input },
         options: [
           { id: 'approve', label: 'Allow once' },
+          ...(scope
+            ? [
+                { id: 'conversation', label: `Allow ${tool} for this conversation` },
+                { id: 'workspace', label: `Always allow ${tool} in this workspace` },
+              ]
+            : []),
           { id: 'deny', label: 'Deny' },
         ],
       });
       signal.addEventListener('abort', cancel, { once: true });
       await this.postState();
-      if ((await decision) !== 'approve') return false;
-      const after = await current();
-      return (
-        after?.agentId === before.agentId && after?.taskId === before.taskId && !signal.aborted
-      );
+      const choice = await decision;
+      if (choice === 'approve') return await stillCurrent();
+      if (
+        !scope ||
+        !this.fileGrants ||
+        (choice !== 'conversation' && choice !== 'workspace') ||
+        !(await stillCurrent())
+      )
+        return false;
+      await this.fileGrants.remember(scope, sessionId, choice);
+      void this.onAgentChange().catch(() => {});
+      return await stillCurrent();
     } catch {
       cancel();
       return false;
@@ -1676,6 +1821,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const sessionId = this.sessionId;
     const agent = await this.agents.resolve(alias);
     await this.agents.validateBinding(agent);
+    if (agent.provider === 'claude') return this.configureClaudeFiles(agent, sessionId);
     if (agent.provider !== 'codex' && agent.provider !== 'copilot')
       throw new Error('Permission selection is not supported by this provider');
     const modes = agent.provider === 'copilot' ? copilotPermissionModes : codexPermissionModes;

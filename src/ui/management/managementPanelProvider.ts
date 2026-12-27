@@ -1,3 +1,4 @@
+import type { ClaudeFileGrants } from '../../providers/claude/claudeFileGrants.ts';
 import type { AntigravityAdapterRegistry } from '../../providers/antigravity/antigravityAdapterRegistry.ts';
 import { assertAntigravityExecutionOptions } from '../../providers/antigravity/antigravityRuntime.ts';
 import { CLAUDE_UNAVAILABLE_REASON } from '../../providers/claude/claudeAdapterRegistry.ts';
@@ -29,6 +30,7 @@ import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
   authorization?: DelegationAuthorization;
+  fileGrants?: ClaudeFileGrants;
   nativeExecutionAuthorization?: NativeExecutionAuthorization;
   extensionUri: vscode.Uri;
   accounts: AccountStore;
@@ -226,6 +228,13 @@ export class ManagementPanelProvider {
         )
           return;
         await this.deps.authorization.revoke(message.id);
+        await this.afterChange();
+        return;
+      }
+      case 'revokeClaudeFileGrant': {
+        if (!vscode.workspace.isTrusted || !this.deps.fileGrants)
+          throw new Error('Authorization management requires workspace trust');
+        await this.deps.fileGrants.revoke(message.id);
         await this.afterChange();
         return;
       }
@@ -760,6 +769,7 @@ export class ManagementPanelProvider {
       settingsValues,
       accountMechanisms,
       delegationGrants: await this.deps.authorization?.list(),
+      fileGrants: await this.deps.fileGrants?.list().catch(() => []),
       nativeExecutionGrants: await this.deps.nativeExecutionAuthorization?.list(),
     };
   }

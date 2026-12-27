@@ -336,7 +336,8 @@ Coordination feasibility results are preserved in [research](research.md). No da
 ### Claude tool approvals
 
 - [x] Reconcile reindexed final text and handle one-time tool decisions for the active native Claude turn. Verify denial, cancellation and changed task identity in offline fixtures.
-- [ ] Run the live Write approval, denial and cancellation checks in DEVELOPMENT.md.
+- [x] Add per-tool Claude file approval choices, workspace persistence, conversation expiry and Management revocation. Test scope, reuse and revocation offline.
+- [ ] Run the live Write approval, denial, cancellation, remembered permissions and revocation checks in DEVELOPMENT.md.
 
 ### MVP discussion round
 

@@ -211,7 +211,7 @@
         agent.executionBlockedReason || 'Conversation only · native tools and delegation disabled'
       );
     if (agent?.provider === 'claude')
-      return 'Native mode; no filesystem/network sandbox; each turn requires confirmation';
+      return 'Configure file approvals. Native Claude has no Orpheus filesystem or network sandbox';
     if (agent?.provider === 'copilot')
       return `${{ readOnly: 'Ask for approval', workspaceWrite: 'Assisted approvals', dangerFullAccess: 'Allow all tools' }[agent.permissionMode] || 'Ask for approval'} · Copilot tool policy; no OS sandbox guarantee`;
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
@@ -260,7 +260,7 @@
           : agent?.provider === 'antigravity'
             ? 'Conversation only'
             : agent?.provider === 'claude'
-              ? 'Native policy'
+              ? 'File approvals'
               : agent?.provider === 'copilot'
                 ? {
                     readOnly: 'Tool approvals',
@@ -287,10 +287,9 @@
           !agentAvailable(agent) ||
           // Antigravity has no listModels capability at all; Claude's model/reasoning are
           // real CLI flags (--model/--effort), just not account-verified — see
-          // ClaudeAdapter.listModels(). Permissions stay Codex/Copilot-only: Claude only
-          // has one enforceable ceiling (dangerFullAccess), so there is nothing to pick.
+          // ClaudeAdapter.listModels(). Claude exposes only file approval settings.
           (id !== 'permissions' && agent.provider === 'antigravity') ||
-          (id === 'permissions' && !['codex', 'copilot'].includes(agent.provider));
+          (id === 'permissions' && !['codex', 'copilot', 'claude'].includes(agent.provider));
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
           ? 'Available after this turn finishes; changes apply to the next turn'

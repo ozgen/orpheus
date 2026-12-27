@@ -1,3 +1,4 @@
+import { ClaudeFileGrants } from '../../../src/providers/claude/claudeFileGrants.ts';
 import {
   ClaudeAdapterRegistry,
   CLAUDE_UNAVAILABLE_REASON,
@@ -34,6 +35,7 @@ async function setup(
   claudeAdapters: ClaudeAdapterRegistry | Record<string, unknown> = new ClaudeAdapterRegistry(),
   claudeAvailable: () => boolean = () => false,
   withAttachments = false,
+  fileGrants?: ClaudeFileGrants,
 ) {
   const adapter = createFakeCodexAdapter(
     withAttachments ? { attachments: { images: true, text: true } } : undefined,
@@ -183,6 +185,7 @@ async function setup(
     claudeAvailable,
     undefined,
     attachmentStorage,
+    fileGrants,
   );
   const host = provider as unknown as {
     view: unknown;
@@ -2791,6 +2794,126 @@ for (const action of [
           decision: action === 'deny' ? 'deny' : 'approve',
         });
         assert.equal(await pending, action === 'approve');
+      } finally {
+        await rm(t.dir, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+for (const choice of ['workspace', 'conversation'] as const) {
+  test(
+    'Claude ' + choice + ' approval is offered and reused only for direct eligible requests',
+    { timeout: 10000 },
+    async () => {
+      let value: string | undefined;
+      const grants = new ClaudeFileGrants({
+        get: async () => value,
+        store: async (_, raw) => {
+          value = raw;
+        },
+        delete: async () => {
+          value = undefined;
+        },
+      });
+      const t = await setup(
+        false,
+        undefined,
+        undefined,
+        {
+          isConnected: () => false,
+          statusFor: () => ({
+            inferenceReady: true,
+            configDirectory: 'config',
+            executable: '/claude',
+            version: '1',
+          }),
+        },
+        () => true,
+        false,
+        grants,
+      );
+      try {
+        await t.accounts.create({
+          id: 'claude',
+          provider: 'claude',
+          label: 'Claude',
+          credentialHandle: {},
+        });
+        await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+        await t.sessions.create('default');
+        await t.sessions.setWorkspacePath('default', t.repo);
+        await t.sessions.setThreadRef('default', 'c', 'native');
+        const task = {
+          id: 'task1',
+          agentId: 'c',
+          description: 'edit',
+          startedAt: 'now',
+          status: 'running' as const,
+          partialResult: '',
+        };
+        await t.sessions.saveTask('default', task);
+        t.orchestration.activeTaskId = () => task.id;
+        t.orchestration.isActive = () => true;
+        const request = {
+          sessionId: 'default',
+          threadId: 'native',
+          cwd: t.repo,
+          tool: 'Write',
+          input: { file_path: join(t.repo, 'decision.md'), content: 'example' },
+          signal: new AbortController().signal,
+        };
+        let decision: string = choice;
+        const cards: string[][] = [];
+        t.host.view = {
+          webview: {
+            postMessage: (message: HostMessage) => {
+              if (message.type !== 'state') return;
+              const approval = message.state.pendingApprovals[0];
+              if (!approval) return;
+              cards.push(Array.from(approval.options ?? [], (o) => o.id));
+              void t.host.handleMessage({
+                type: 'resolveApproval',
+                requestId: approval.requestId,
+                decision,
+              });
+            },
+          },
+        };
+        const ask = (tool = 'Write') =>
+          t.provider.requestClaudeApproval('claude', { ...request, tool });
+        assert.equal(await ask(), true);
+        assert.deepEqual(cards, [['approve', 'conversation', 'workspace', 'deny']]);
+        decision = 'deny';
+        assert.equal(await ask(), true);
+        assert.equal(cards.length, 1);
+        assert.equal(await ask('Bash'), false);
+        assert.deepEqual(cards.at(-1), ['approve', 'deny']);
+        await t.sessions.saveTask('default', { ...task, delegatedBy: 'coder' });
+        assert.equal(await ask(), false);
+        assert.deepEqual(cards.at(-1), ['approve', 'deny']);
+        await t.sessions.saveTask('default', task);
+        await grants.revoke((await grants.list())[0].id);
+        assert.equal(await ask(), false);
+        t.orchestration.activeTaskId = () => undefined;
+        t.orchestration.isActive = () => false;
+        const configure = () =>
+          t.host.handleMessage({
+            type: 'configurePermissions',
+            sessionId: 'default',
+            agentAlias: 'cla',
+          });
+        await configure();
+        const writeOption = () =>
+          (t.menus.at(-1) as { label: string }[]).find((option) => option.label === 'Write')!;
+        t.picks.push(writeOption(), { id: choice });
+        t.setWarningChoice('Allow');
+        await configure();
+        assert.equal((await grants.list())[0].tool, 'Write');
+        await configure();
+        t.picks.push(writeOption(), { id: 'ask' });
+        await configure();
+        assert.deepEqual(await grants.list(), []);
       } finally {
         await rm(t.dir, { recursive: true, force: true });
       }

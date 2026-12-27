@@ -32,7 +32,7 @@ test('Claude composer remains unavailable and cannot submit through keyboard or 
   }
 });
 
-test('an available Claude agent is selectable and submits, while native-only controls stay disabled', () => {
+test('an available Claude agent is selectable and submits, with file approvals enabled and compaction disabled', () => {
   const ui = mountPresentation();
   const previous = globalThis.document;
   globalThis.document = ui.doc as unknown as Document;
@@ -44,13 +44,12 @@ test('an available Claude agent is selectable and submits, while native-only con
       agents: [{ id: 'c', alias: 'claude', accountId: 'c', provider: 'claude' }],
     });
     assert.equal(ui.doc.getElementById('send').disabled, false);
-    // model/reasoning are real Claude CLI flags (--model/--effort); permissions and
-    // compact-context stay disabled — Claude has only one enforceable permission ceiling
-    // and no native compaction exposed.
-    for (const name of ['model', 'reasoning'])
+    for (const name of ['model', 'reasoning', 'permissions'])
       assert.equal(ui.doc.getElementById(name).disabled, false, name);
-    for (const name of ['permissions', 'compact-context'])
-      assert.equal(ui.doc.getElementById(name).disabled, true, name);
+    assert.equal(ui.doc.getElementById('compact-context').disabled, true);
+    assert.equal(ui.doc.getElementById('permission-label').textContent, 'File approvals');
+    ui.doc.getElementById('permissions').dispatch('click');
+    assert.equal(ui.messages.at(-1)?.type, 'configurePermissions');
     assert.match(ui.doc.getElementById('agent-status').textContent, /Available/);
     ui.doc.getElementById('prompt').value = 'Run this';
     ui.doc.getElementById('send').dispatch('click');

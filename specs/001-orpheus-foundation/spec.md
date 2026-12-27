@@ -195,3 +195,7 @@ sessions and late approvals for cancelled turns must fail closed.
 ### MVP discussion round (accepted scope)
 
 An editable review request can be followed by one user-confirmed return to the original agent. Both replies remain visible. Show the reviewer, destination and editable text before sharing. A changed account, failed answer or stale attempt must never route the return silently. The final recommendation should explain accepted and rejected objections, remaining disagreement and a next step. A separate action is needed to implement anything.
+
+### Claude file permissions (accepted)
+
+For direct Claude turns, offer one use, this conversation, this workspace or denial for eligible file requests. Allow users to configure each tool and revoke grants. Keep shell, external tools and delegated tasks on individual decisions. Never convert native execution consent into file access.
