@@ -283,12 +283,15 @@ test('cancel during connection preparation persists a cancelled task without exe
   }
 });
 
-test('configured execution timeout preserves partial text and marks the task timedOut', async () => {
+test('configured execution timeout preserves partial text and marks the task timedOut', async (t) => {
   const { dir, agents, sessions } = await setup();
   try {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createFakeCodexAdapter();
     adapter.streamResponse = async function* () {
       yield { type: 'delta', text: 'Partial answer' };
+      // Expire only after the consumer has buffered the first delta, regardless of disk latency.
+      t.mock.timers.tick(1000);
       await new Promise(() => {});
     };
     const orchestration = new Orchestration(
@@ -297,7 +300,7 @@ test('configured execution timeout preserves partial text and marks the task tim
       () => adapter,
       async () => [],
       undefined,
-      { timeoutSeconds: () => 0.02 },
+      { timeoutSeconds: () => 1 },
     );
     await assert.rejects(async () => {
       for await (const _event of orchestration.handlePrompt('session-1', 'cox', 'Slow task')) {
