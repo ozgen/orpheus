@@ -581,15 +581,15 @@ export class SessionStore {
       const execution = plan.execution;
       if (execution.status !== 'paused' && execution.status !== 'failed')
         throw new Error(`Execution cannot be started from its current status: ${execution.status}`);
-      const interrupted = Object.entries(execution.taskRuns).find(
-        ([, run]) => run.status === 'interrupted',
+      const retryStep = Object.entries(execution.taskRuns).find(
+        ([, run]) => run.status === 'interrupted' || run.status === 'cancelled',
       );
-      if (interrupted && interrupted[0] !== retryInterruptedTaskId)
+      if (retryStep && retryStep[0] !== retryInterruptedTaskId)
         throw new Error(
-          `Task "${interrupted[0]}" was interrupted by a restart; explicit retry confirmation is required`,
+          `Task "${retryStep[0]}" was ${retryStep[1].status === 'cancelled' ? 'cancelled' : 'interrupted by a restart'}; explicit retry confirmation is required`,
         );
       for (const [taskId, run] of Object.entries(execution.taskRuns)) {
-        if (run.status === 'failed' || run.status === 'interrupted') {
+        if (run.status === 'failed' || run.status === 'interrupted' || run.status === 'cancelled') {
           const { previousAttempts = [], ...attempt } = run;
           execution.taskRuns[taskId] = {
             status: 'pending',

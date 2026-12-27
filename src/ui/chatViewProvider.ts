@@ -577,8 +577,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
         if (message.retryInterruptedTaskId) {
           const choice = await vscode.window.showWarningMessage(
-            `Retry task "${message.retryInterruptedTaskId}"? A restart left its outcome uncertain.`,
-            { modal: true, detail: 'It will be dispatched again; the previous attempt is kept.' },
+            `Retry task "${message.retryInterruptedTaskId}"? The previous attempt stopped and may have made changes.`,
+            {
+              modal: true,
+              detail:
+                'Check the previous attempt before running this task again. Its history will be kept.',
+            },
             'Retry and resume',
           );
           if (choice !== 'Retry and resume') return;

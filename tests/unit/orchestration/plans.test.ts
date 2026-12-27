@@ -850,3 +850,38 @@ test('a queued return stays on the original thread across restart and retry', as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('cancelling one plan step requires a named retry and preserves completed prerequisites', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    const stream = adapter.streamResponse.bind(adapter);
+    adapter.streamResponse = async function* (thread) {
+      if (adapter.calls.length === 2) {
+        yield { type: 'error', message: 'Step stopped', cancelled: true };
+        return;
+      }
+      yield* stream(thread);
+    };
+    const plan = await o.proposePlan('session-1', 'architect', 'Review', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'architect' },
+      { ...basicTasks[0], id: 't2', dependsOn: ['t1'], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    const run = async (retry?: string) => {
+      for await (const event of o.startPlanExecution('session-1', plan.id, retry)) void event;
+    };
+    await assert.rejects(run(), /Step stopped/);
+    await assert.rejects(run(), /explicit retry confirmation/);
+    await assert.rejects(run('t1'), /explicit retry confirmation/);
+    assert.equal(adapter.calls.length, 2);
+    await run('t2');
+    const execution = (await sessions.getPlan('session-1', plan.id))!.execution!;
+    assert.equal(execution.status, 'completed');
+    assert.equal(execution.taskRuns.t2.previousAttempts?.[0].status, 'cancelled');
+    assert.equal(adapter.calls.length, 3);
+    assert.match(adapter.calls[2].prompt, /Prerequisite "t1" result/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

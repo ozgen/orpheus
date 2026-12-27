@@ -795,25 +795,25 @@
           actions.appendChild(stop);
         }
         if (!execStatus || execStatus === 'paused' || execStatus === 'failed') {
-          const interrupted = Object.entries(plan.execution?.taskRuns ?? {}).find(
-            ([, run]) => run.status === 'interrupted',
+          const retryStep = Object.entries(plan.execution?.taskRuns ?? {}).find(
+            ([, run]) => run.status === 'interrupted' || run.status === 'cancelled',
           );
           const start = document.createElement('button');
           start.className = 'approval-option';
-          start.textContent = interrupted
-            ? `Retry task "${interrupted[0]}" and resume`
+          start.textContent = retryStep
+            ? `Retry task "${retryStep[0]}" and resume`
             : execStatus
               ? 'Resume execution'
               : 'Start execution';
           start.addEventListener('click', () => {
             start.disabled = true;
             vscode.postMessage(
-              interrupted
+              retryStep
                 ? {
                     type: 'startPlanExecution',
                     sessionId,
                     planId: plan.id,
-                    retryInterruptedTaskId: interrupted[0],
+                    retryInterruptedTaskId: retryStep[0],
                   }
                 : { type: 'startPlanExecution', sessionId, planId: plan.id },
             );

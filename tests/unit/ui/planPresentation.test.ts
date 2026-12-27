@@ -460,32 +460,33 @@ test('execution controls and per-task progress reflect the plan execution state'
   }
 });
 
-test('an interrupted task shows a distinct retry-and-resume action that names it', () => {
-  const ui = mountPresentation();
-  const previous = globalThis.document;
-  globalThis.document = ui.doc as unknown as Document;
-  try {
-    const plan = {
-      ...basePlan({ status: 'approved', revision: 2 }),
-      execution: {
-        status: 'paused' as const,
-        taskRuns: { t1: { status: 'interrupted' as const } },
-        startedAt: '2026-12-18T00:00:00Z',
-      },
-    };
-    ui.state(baseState([plan]));
-    const [row] = findPlanCards(ui.doc);
-    row.open = true;
-    const retry = buttonByText(row, 'Retry task "t1" and resume')!;
-    assert.ok(retry);
-    retry.dispatch('click');
-    assertMessage(ui.messages.at(-1), {
-      type: 'startPlanExecution',
-      sessionId: 'session-1',
-      planId: 'plan-1',
-      retryInterruptedTaskId: 't1',
-    });
-  } finally {
-    globalThis.document = previous;
-  }
-});
+for (const status of ['interrupted', 'cancelled'] as const)
+  test(`a ${status} task shows a named retry-and-resume action`, () => {
+    const ui = mountPresentation();
+    const previous = globalThis.document;
+    globalThis.document = ui.doc as unknown as Document;
+    try {
+      const plan = {
+        ...basePlan({ status: 'approved', revision: 2 }),
+        execution: {
+          status: status === 'cancelled' ? ('failed' as const) : ('paused' as const),
+          taskRuns: { t1: { status } },
+          startedAt: '2026-12-18T00:00:00Z',
+        },
+      };
+      ui.state(baseState([plan]));
+      const [row] = findPlanCards(ui.doc);
+      row.open = true;
+      const retry = buttonByText(row, 'Retry task "t1" and resume')!;
+      assert.ok(retry);
+      retry.dispatch('click');
+      assertMessage(ui.messages.at(-1), {
+        type: 'startPlanExecution',
+        sessionId: 'session-1',
+        planId: 'plan-1',
+        retryInterruptedTaskId: 't1',
+      });
+    } finally {
+      globalThis.document = previous;
+    }
+  });
