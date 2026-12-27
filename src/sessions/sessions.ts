@@ -162,8 +162,20 @@ export class SessionStore {
     });
   }
 
-  async enqueue(sessionId: string, task: SessionTask): Promise<void> {
+  async enqueue(sessionId: string, task: SessionTask, draftIds?: string[]): Promise<void> {
     await this.mutate(sessionId, (session) => {
+      if (draftIds?.length) {
+        const drafts = session.draftAttachments?.[task.agentId] ?? [];
+        const selected = drafts.filter((a) => draftIds.includes(a.id) && a.status === 'ready');
+        if (selected.length !== draftIds.length)
+          throw new Error(
+            'Attachments changed or belong to another agent. Select the intended agent and reattach before sending.',
+          );
+        task.attachments = selected;
+        session.draftAttachments![task.agentId] = drafts.filter((a) => !draftIds.includes(a.id));
+        if (!session.draftAttachments![task.agentId].length)
+          delete session.draftAttachments![task.agentId];
+      }
       session.nextQueueOrder = (session.nextQueueOrder ?? 0) + 1;
       task.queueOrder = session.nextQueueOrder;
       task.status = 'queued';
@@ -201,7 +213,12 @@ export class SessionStore {
     return claimed;
   }
 
-  async reserveTask(sessionId: string, task: SessionTask, claimed = false): Promise<void> {
+  async reserveTask(
+    sessionId: string,
+    task: SessionTask,
+    claimed = false,
+    prompt?: SessionHistoryEntry,
+  ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const tasks = (session.tasks ??= []);
       if (!claimed && session.queuePaused?.[task.agentId])
@@ -221,6 +238,14 @@ export class SessionStore {
           throw new Error('Queue claim is no longer valid');
       } else if (tasks.some((t) => t.agentId === task.agentId && t.status === 'queued'))
         throw new Error('Resume or manage the existing prompt queue first');
+      if (prompt) {
+        // A retry reuses the task identity. Its old output survives in previousAttempts.
+        if (task.previousAttempts?.length)
+          session.history = session.history.filter(
+            (entry) => entry.taskId !== task.id || entry.steered,
+          );
+        session.history.push(prompt);
+      }
       if (index < 0) tasks.push(task);
       else tasks[index] = task;
     });
@@ -248,6 +273,8 @@ export class SessionStore {
         task.steering
       )
         throw new Error('Prompt or active task is no longer eligible for steering');
+      if (task.attachments?.length)
+        throw new Error('Attachments cannot be sent while steering. Leave this prompt queued.');
       task.steering = { state: 'pending', taskId, turnId };
       claimed = task;
     });

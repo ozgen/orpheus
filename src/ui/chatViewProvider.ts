@@ -1144,12 +1144,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           );
         await this.orchestration.steer(sessionId, agent.id, message.taskId, message.turnId, text);
       } else {
-        const drafts = (await this.sessions.get(sessionId))?.draftAttachments?.[agent.id] ?? [];
-        const attachments = message?.attachmentIds?.length
-          ? drafts.filter((a) => message.attachmentIds!.includes(a.id))
-          : undefined;
-        await this.orchestration.enqueue(sessionId, agent.id, text, attachments);
-        if (attachments?.length) await this.sessions.clearDraftAttachments(sessionId, agent.id);
+        await this.orchestration.enqueue(
+          sessionId,
+          agent.id,
+          text,
+          undefined,
+          message?.attachmentIds,
+        );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });
       await this.postState();

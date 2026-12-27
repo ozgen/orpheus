@@ -250,6 +250,7 @@ export class Orchestration {
     agentId: string,
     text: string,
     attachments?: AttachmentRef[],
+    draftIds?: string[],
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
@@ -263,7 +264,7 @@ export class Orchestration {
       startedAt: new Date().toISOString(),
       partialResult: '',
     };
-    await this.sessions.enqueue(sessionId, task);
+    await this.sessions.enqueue(sessionId, task, draftIds);
     return task;
   }
 
@@ -1148,9 +1149,7 @@ export class Orchestration {
         task.delegationGrantId = admission.grantId;
       }
       controller.signal.throwIfAborted();
-      await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching');
-      reserved = true;
-      await this.sessions.appendHistory(sessionId, {
+      await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching', {
         agentId: agent.id,
         agentAlias: agent.alias,
         role: 'user',
@@ -1160,7 +1159,7 @@ export class Orchestration {
         taskId: task.id,
         attachments: task.attachments,
       });
-      await this.sessions.saveTask(sessionId, task);
+      reserved = true;
       await this.agents.validateBinding(agent);
       if (this.hooks.prepare) {
         const prepared = await untilAborted(

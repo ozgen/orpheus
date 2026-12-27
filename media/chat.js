@@ -1856,7 +1856,8 @@
             turnId,
           }),
         );
-        steer.disabled = !execution?.canSteer || !taskId || !turnId;
+        if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
+        steer.disabled = !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
         steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
