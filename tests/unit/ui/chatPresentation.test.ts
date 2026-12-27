@@ -165,7 +165,12 @@ function mountPresentation() {
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
   });
-  return { doc, messages, state: (state: unknown) => receive({ data: { type: 'state', state } }) };
+  return {
+    doc,
+    messages,
+    deliver: (data: unknown) => receive({ data }),
+    state: (state: unknown) => receive({ data: { type: 'state', state } }),
+  };
 }
 
 function delegatedState(): import('../../../src/ui/chatProtocol.ts').ChatRenderState {
@@ -670,6 +675,118 @@ test('Gemini capacity progress renders before response text and settles without 
     assert.match(history.textContent, /Gemini request completed/);
     assert.doesNotMatch(history.textContent, /Waiting for Gemini model capacity/);
     assert.equal(descendants(history, (node) => node.className === 'execution-activity').length, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('stream updates preserve the text segment, progress and stop button', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.history = s.history.slice(0, 1);
+    s.tasks = s.tasks!.slice(0, 1);
+    s.busy = true;
+    const t = s.tasks[0];
+    t.status = 'running';
+    const hist = ui.doc.getElementById('history'),
+      nodes = (cls: string) => descendants(hist, (n) => n.className === cls)[0];
+    const replies = new Set(),
+      progress = new Set(),
+      stop = new Set();
+    for (let i = 1; i <= 30; i++) {
+      t.responseParts = [{ id: 'one', type: 'text', text: 'word '.repeat(i) }];
+      ui.state(s);
+      replies.add(nodes('markdown message-segment'));
+      progress.add(nodes('execution-progress'));
+      stop.add(nodes('execution-progress').children.at(-1));
+    }
+    assert.equal(replies.size, 1);
+    assert.equal(progress.size, 1);
+    assert.equal(stop.size, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('incremental chat rejects stale frames and requests a snapshot on a gap', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.history = s.history.slice(0, 1);
+    s.tasks = s.tasks!.slice(0, 1);
+    s.busy = true;
+    const task = s.tasks[0];
+    task.status = 'running';
+    task.responseParts = [];
+    ui.deliver({ type: 'state', sequence: 1, state: s });
+    const push = (sequence: number, text: string) =>
+      ui.deliver({
+        type: 'responseUpdate',
+        sequence,
+        sessionId: s.sessionId,
+        taskId: task.id,
+        startedAt: task.startedAt,
+        parts: [{ type: 'text', id: 'part', text }],
+      });
+    push(2, 'first');
+    push(2, 'stale');
+    const history = ui.doc.getElementById('history');
+    assert.match(history.textContent, /first/);
+    assert.doesNotMatch(history.textContent, /stale/);
+    const count = ui.messages.length;
+    push(4, 'gap');
+    push(5, 'missing');
+    assert.equal(ui.messages.length, count + 1);
+    assert.equal(ui.messages.at(-1)?.type, 'ready');
+    ui.deliver({ type: 'state', sequence: 6, state: s });
+    push(7, 'resumed');
+    assert.match(history.textContent, /resumed/);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Ask another agent previews the destination and an editable quote without sending', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.accounts = [
+      { id: 'account', label: 'Work', connected: true },
+      { id: 'other', label: 'Personal', connected: true },
+    ];
+    s.agents[1].accountId = 'other';
+    ui.state(s);
+    const actions = descendants(ui.doc.getElementById('history'), (node) =>
+      node.className.includes('ask-agent'),
+    );
+    actions.at(-1)!.dispatch('click');
+    assert.equal(
+      ui.messages.some((m) => m.type === 'submitPrompt'),
+      false,
+    );
+    assert.match(
+      ui.doc.getElementById('discussion-route').textContent,
+      /coder.*reviewer.*Codex.*Personal/,
+    );
+    const quote = ui.doc.getElementById('discussion-quote');
+    assert.equal(quote.value, 'Originating final response');
+    quote.value = 'Second proposal';
+    ui.doc.getElementById('prompt').value = 'Accept point one. Check point two.';
+    ui.doc.getElementById('send').dispatch('click');
+    const request = ui.messages.at(-1)!;
+    assert.equal(request.type, 'submitPrompt');
+    assert.equal(request.agentId, 'reviewer');
+    assert.equal((request.discussion as { quote: string }).quote, 'Second proposal');
+    assert.equal(request.mode, 'queue');
+    ui.deliver({ type: 'promptAccepted', requestId: request.requestId });
+    assert.equal(ui.doc.getElementById('discussion').hidden, true);
   } finally {
     globalThis.document = previous;
   }

@@ -294,3 +294,72 @@ export function renderMarkdown(value: string, actions: MarkdownActions): Documen
   renderTokens(result, marked.lexer(value, { gfm: true, breaks: false }), actions);
   return result;
 }
+
+interface RenderedBlock {
+  raw: string;
+  separator: boolean;
+  signature: string;
+  nodes: Node[];
+}
+const renderedBlocks = new WeakMap<HTMLElement, RenderedBlock[]>();
+
+// Preserve completed blocks, including focus and copy handlers. Re-lex the growing
+// suffix; reference definitions can change earlier links, so re-lex those in full.
+export function updateMarkdown(root: HTMLElement, value: string, actions: MarkdownActions): void {
+  const previous = renderedBlocks.get(root) ?? [];
+  const next: RenderedBlock[] = [];
+  let offset = 0;
+  // A blank line between top-level blocks isolates completed paragraphs and fences.
+  // Leave two trailing blocks open for lists/tables. Reference links require global context.
+  if (!value.includes('[') && !value.includes('\r') && previous.length > 3) {
+    const priorText = previous.map((block) => block.raw).join('');
+    if (value.startsWith(priorText)) {
+      let boundary = previous.length - 3;
+      while (boundary >= 0 && !previous[boundary].separator) boundary--;
+      for (let i = 0; i <= boundary; i++) {
+        next.push(previous[i]);
+        offset += previous[i].raw.length;
+      }
+    }
+  }
+  for (const token of marked.lexer(value.slice(offset), { gfm: true, breaks: false })) {
+    const signature = JSON.stringify(token);
+    const prior = previous[next.length];
+    if (prior?.signature === signature) {
+      next.push(prior);
+      continue;
+    }
+    const fragment = document.createDocumentFragment();
+    renderTokens(fragment, [token], actions);
+    const nodes = Array.from(fragment.childNodes) as Node[];
+    const before = prior?.nodes[0],
+      after = nodes[0];
+    if (
+      before?.nodeName === 'P' &&
+      after?.nodeName === 'P' &&
+      before.childNodes.length === 1 &&
+      after.childNodes.length === 1 &&
+      before.firstChild?.nodeType === 3 &&
+      after.firstChild?.nodeType === 3 &&
+      after.textContent?.startsWith(before.textContent ?? '')
+    ) {
+      (before.firstChild as Text).appendData(
+        after.textContent.slice(before.textContent?.length ?? 0),
+      );
+      nodes[0] = before;
+    }
+    next.push({
+      signature,
+      nodes,
+      raw: token.raw,
+      separator: token.type === 'space' && token.raw.includes('\n\n'),
+    });
+  }
+  const nodes = next.flatMap((block) => block.nodes);
+  nodes.forEach((node, i) => {
+    if (root.childNodes[i] !== node) root.insertBefore(node, root.childNodes[i] ?? null);
+  });
+  while (root.childNodes.length > nodes.length)
+    root.childNodes[root.childNodes.length - 1].remove();
+  renderedBlocks.set(root, next);
+}

@@ -21,6 +21,17 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 `@architect` (Codex) is asked to add a feature. It discovers `@coder` (Codex) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it; nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
 
+## Discuss a reply with another agent
+
+Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread in the conversation.
+
+1. Ask one agent for a proposal. On its completed reply, choose **Ask another agent**.
+2. Check the recipient and account above the composer. Change the agent selector to choose a different recipient.
+3. Expand **Review quoted reply** and remove anything you do not want to share. Type your own question, for example “I agree with point one. Check whether point two works offline.”
+4. Press **Send** to queue the discussion. Repeat on the answer to bring it back to the first agent. The × button removes the quote.
+
+The recipient receives the edited text and your guidance alongside its own existing thread. Orpheus does not attach the other agent’s transcript, files or tool events. The prompt asks for analysis only. The recipient retains its normal runtime permissions, so select read-only permissions where supported if edits must be prevented. Claude still requires the development host and its native execution authorization.
+
 ## Supported providers
 
 | Provider             | Status                                                                 |

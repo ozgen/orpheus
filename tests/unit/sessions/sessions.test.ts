@@ -782,3 +782,29 @@ test('collectReferencedAttachmentIds covers tasks, previousAttempts, history and
     assert.equal(referenced.has('never-referenced'), false);
   });
 });
+
+test('queued steering refuses attachments without consuming the prompt', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    const task = {
+      id: 'active',
+      agentId: 'a',
+      description: 'prompt',
+      startedAt: 'time',
+      partialResult: '',
+    };
+    await sessions.saveTask('s', { ...task, status: 'running' });
+    await sessions.enqueue('s', {
+      ...task,
+      id: 'queued',
+      status: 'queued',
+      attachments: [attachment('one')],
+    });
+    await assert.rejects(
+      () => sessions.reserveQueuedSteering('s', 'a', 'queued', 'active', 'turn'),
+      /attachment/i,
+    );
+    assert.equal((await sessions.getTask('s', 'queued'))?.steering, undefined);
+  });
+});

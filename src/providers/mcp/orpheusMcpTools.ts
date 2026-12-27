@@ -156,9 +156,13 @@ export async function handleOrpheusMcpToolCall(
     try {
       // Orchestration.delegate enforces provider availability and delegation authorization.
       let parts: ResponsePart[] = [];
+      let first = true;
       for await (const event of deps.orchestration.delegate(sessionId, agentAlias, toAlias, task)) {
         parts = applyResponseEvent(parts, event);
-        await deps.refresh();
+        if (first) {
+          first = false;
+          await deps.refresh();
+        }
         if (event.type === 'error') throw new Error(event.message);
       }
       await deps.refresh();

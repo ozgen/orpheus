@@ -86,12 +86,13 @@
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported = agent?.provider !== 'antigravity';
+    const steeringSupported = !discussion && agent?.provider !== 'antigravity';
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
       agent?.provider,
       agentAvailable(agent),
+      steeringSupported,
       working,
       execution,
       preferred,
@@ -138,6 +139,14 @@
     };
     setAction(byId('send'), working ? preferred : 'queue', true);
   }
+  function agentLabel(agent) {
+    const provider =
+      { codex: 'Codex', claude: 'Claude', copilot: 'Copilot', antigravity: 'Gemini' }[
+        agent.provider
+      ] || agent.provider;
+    const label = currentState.accounts.find((account) => account.id === agent.accountId)?.label;
+    return ['@' + agent.alias, provider, label].filter(Boolean).join(' · ');
+  }
   let agentRosterSignature;
   function renderAgents() {
     if (document.activeElement === agentSelect) return;
@@ -162,7 +171,7 @@
     }
     currentState.agents.forEach((agent, index) => {
       const option = agentSelect.children[index];
-      const label = `@${agent.alias} · ${!agentAvailable(agent) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
+      const label = `${agentLabel(agent)} · ${!agentAvailable(agent) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
       if (option.textContent !== label) option.textContent = label;
       const title =
         agent.provider === 'antigravity'
@@ -170,6 +179,7 @@
           : agent.provider === 'codex'
             ? 'Codex'
             : agent.provider;
+
       if (option.title !== title) option.title = title;
     });
   }
@@ -966,9 +976,9 @@
     if (cached?.signature === signature) return cached.node;
     let node;
     if (part.type === 'text') {
-      node = document.createElement('div');
+      node = cached?.node || document.createElement('div');
       node.className = 'markdown message-segment';
-      node.appendChild(OrpheusMarkdown.renderMarkdown(part.text, markdownActions));
+      OrpheusMarkdown.updateMarkdown(node, part.text, markdownActions);
     } else {
       node = details(key, part.title);
       node.className = 'execution-activity';
@@ -1027,19 +1037,85 @@
       row = { node, label, body };
       rowCache.set(key, row);
     }
-    row.label.textContent = author;
+    if (row.label.textContent !== author) row.label.textContent = author;
     return row;
   }
-  function renderResponseActions(row, markdown) {
+  let discussion;
+  function clearDiscussion() {
+    discussion = undefined;
+    byId('discussion').hidden = true;
+    byId('discussion-quote').value = '';
+    promptEl.placeholder = 'Ask your agent anything…';
+    renderExecutionControls();
+  }
+  function showDiscussion() {
+    if (!discussion) return;
+    if (discussion.sessionId !== currentState.sessionId) {
+      clearDiscussion();
+      return;
+    }
+    const target = currentState.agents.find(
+      (a) => a.id === discussion.targetId && a.accountId === discussion.accountId,
+    );
+    byId('discussion').hidden = false;
+    byId('discussion-route').textContent =
+      '@' + discussion.sourceAlias + ' → ' + (target ? agentLabel(target) : 'Select a recipient');
+    byId('discussion-note').textContent =
+      'Send shares this quote and your message. The recipient keeps its existing permissions.';
+    promptEl.placeholder = 'What should they verify or challenge?';
+  }
+  byId('remove-quote').addEventListener('click', clearDiscussion);
+  function discussReply(row) {
+    if (pendingPrompt || !row.markdown) return;
+    const candidates = currentState.agents.filter(
+      (a) => a.id !== row.sourceId && agentAvailable(a),
+    );
+    const recipient = candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
+    if (!recipient) return;
+    discussion = {
+      sessionId: currentState.sessionId,
+      sourceId: row.sourceId,
+      sourceAlias: row.sourceAlias,
+      targetId: recipient.id,
+      accountId: recipient.accountId,
+    };
+    byId('discussion-quote').value = row.markdown;
+    agentSelect.value = recipient.alias;
+    save();
+    notifyComposerSelection();
+    renderSelection();
+    renderExecutionControls();
+    renderQueue();
+    renderAttachments();
+    showDiscussion();
+    promptEl.focus?.();
+  }
+  function renderResponseActions(row, markdown, source) {
     if (!row.actions) {
       const actions = document.createElement('div');
       actions.className = 'response-actions';
       const copy = OrpheusMarkdown.iconButton('Copy response as Markdown');
       copy.classList.add('copy-response');
       copy.addEventListener('click', () => copyText('copyResponse', row.markdown, copy));
-      actions.appendChild(copy);
+      const ask = document.createElement('button');
+      ask.className = 'quiet ask-agent';
+      ask.textContent = 'Ask another agent';
+      ask.addEventListener('click', () => discussReply(row));
+      row.ask = ask;
+      actions.append(copy, ask);
       row.node.appendChild(actions);
       row.actions = actions;
+    }
+    if (source) {
+      row.sourceId = source.agentId;
+      row.sourceAlias =
+        source.agentAlias ||
+        currentState.agents.find((a) => a.id === source.agentId)?.alias ||
+        'agent';
+      row.ask.hidden =
+        !markdown?.trim() ||
+        (source.status && source.status !== 'completed') ||
+        !currentState.agents.some((a) => a.id !== source.agentId && agentAvailable(a));
     }
     row.markdown = markdown;
   }
@@ -1092,32 +1168,46 @@
         used.add(approval.requestId);
       }
     if (task?.status === 'running') {
-      const progress = document.createElement('div');
-      progress.className = 'execution-progress';
-      const started = Date.parse(task.startedAt);
-      progress.append(
-        document.createTextNode(approvals.length ? 'Waiting for approval ' : 'Working '),
-      );
-      if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
-      const stop = OrpheusMarkdown.iconButton(
-        'Stop @' +
-          (task.agentAlias ||
-            currentState.agents.find((a) => a.id === task.agentId)?.alias ||
-            'agent'),
-        'pause',
-      );
-      stop.addEventListener('click', () =>
-        vscode.postMessage({
-          type: 'cancel',
-          sessionId: currentState.sessionId,
-          agentId: task.agentId,
-          agentAlias:
-            task.agentAlias || currentState.agents.find((a) => a.id === task.agentId)?.alias,
-          taskId: task.id,
-        }),
-      );
-      progress.appendChild(stop);
-      children.push(progress);
+      liveRows.set(task.id, () => {
+        renderResponse(row, task.responseParts || [], task, approvals, new Set(), delegations);
+        if (task.delegatedBy) renderResponseActions(row, task.partialResult);
+      });
+      const progressKey = JSON.stringify([
+        task.id,
+        task.startedAt,
+        !!approvals.length,
+        task.agentAlias,
+      ]);
+      if (row.progressKey !== progressKey) {
+        const progress = document.createElement('div');
+        progress.className = 'execution-progress';
+        const started = Date.parse(task.startedAt);
+        progress.append(
+          document.createTextNode(approvals.length ? 'Waiting for approval ' : 'Working '),
+        );
+        if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
+        const stop = OrpheusMarkdown.iconButton(
+          'Stop @' +
+            (task.agentAlias ||
+              currentState.agents.find((a) => a.id === task.agentId)?.alias ||
+              'agent'),
+          'pause',
+        );
+        stop.addEventListener('click', () =>
+          vscode.postMessage({
+            type: 'cancel',
+            sessionId: currentState.sessionId,
+            agentId: task.agentId,
+            agentAlias:
+              task.agentAlias || currentState.agents.find((a) => a.id === task.agentId)?.alias,
+            taskId: task.id,
+          }),
+        );
+        progress.appendChild(stop);
+        row.progress = progress;
+        row.progressKey = progressKey;
+      }
+      children.push(row.progress);
     } else if (
       task &&
       (task.status === 'failed' || task.status === 'interrupted' || task.status === 'timedOut')
@@ -1137,7 +1227,7 @@
     }
     reconcile(row.body, children);
   }
-  function renderDelegation(task, tasks, pending, used) {
+  function renderDelegation(task, index, pending, used) {
     const key = `delegation:${task.id}`;
     let node = activityGroups.get(key);
     if (!node) {
@@ -1165,9 +1255,7 @@
     const summary = node.firstElementChild;
     summary.textContent = `@${agent?.alias || task.agentAlias || 'Agent'} · ${status} · ${task.description}`;
     summary.title = summary.textContent;
-    const entry = currentState.history.find(
-      (item) => item.taskId === task.id && item.role === 'assistant',
-    );
+    const entry = index.replies.get(task.id);
     const markdown = task.partialResult ?? entry?.content ?? '';
     const row = messageRow(
       `${key}:response`,
@@ -1184,18 +1272,32 @@
       task,
       [],
       used,
-      tasks
-        .filter((child) => child.delegatedBy && child.parentTaskId === task.id)
-        .map((child) => renderDelegation(child, tasks, pending, used)),
+      (index.children.get(task.id) || []).map((child) =>
+        renderDelegation(child, index, pending, used),
+      ),
     );
-    renderResponseActions(row, markdown);
+    renderResponseActions(row, markdown, task);
     const children = [summary, contextLine('Task', task.description), row.node];
     if (task.error) children.push(contextLine('Error', task.error));
     // Approvals stay in the conversation, outside every collapsed delegation.
     reconcile(node, children);
     return node;
   }
+  // The host sends complete parts for one attempt. Repaint only its live row.
+  const liveRows = new Map();
+  let framePending = false;
+  const changedTasks = new Set();
+  function paintUpdates() {
+    framePending = false;
+    const nearBottom = historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
+    const top = historyEl.scrollTop;
+    for (const id of changedTasks) liveRows.get(id)?.();
+    changedTasks.clear();
+    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : top;
+  }
   function renderConversation() {
+    liveRows.clear();
+    changedTasks.clear();
     const changing = renderedSession !== currentState.sessionId;
     const nearBottom =
       changing || historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
@@ -1215,29 +1317,39 @@
     const used = new Set();
     const tasks = currentState.tasks || [];
     const standaloneDelegations = new Set();
+    const index = {
+      byId: new Map(),
+      children: new Map(),
+      replies: new Map(),
+      agents: new Map(currentState.agents.map((agent) => [agent.id, agent])),
+    };
+    for (const task of tasks) {
+      index.byId.set(task.id, task);
+      if (task.delegatedBy && task.parentTaskId) {
+        if (!index.children.has(task.parentTaskId)) index.children.set(task.parentTaskId, []);
+        index.children.get(task.parentTaskId).push(task);
+      }
+    }
+    for (const entry of currentState.history)
+      if (entry.role === 'assistant' && entry.taskId) index.replies.set(entry.taskId, entry);
     const childDelegations = (taskId) =>
-      taskId
-        ? tasks
-            .filter((task) => task.delegatedBy && task.parentTaskId === taskId)
-            .map((task) => renderDelegation(task, tasks, pending, used))
-        : [];
-    for (const [index, entry] of currentState.history.entries()) {
-      const task = tasks.find((candidate) => candidate.id === entry.taskId);
+      (index.children.get(taskId) || []).map((task) =>
+        renderDelegation(task, index, pending, used),
+      );
+    for (const [position, entry] of currentState.history.entries()) {
+      const task = index.byId.get(entry.taskId);
       if (task?.delegatedBy) {
-        if (
-          !tasks.some((parent) => parent.id === task.parentTaskId) &&
-          !standaloneDelegations.has(task.id)
-        ) {
-          rows.push(renderDelegation(task, tasks, pending, used));
+        if (!index.byId.has(task.parentTaskId) && !standaloneDelegations.has(task.id)) {
+          rows.push(renderDelegation(task, index, pending, used));
           standaloneDelegations.add(task.id);
         }
         continue;
       }
-      const agent = currentState.agents.find((candidate) => candidate.id === entry.agentId);
+      const agent = index.agents.get(entry.agentId);
       const key =
         entry.role === 'assistant' && entry.taskId
           ? `reply:${entry.taskId}`
-          : `history:${index}:${entry.agentId}:${entry.role}`;
+          : `history:${position}:${entry.agentId}:${entry.role}`;
       const row = messageRow(
         key,
         entry.role,
@@ -1263,19 +1375,17 @@
           used,
           childDelegations(entry.taskId),
         );
-        renderResponseActions(row, entry.content);
+        renderResponseActions(row, entry.content, task || entry);
       }
       rows.push(row.node);
     }
     for (const task of tasks.filter(
       (entry) =>
         !entry.delegatedBy &&
-        (entry.status === 'running' || tasks.some((child) => child.parentTaskId === entry.id)) &&
-        !currentState.history.some(
-          (history) => history.role === 'assistant' && history.taskId === entry.id,
-        ),
+        (entry.status === 'running' || index.children.has(entry.id)) &&
+        !index.replies.has(entry.id),
     )) {
-      const agent = currentState.agents.find((candidate) => candidate.id === task.agentId);
+      const agent = index.agents.get(task.agentId);
       const row = messageRow(
         `reply:${task.id}`,
         'assistant',
@@ -1298,10 +1408,10 @@
     for (const task of tasks)
       if (
         task.delegatedBy &&
-        !tasks.some((parent) => parent.id === task.parentTaskId) &&
+        !index.byId.has(task.parentTaskId) &&
         !standaloneDelegations.has(task.id)
       )
-        rows.push(renderDelegation(task, tasks, pending, used));
+        rows.push(renderDelegation(task, index, pending, used));
     if (currentState.busy && !tasks.some((task) => task.status === 'running')) {
       const row = messageRow('working', 'assistant', `@${currentState.activeAlias || 'Agent'}`);
       renderResponse(
@@ -1391,6 +1501,7 @@
     renderAgents();
     notifyComposerSelection();
     renderSelection();
+    showDiscussion();
     renderPlans();
     renderQueue();
     if (
@@ -1534,9 +1645,28 @@
   function submitComposer(mode) {
     const text = promptEl.value.trim();
     if (!text || !agentSelect.value || pendingPrompt) return;
-    const intendedAlias = text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    const intendedAlias = discussion
+      ? agentSelect.value
+      : text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
     const intendedAgent = currentState.agents.find((a) => a.alias === intendedAlias);
     if (!intendedAgent || !agentAvailable(intendedAgent)) return;
+    if (discussion) {
+      if (
+        discussion.sessionId !== currentState.sessionId ||
+        intendedAgent.id !== discussion.targetId ||
+        intendedAgent.accountId !== discussion.accountId ||
+        intendedAgent.id === discussion.sourceId ||
+        !byId('discussion-quote').value.trim() ||
+        currentDraftAttachments().length ||
+        text === '/compact'
+      ) {
+        byId('error').textContent =
+          'Select another recipient, keep a nonempty quote and remove draft attachments before discussing.';
+        byId('error').hidden = false;
+        return;
+      }
+      mode = 'queue';
+    }
     if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
       byId('error').textContent =
         'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
@@ -1568,14 +1698,23 @@
       text: promptEl.value,
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
+      discussion,
     };
     vscode.postMessage({
       type: 'submitPrompt',
       requestId,
       sessionId: currentState.sessionId,
-      agentId: currentState.agents.find(
-        (a) => a.alias === (text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value),
-      )?.id,
+      agentId: intendedAgent.id,
+      ...(discussion
+        ? {
+            discussion: {
+              sourceId: discussion.sourceId,
+              sourceAlias: discussion.sourceAlias,
+              accountId: discussion.accountId,
+              quote: byId('discussion-quote').value,
+            },
+          }
+        : {}),
       agentAlias: agentSelect.value,
       text,
       mode: submitMode,
@@ -1598,6 +1737,12 @@
     updateMentions();
   });
   agentSelect.addEventListener('change', () => {
+    if (discussion) {
+      const target = currentState.agents.find((a) => a.alias === agentSelect.value);
+      discussion = { ...discussion, targetId: target?.id, accountId: target?.accountId };
+      showDiscussion();
+    }
+    renderAttachments();
     save();
     notifyComposerSelection();
     renderSelection();
@@ -1856,7 +2001,8 @@
             turnId,
           }),
         );
-        steer.disabled = !execution?.canSteer || !taskId || !turnId;
+        if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
+        steer.disabled = !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
         steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
@@ -2096,7 +2242,38 @@
     byId(control).addEventListener('click', () =>
       vscode.postMessage({ type: 'configureModel', agentAlias: agentSelect.value, control }),
     );
+  let sequence = 0;
+  let recovering = false;
   window.addEventListener('message', (event) => {
+    const message = event.data;
+    if (message?.type === 'responseUpdate') {
+      if (message.sequence <= sequence || recovering) return;
+      const task = currentState.tasks?.find((t) => t.id === message.taskId);
+      if (
+        message.sequence !== sequence + 1 ||
+        message.sessionId !== currentState.sessionId ||
+        !task ||
+        task.startedAt !== message.startedAt ||
+        task.status !== 'running'
+      ) {
+        recovering = true;
+        vscode.postMessage({ type: 'ready' });
+        return;
+      }
+      sequence = message.sequence;
+      task.responseParts = message.parts;
+      task.partialResult = message.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n\n');
+      changedTasks.add(task.id);
+      if (!framePending) {
+        framePending = true;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paintUpdates);
+        else paintUpdates();
+      }
+      return;
+    }
     if (event.data?.type === 'promptAccepted') {
       if (pendingPrompt?.requestId === event.data.requestId) {
         if (
@@ -2105,6 +2282,7 @@
           promptEl.value === pendingPrompt.text
         )
           promptEl.value = '';
+        if (pendingPrompt.discussion && pendingPrompt.discussion === discussion) clearDiscussion();
         pendingPrompt = undefined;
         save();
         resizePrompt();
@@ -2120,6 +2298,11 @@
       return;
     }
     if (event.data?.type === 'state') {
+      if (message.sequence !== undefined) {
+        if (message.sequence <= sequence) return;
+        sequence = message.sequence;
+        recovering = false;
+      }
       const incoming = event.data.state;
       // Ignore responses to superseded plan-preview requests.
       if (

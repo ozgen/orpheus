@@ -1,3 +1,5 @@
+import { QueueScheduler } from '../orchestration/queueScheduler.ts';
+import { discussionPrompt } from '../context/discussion.ts';
 import {
   copilotPermissionModes,
   copilotApprovalOptions,
@@ -45,7 +47,6 @@ import type { Agent } from '../agents/agents.types.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
 import { findGitRoot, describeWorkspace } from '../workspace/workspaceContext.ts';
 import { renderChatHtml } from './chatWebviewHtml.ts';
-import { applyStreamEvent } from './chatState.ts';
 import { ApprovalRegistry, type PendingApproval } from './approvalRegistry.ts';
 import { summarizeSession, sortByRecentActivity } from './historyState.ts';
 import { liveContextUsage } from '../sessions/contextUsage.ts';
@@ -107,15 +108,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private pendingSubmissions = 0;
   private readonly sessionCreation = new Map<string, Promise<void>>();
   private cancellationRequested = false;
-  private streamState: ChatRenderState | undefined;
+  private sequence = 0;
+  private stateRequest = 0;
+  private lastStateRequest = 0;
   private activeAlias: string | undefined;
   private executionSessionId: string | undefined;
-  private readonly queueWorkers = new Map<string, { sessionId: string; agentId: string }>();
+  private compactingKey?: string;
+  private readonly queues = new QueueScheduler(
+    ({ sessionId, agentId }) =>
+      !!this.orchestration.activeTaskId(sessionId, agentId) ||
+      this.compactingKey === `${sessionId}:${agentId}`,
+    (sessionId, agentId, taskId) => this.runQueue(sessionId, agentId, taskId),
+    (error) => this.postState({ error }),
+  );
   private readonly workspaceState: vscode.Memento;
   private view: vscode.WebviewView | undefined;
   private readonly approvalRegistry = new ApprovalRegistry();
   private renderView: 'chat' | 'history' = 'chat';
-  private readonly queueDrains = new Map<string, { sessionId: string; agentId: string }>();
   private readonly composerSelections = new Map<string, string>();
 
   constructor(
@@ -147,6 +156,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.agents = agents;
     this.sessions = sessions;
     this.orchestration = orchestration;
+    orchestration.onProgress = (sessionId, task) => {
+      if (sessionId !== this.sessionId || !this.view || this.renderView !== 'chat') return;
+      this.post({
+        type: 'responseUpdate',
+        sequence: ++this.sequence,
+        sessionId,
+        taskId: task.id,
+        startedAt: task.startedAt,
+        parts: task.responseParts ?? [],
+      });
+    };
+    orchestration.onIdle = (sessionId, agentId) => {
+      if (!this.busy)
+        void this.queues.wake(sessionId, agentId).catch((error) => this.postError(String(error)));
+    };
     this.codexAdapters = codexAdapters;
     this.copilotAdapters = copilotAdapters;
     this.claudeAdapters = claudeAdapters;
@@ -199,11 +223,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.onDidDispose(() => {
       this.view = undefined;
-      for (const identity of [...this.queueDrains.values(), ...this.queueWorkers.values()])
+      for (const identity of this.queues.dispose())
         void this.sessions
           .setQueuePaused(identity.sessionId, identity.agentId, true)
           .catch(() => {});
-      this.queueDrains.clear();
       this.approvalRegistry.rejectAll();
     });
     webviewView.webview.onDidReceiveMessage((message: WebviewMessage) => {
@@ -335,16 +358,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             !message.ids[0].trim()
           )
             throw new Error('Select one queued prompt in a trusted workspace');
-          const key = `${message.sessionId}:${message.agentId}`;
-          if (
-            this.queueWorkers.has(key) ||
-            this.orchestration.isActive(message.sessionId, message.agentId)
-          )
-            throw new Error(
-              'This agent is executing or dispatching a turn. Move this prompt to the front instead.',
-            );
-          this.queueWorkers.set(key, { sessionId: message.sessionId, agentId: message.agentId });
-          await this.runQueue(message.sessionId, message.agentId, message.ids[0]);
+          await this.queues.start(
+            { sessionId: message.sessionId, agentId: message.agentId },
+            message.ids[0],
+          );
           return;
         }
         if (message.action === 'steer') {
@@ -737,7 +754,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       busy:
         !!composerAgent &&
         (this.orchestration.isActive(this.sessionId, composerAgent.id) ||
-          this.queueWorkers.has(`${this.sessionId}:${composerAgent.id}`) ||
+          this.queues.has(`${this.sessionId}:${composerAgent.id}`) ||
           (this.busy &&
             this.executionSessionId === this.sessionId &&
             this.activeAlias === composerAgent.alias)),
@@ -823,24 +840,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async postState(partial?: Partial<ChatRenderState>): Promise<void> {
+    const sessionId = this.sessionId;
+    const request = ++this.stateRequest;
     const base = await this.buildBaseState();
-    this.post({
-      type: 'state',
-      state: {
-        ...base,
-        streaming:
-          this.executionSessionId === this.sessionId ? this.streamState?.streaming : undefined,
-        ...partial,
-      },
-    });
+    if (sessionId !== this.sessionId || request < this.lastStateRequest) return;
+    this.lastStateRequest = request;
+    this.post({ type: 'state', state: { ...base, ...partial } });
   }
 
   private async postError(message: string): Promise<void> {
-    const base = await this.buildBaseState();
-    this.post({ type: 'state', state: { ...base, error: message } });
+    await this.postState({ error: message });
   }
 
   private post(message: HostMessage): void {
+    if (message.type === 'state') {
+      message.sequence = ++this.sequence;
+      const state = message.state;
+      if (state.sessionId)
+        state.tasks = state.tasks?.map((task) =>
+          this.orchestration.liveTask(state.sessionId!, task),
+        );
+    }
     void this.view?.webview.postMessage(message);
   }
 
@@ -917,7 +937,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async selectWorkspace(): Promise<void> {
-    if (this.busy || this.queueWorkers.size) return;
+    if (this.busy || this.queues.size) return;
     const mode = await vscode.window.showQuickPick(
       [
         { label: 'Use a workspace', mode: 'workspace' },
@@ -925,7 +945,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ],
       { placeHolder: 'Choose conversation context' },
     );
-    if (!mode || this.busy || this.queueWorkers.size) return;
+    if (!mode || this.busy || this.queues.size) return;
     if (mode.mode === 'conversation') {
       await this.ensureSession();
       await this.sessions.setWorkspacePath(this.sessionId, null);
@@ -948,7 +968,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       });
       if (picked) root = findGitRoot(picked.uri.fsPath, existsSync) ?? picked.uri.fsPath;
     }
-    if (!root || this.busy || this.queueWorkers.size) return;
+    if (!root || this.busy || this.queues.size) return;
     const error = this.workspaceError(root);
     if (error) {
       await this.postError(error);
@@ -1057,26 +1077,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private scheduleQueue(sessionId: string, agentId: string): Promise<void> {
-    this.queueDrains.set(`${sessionId}:${agentId}`, { sessionId, agentId });
-    return this.pumpQueue().catch((error) => this.postError(String(error)));
+    return this.queues.schedule(sessionId, agentId).catch((error) => this.postError(String(error)));
   }
 
-  private async pumpQueue(): Promise<void> {
-    const workers: Promise<void>[] = [];
-    for (const [key, context] of this.queueDrains) {
-      if (this.queueWorkers.has(key)) continue;
-      this.queueDrains.delete(key);
-      this.queueWorkers.set(key, context);
-      const worker = this.runQueue(context.sessionId, context.agentId);
-      workers.push(worker);
-    }
-    await Promise.all(workers);
-    if (workers.length && this.queueDrains.size) await this.pumpQueue();
-  }
-
-  private async runQueue(sessionId: string, agentId: string, taskId?: string): Promise<void> {
+  private async runQueue(
+    sessionId: string,
+    agentId: string,
+    taskId?: string,
+  ): Promise<string | undefined> {
     let errorMessage: string | undefined;
     try {
+      let announced: string | undefined;
       for await (const event of this.orchestration.drainQueue(
         sessionId,
         agentId,
@@ -1084,14 +1095,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         taskId,
       )) {
         if (event.type === 'error') errorMessage = event.message;
-        await this.postState({ error: errorMessage });
+        const id = this.orchestration.activeTaskId(sessionId, agentId);
+        if (id && id !== announced) {
+          announced = id;
+          await this.postState({ error: errorMessage });
+        }
       }
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.queueWorkers.delete(`${sessionId}:${agentId}`);
-      await this.postState({ error: errorMessage });
     }
+    return errorMessage;
   }
 
   private async submitPrompt(
@@ -1116,7 +1129,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.ensureSession();
       const sessionId = message?.sessionId ?? this.sessionId;
       if (sessionId !== this.sessionId) throw new Error('Conversation changed; draft retained');
-      const mentioned = text.match(/^@([^\s]+)\s+([\s\S]+)$/);
+      const mentioned = !message?.discussion && text.match(/^@([^\s]+)\s+([\s\S]+)$/);
       if (mentioned) {
         agentAlias = mentioned[1];
         text = mentioned[2];
@@ -1125,6 +1138,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      const reply = message?.discussion;
+      if (reply) {
+        if (
+          !message.sessionId ||
+          !message.agentId ||
+          reply.accountId !== agent.accountId ||
+          reply.sourceId === agent.id ||
+          typeof reply.quote !== 'string' ||
+          !reply.quote.trim() ||
+          message.mode !== 'queue' ||
+          message.attachmentIds?.length
+        )
+          throw new Error('Check the discussion recipient and quote before sending.');
+        const source = await this.agents.get(reply.sourceId);
+        if (
+          !source ||
+          source.alias !== reply.sourceAlias ||
+          !(await this.sessions.get(sessionId))?.history.some(
+            (entry) => entry.role === 'assistant' && entry.agentId === source.id,
+          )
+        )
+          throw new Error('The quoted agent or conversation changed. Select the reply again.');
+        text = discussionPrompt(text, reply);
+      }
       if (agent.provider === 'antigravity' && message?.mode === 'steer')
         throw new Error(ANTIGRAVITY_STEERING_UNAVAILABLE_REASON);
       this.registryFor(agent.provider);
@@ -1144,12 +1181,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           );
         await this.orchestration.steer(sessionId, agent.id, message.taskId, message.turnId, text);
       } else {
-        const drafts = (await this.sessions.get(sessionId))?.draftAttachments?.[agent.id] ?? [];
-        const attachments = message?.attachmentIds?.length
-          ? drafts.filter((a) => message.attachmentIds!.includes(a.id))
-          : undefined;
-        await this.orchestration.enqueue(sessionId, agent.id, text, attachments);
-        if (attachments?.length) await this.sessions.clearDraftAttachments(sessionId, agent.id);
+        await this.orchestration.enqueue(
+          sessionId,
+          agent.id,
+          text,
+          undefined,
+          message?.attachmentIds,
+          agent.accountId,
+        );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });
       await this.postState();
@@ -1177,10 +1216,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async compactAgent(agentAlias: string): Promise<void> {
     const sessionId = this.sessionId;
     const agent = await this.agents.resolve(agentAlias);
-    if (this.busy || this.queueWorkers.has(`${sessionId}:${agent.id}`)) {
+    if (this.busy || this.queues.has(`${sessionId}:${agent.id}`)) {
       await this.postError('Cannot compact while execution is active');
       return;
     }
+    this.compactingKey = `${sessionId}:${agent.id}`;
     this.busy = true;
     this.executionSessionId = sessionId;
     this.activeAlias = agentAlias;
@@ -1196,8 +1236,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
+      this.compactingKey = undefined;
       await this.postState({ warning, error });
-      void this.pumpQueue();
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1233,25 +1274,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.cancellationRequested = false;
     this.activeAlias = agentAlias;
     this.executionSessionId = sessionId;
+    let executionError: string | undefined;
     try {
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.retry(sessionId, taskId)) {
-        state = { ...(await this.buildBaseState()), streaming: state.streaming };
-        state = applyStreamEvent(state, agentAlias, event);
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
     } catch (err) {
       this.busy = false;
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+      executionError = (err as Error).message;
       return;
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
-      void this.pumpQueue();
+      await this.postState({ error: executionError });
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1424,6 +1460,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         throw new Error('The calling task is no longer active');
       // Orchestration.delegate enforces provider availability and delegation authorization.
       let parts: import('../providers/provider.contract.ts').ResponsePart[] = [];
+      let first = true;
       for await (const event of this.orchestration.delegate(
         context.sessionId,
         context.agentAlias,
@@ -1431,7 +1468,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         task,
       )) {
         parts = applyResponseEvent(parts, event);
-        await this.postState();
+        if (first) {
+          first = false;
+          await this.postState();
+        }
         if (event.type === 'error') throw new Error(event.message);
       }
       await this.postState();
@@ -1743,33 +1783,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.busy = true;
     this.cancellationRequested = false;
     this.executionSessionId = sessionId;
+    let executionError: string | undefined;
     try {
       await this.ensureSession(sessionId);
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.startPlanExecution(
         sessionId,
         planId,
         retryInterruptedTaskId,
       )) {
         const active = this.orchestration.getActivePlanTask(sessionId, planId);
-        const refreshed = await this.buildBaseState();
-        state = { ...refreshed, streaming: state.streaming };
-        if (active) {
+        if (active && this.activeAlias !== active.alias) {
           this.activeAlias = active.alias;
-          state = applyStreamEvent(state, active.alias, event);
+          await this.postState();
         }
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
     } catch (err) {
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+      executionError = (err as Error).message;
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
-      void this.pumpQueue();
+      await this.postState({ error: executionError });
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 
@@ -1796,6 +1831,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.cancellationRequested = false;
     this.executionSessionId = sessionId;
     this.activeAlias = toAlias;
+    let executionError: string | undefined;
     try {
       await this.ensureSession(sessionId);
       const workspace = await this.resolveWorkspace(sessionId);
@@ -1805,8 +1841,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const toAgent = await this.agents.resolve(toAlias);
       await this.agents.validateBinding(toAgent);
 
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.delegate(
         sessionId,
         fromAlias,
@@ -1814,23 +1848,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         taskDescription,
         cwd,
       )) {
-        state = { ...(await this.buildBaseState()), streaming: state.streaming };
-        state = applyStreamEvent(state, toAlias, event);
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
       return {};
     } catch (err) {
       this.busy = false;
       const message = (err as Error).message;
-      this.streamState = { ...(await this.buildBaseState()), error: message };
+      executionError = message;
       return { error: message };
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
-      void this.pumpQueue();
+      await this.postState({ error: executionError });
+      void this.queues.pump().catch((error) => this.postError(String(error)));
     }
   }
 

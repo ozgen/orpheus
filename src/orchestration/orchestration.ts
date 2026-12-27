@@ -1,3 +1,4 @@
+import { ResponseBuffer } from './responseBuffer.ts';
 import {
   DelegationAuthorization,
   type DelegationAdmission,
@@ -204,7 +205,10 @@ export class Orchestration {
   // sessionId:planId of in-flight plan executions; `current` is the exact task owned right now.
   private readonly planExecutions = new Map<
     string,
-    { current?: { planTaskId: string; agentId: string; alias: string; sessionTaskId: string } }
+    {
+      cancelled?: boolean;
+      current?: { planTaskId: string; agentId: string; alias: string; sessionTaskId: string };
+    }
   >();
 
   constructor(
@@ -235,6 +239,16 @@ export class Orchestration {
       );
   }
 
+  onProgress?: (sessionId: string, task: SessionTask) => void;
+  liveTask(sessionId: string, task: SessionTask): SessionTask {
+    const active = this.active.get(`${sessionId}:${task.agentId}`)?.task;
+    if (task.status !== 'running' || active?.id !== task.id || active.startedAt !== task.startedAt)
+      return task;
+    return { ...task, partialResult: active.partialResult, responseParts: active.responseParts };
+  }
+
+  onIdle?: (sessionId: string, agentId: string) => void;
+
   async *handlePrompt(
     sessionId: string,
     agentAlias: string,
@@ -250,20 +264,25 @@ export class Orchestration {
     agentId: string,
     text: string,
     attachments?: AttachmentRef[],
+    draftIds?: string[],
+    expectedAccountId?: string,
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
+    if (expectedAccountId && expectedAccountId !== agent.accountId)
+      throw new Error('Recipient account changed. Review the recipient before sending.');
     const task: SessionTask = {
       id: randomUUID(),
       agentId,
       agentAlias: agent.alias,
       description: text,
       attachments,
+      recipientAccountId: agent.accountId,
       status: 'queued',
       startedAt: new Date().toISOString(),
       partialResult: '',
     };
-    await this.sessions.enqueue(sessionId, task);
+    await this.sessions.enqueue(sessionId, task, draftIds);
     return task;
   }
 
@@ -285,6 +304,8 @@ export class Orchestration {
       try {
         const agent = await this.agents.get(agentId);
         if (!agent) throw new Error('Queued agent no longer exists');
+        if (task.recipientAccountId && agent.accountId !== task.recipientAccountId)
+          throw new Error('Recipient account changed. Review and resubmit the prompt.');
         yield* this.runTurn(
           sessionId,
           agent,
@@ -732,13 +753,18 @@ export class Orchestration {
       return { status: 'failed', resultSummary: message };
     }
     if (task.status === 'dispatching') {
+      const status = [...this.planExecutions.values()].some(
+        (owner) => owner.cancelled && owner.current?.sessionTaskId === sessionTaskId,
+      )
+        ? 'cancelled'
+        : 'failed';
       await this.sessions.finishTask(sessionId, {
         ...task,
-        status: 'failed',
+        status,
         error: message,
         finishedAt: new Date().toISOString(),
       });
-      return { status: 'failed', resultSummary: message };
+      return { status, resultSummary: message };
     }
     if (task.status === 'cancelled' || task.status === 'interrupted')
       return { status: task.status, resultSummary: task.error ?? message };
@@ -753,7 +779,11 @@ export class Orchestration {
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${planId}`;
     if (this.planExecutions.has(key)) throw new Error('This plan is already executing');
-    this.planExecutions.set(key, {});
+    const owner: {
+      cancelled?: boolean;
+      current?: { planTaskId: string; agentId: string; alias: string; sessionTaskId: string };
+    } = {};
+    this.planExecutions.set(key, owner);
     try {
       const session0 = await this.sessions.get(sessionId);
       if (!session0) throw new Error('Plan session no longer exists');
@@ -817,14 +847,12 @@ export class Orchestration {
         const sessionTaskId = randomUUID();
         const prompt = buildPlanTaskPrompt(next, plan);
         await this.sessions.recordPlanTaskDispatch(sessionId, planId, next.id, sessionTaskId);
-        this.planExecutions.set(key, {
-          current: {
-            planTaskId: next.id,
-            agentId: assignee.id,
-            alias: assignee.alias,
-            sessionTaskId,
-          },
-        });
+        owner.current = {
+          planTaskId: next.id,
+          agentId: assignee.id,
+          alias: assignee.alias,
+          sessionTaskId,
+        };
 
         let parts: ResponsePart[] = [];
         let markedRunning = false;
@@ -902,7 +930,9 @@ export class Orchestration {
   // active" for that agent; the loop itself commits the final 'cancelled' status.
   async cancelPlanExecution(sessionId: string, planId: string): Promise<void> {
     await this.sessions.requestCancelPlanExecution(sessionId, planId);
-    const current = this.planExecutions.get(`${sessionId}:${planId}`)?.current;
+    const owner = this.planExecutions.get(`${sessionId}:${planId}`);
+    if (owner) owner.cancelled = true;
+    const current = owner?.current;
     if (!current) return;
     if (this.activeTaskId(sessionId, current.agentId) === current.sessionTaskId) {
       await this.cancel(sessionId, current.alias).catch(() => {});
@@ -1082,6 +1112,14 @@ export class Orchestration {
       throw new Error(
         `Cannot start a task for @${agent.alias} while its context is being compacted`,
       );
+    // No await between the ownership check and registering the cancellable task.
+    if (
+      existingTask &&
+      [...this.planExecutions.values()].some(
+        (owner) => owner.cancelled && owner.current?.sessionTaskId === existingTask.id,
+      )
+    )
+      throw new Error('Plan cancelled before dispatch');
     const controller = new AbortController();
     const previousAttempts =
       existingTask?.status === 'dispatching'
@@ -1108,6 +1146,7 @@ export class Orchestration {
       delegatedBy: existingTask?.delegatedBy ?? delegatedBy,
       description: text,
       attachments: existingTask?.attachments,
+      recipientAccountId: existingTask?.recipientAccountId,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1123,7 +1162,16 @@ export class Orchestration {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let admission: DelegationAdmission | undefined;
     let reserved = false;
-    let fullText = '';
+    let checkpointError: Error | undefined;
+    const buffer = new ResponseBuffer(
+      task,
+      (snapshot) => this.sessions.saveTask(sessionId, snapshot),
+      (current) => this.onProgress?.(sessionId, current),
+      (error) => {
+        checkpointError = error instanceof Error ? error : new Error(String(error));
+        controller.abort(checkpointError);
+      },
+    );
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
@@ -1148,9 +1196,7 @@ export class Orchestration {
         task.delegationGrantId = admission.grantId;
       }
       controller.signal.throwIfAborted();
-      await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching');
-      reserved = true;
-      await this.sessions.appendHistory(sessionId, {
+      await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching', {
         agentId: agent.id,
         agentAlias: agent.alias,
         role: 'user',
@@ -1160,7 +1206,7 @@ export class Orchestration {
         taskId: task.id,
         attachments: task.attachments,
       });
-      await this.sessions.saveTask(sessionId, task);
+      reserved = true;
       await this.agents.validateBinding(agent);
       if (this.hooks.prepare) {
         const prepared = await untilAborted(
@@ -1242,6 +1288,7 @@ export class Orchestration {
       const resolvedAttachments = await resolvePromptAttachments(adapter, task.attachments);
       const attachments = resolvedAttachments.attachments;
       cleanupAttachments = resolvedAttachments.cleanup;
+      controller.signal.throwIfAborted();
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(existingThreadRef, text, {
           ...agent,
@@ -1279,12 +1326,7 @@ export class Orchestration {
           const next = await untilAborted(iterator.next(), controller.signal);
           if (next.done) break;
           const event = next.value;
-          if (['delta', 'message', 'activity', 'activityOutput'].includes(event.type)) {
-            task.responseParts = applyResponseEvent(task.responseParts ?? [], event);
-            fullText = responseText(task.responseParts);
-            task.partialResult = fullText;
-            await this.sessions.saveTask(sessionId, task);
-          }
+          await buffer.push(event);
           if (event.type === 'error') {
             failed = true;
             cancelled = event.cancelled ?? false;
@@ -1307,6 +1349,11 @@ export class Orchestration {
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
+      await buffer.close();
+      if (checkpointError) {
+        task.status = 'failed';
+        task.error = checkpointError.message;
+      }
       await cleanupAttachments().catch(() => {});
       parent?.controller.signal.removeEventListener('abort', abortFromParent);
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
@@ -1323,14 +1370,15 @@ export class Orchestration {
         if (task.status !== 'completed') void active.stop?.().catch(() => {});
         this.repositoryWriters.delete(task.id);
       }
-      task.partialResult = fullText;
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
       try {
         if (reserved) await this.sessions.finishTask(sessionId, task);
+        if (checkpointError) throw checkpointError;
       } finally {
         admission?.release();
         this.active.delete(key);
+        this.onIdle?.(sessionId, agent.id);
       }
     }
   }

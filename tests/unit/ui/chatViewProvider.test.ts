@@ -2214,3 +2214,318 @@ test('attachFiles reads the picked file directly off disk and stores it as a dra
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a mention cannot silently drop another agent’s draft', async () => {
+  const { dir, agents, sessions, host, clipboardReplies } = await setup(
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    await host.handleMessage({
+      type: 'addAttachment',
+      requestId: 'req-1',
+      sessionId: 'default',
+      agentId: 'coder',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 5,
+      dataBase64: Buffer.from('hello').toString('base64'),
+    });
+    const added = clipboardReplies.find((m) => m.type === 'attachmentAdded');
+    assert.ok(added && added.type === 'attachmentAdded');
+
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      accountId: 'account',
+      provider: 'codex',
+    });
+    await sessions.setQueuePaused('default', 'reviewer', true);
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          type: 'submitPrompt',
+          requestId: 'review',
+          sessionId: 'default',
+          agentAlias: 'coder',
+          agentId: 'reviewer',
+          text: '@reviewer read this',
+          attachmentIds: [added.attachment.id],
+        }),
+      /attachment/i,
+    );
+    assert.equal((await sessions.get('default'))?.draftAttachments?.coder.length, 1);
+    assert.ok(!clipboardReplies.some((m) => m.type === 'promptAccepted'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+for (const mode of ['run', 'plan'] as const)
+  test('follow-up drains after ' + mode, async () => {
+    const { dir, sessions, host, adapter } = await setup(false);
+    try {
+      await sessions.create('default');
+      const q = { type: 'queueAction', sessionId: 'default', agentId: 'coder' } as const;
+      if (mode === 'run') {
+        await sessions.setQueuePaused('default', 'coder', true);
+        await host.submitPrompt('coder', 'one');
+        await host.submitPrompt('coder', 'two');
+      } else await seedExecutablePlan(sessions, 'default');
+      adapter.streamResponse = async function* () {
+        if (adapter.calls.length === 1) {
+          if (mode === 'run') await host.handleMessage({ ...q, action: 'resume' });
+          else
+            await host.handleMessage({
+              type: 'submitPrompt',
+              agentAlias: 'coder',
+              text: 'two',
+              requestId: '2',
+            });
+        }
+        yield { type: 'done' };
+      };
+      if (mode === 'run')
+        await host.handleMessage({
+          ...q,
+          action: 'run',
+          ids: [(await sessions.get('default'))!.tasks![0].id],
+        });
+      else
+        await host.handleMessage({
+          type: 'startPlanExecution',
+          sessionId: 'default',
+          planId: 'plan-1',
+        });
+      for (
+        let i = 0;
+        i < 100 && (await sessions.get('default'))?.tasks?.[1]?.status !== 'completed';
+        i++
+      )
+        await new Promise((r) => setTimeout(r, 5));
+      assert.equal((await sessions.get('default'))?.tasks?.[1]?.status, 'completed');
+      assert.equal(adapter.calls.length, 2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+test('retry replaces a partial answer and retains a single user prompt', async () => {
+  const { dir, sessions, host, adapter, states } = await setup(false);
+  try {
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'half' };
+      yield { type: 'error', message: 'interrupted' };
+    };
+    await host.submitPrompt('coder', 'hello');
+    const id = (await sessions.get('default'))!.tasks![0].id;
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'complete answer' };
+      yield { type: 'done' };
+    };
+    await host.handleMessage({ type: 'retryTask', sessionId: 'default', taskId: id });
+    await host.handleMessage({
+      type: 'queueAction',
+      action: 'run',
+      sessionId: 'default',
+      agentId: 'coder',
+      ids: [id],
+    });
+    const s = states.at(-1)!;
+    assert.deepEqual(
+      s.history.map((h) => h.content),
+      ['hello', 'complete answer'],
+    );
+    assert.equal(s.tasks?.[0].previousAttempts?.[0]?.partialResult, 'half');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('100 streamed chunks keep checkpoint writes and chat payloads bounded', async () => {
+  const { dir, sessions, adapter, states, host, clipboardReplies } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'x'.repeat(1024 * 1024),
+      timestamp: new Date().toISOString(),
+    });
+    let writes = 0;
+    const store = sessions['storage'];
+    const write = store.write.bind(store);
+    store.write = async (key, value) => {
+      writes++;
+      await write(key, value);
+    };
+    adapter.streamResponse = async function* () {
+      for (let i = 0; i < 100; i++) yield { type: 'delta', text: '1234567890' };
+      yield { type: 'done' };
+    };
+    const start = performance.now();
+    await host.submitPrompt('coder', 'hello');
+    const elapsed = Math.round(performance.now() - start);
+    const bytes = [...states, ...clipboardReplies].reduce(
+      (a, s) => a + Buffer.byteLength(JSON.stringify(s)),
+      0,
+    );
+    assert.equal(states.at(-1)?.tasks?.[0]?.partialResult, '1234567890'.repeat(100));
+    if (process.env.ORPHEUS_BENCHMARK) console.log({ elapsed, writes, bytes });
+    assert.ok(writes <= 15, 'Too many writes: ' + writes);
+    assert.ok(bytes < 5 * 1024 * 1024, 'Payload too large: ' + bytes);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('discussion keeps user guidance and shares only the edited quote with the selected account', async () => {
+  const { dir, sessions, host, agents, accounts } = await setup(false);
+  try {
+    await accounts.create({
+      id: 'other',
+      provider: 'codex',
+      label: 'Second account',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      accountId: 'other',
+      provider: 'codex',
+    });
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'reviewer', true);
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'private notes and suggestion',
+      timestamp: new Date().toISOString(),
+    });
+    const message = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'reviewer',
+      agentAlias: 'reviewer',
+      text: '@coder prefers 1. Check 2.',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        accountId: 'other',
+        quote: 'suggestion',
+      },
+    } as const;
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, accountId: 'account' },
+        }),
+      /recipient/,
+    );
+    await host.handleMessage(message);
+    const tasks = (await sessions.get('default'))!.tasks!;
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].agentId, 'reviewer');
+    assert.equal(tasks[0].recipientAccountId, 'other');
+    assert.match(tasks[0].description, /@coder prefers 1. Check 2./);
+    assert.match(tasks[0].description, /> suggestion/);
+    assert.doesNotMatch(tasks[0].description, /private notes/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Claude to Codex and back requires separate user submissions and preserves target threads', async () => {
+  const connections: string[] = [];
+  const claude = {
+    isConnected: () => false,
+    ensureConnected: async (id: string) => {
+      connections.push(id);
+    },
+  };
+  const { dir, sessions, host, agents, accounts, adapter } = await setup(
+    false,
+    undefined,
+    undefined,
+    claude,
+    () => true,
+  );
+  try {
+    await accounts.create({
+      id: 'anthropic',
+      provider: 'claude',
+      label: 'Claude account',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'claude',
+      alias: 'claude',
+      provider: 'claude',
+      accountId: 'anthropic',
+    });
+    await sessions.create('default');
+    for (const agent of ['claude', 'coder']) {
+      await sessions.setQueuePaused('default', agent, true);
+      await sessions.setThreadRef('default', agent, 'thread-' + agent);
+    }
+    await sessions.appendHistory('default', {
+      agentId: 'claude',
+      role: 'assistant',
+      content: 'Use A or B',
+      timestamp: new Date().toISOString(),
+    });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      text: 'Verify option B',
+      discussion: {
+        sourceId: 'claude',
+        sourceAlias: 'claude',
+        accountId: 'account',
+        quote: 'Use A or B',
+      },
+    });
+    assert.equal((await sessions.get('default'))?.tasks?.length, 1);
+    assert.deepEqual(connections, []);
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'Check B with a benchmark',
+      timestamp: new Date().toISOString(),
+    });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'claude',
+      agentAlias: 'claude',
+      text: 'I agree on A. Reconsider B.',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        accountId: 'anthropic',
+        quote: 'Check B with a benchmark',
+      },
+    });
+    const session = await sessions.get('default');
+    assert.deepEqual(
+      session?.tasks?.map((t) => t.recipientAccountId),
+      ['account', 'anthropic'],
+    );
+    assert.deepEqual(session?.providerThreadRefs, {
+      claude: 'thread-claude',
+      coder: 'thread-coder',
+    });
+    assert.deepEqual(connections, ['anthropic']);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
