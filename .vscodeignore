@@ -22,3 +22,7 @@ node_modules/**
 !node_modules/@github/copilot-*/**
 AGENTS.md
 CLAUDE.md
+
+**/*.patch
+**/*.diff
+**/*.vsix
