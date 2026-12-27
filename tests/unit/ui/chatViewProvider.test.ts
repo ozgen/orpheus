@@ -741,15 +741,19 @@ test('T042 Account layer: a cross-account delegation approval names both account
       'Share this diff',
       'default',
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const approval = states.at(-1)?.pendingApprovals.find((a) => a.agentAlias === 'reviewer');
-    assert.match(approval?.summary ?? '', /Cross-account delegation/);
-    assert.match(approval?.summary ?? '', /Account/);
-    assert.match(approval?.summary ?? '', /Secondary Account/);
-    assert.match(approval?.summary ?? '', /Share this diff/);
+    const reviewerApproval = () =>
+      states.at(-1)?.pendingApprovals.find((a) => a.agentAlias === 'reviewer');
+    for (let i = 0; i < 500 && !reviewerApproval(); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const approval = reviewerApproval();
+    assert.ok(approval, 'the reviewer approval did not appear');
+    assert.match(approval.summary, /Cross-account delegation/);
+    assert.match(approval.summary, /Account/);
+    assert.match(approval.summary, /Secondary Account/);
+    assert.match(approval.summary, /Share this diff/);
     await host.handleMessage({
       type: 'resolveApproval',
-      requestId: approval!.requestId,
+      requestId: approval.requestId,
       decision: 'deny',
     });
     assert.equal(await pending, false);
