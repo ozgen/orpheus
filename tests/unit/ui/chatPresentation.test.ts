@@ -836,3 +836,38 @@ test('return action previews only final text, uses the original account and wait
     globalThis.document = previous;
   }
 });
+
+test('a late send acknowledgement preserves edits to either part of a discussion', () => {
+  const previous = globalThis.document;
+  try {
+    for (const edited of ['prompt', 'discussion-quote']) {
+      const ui = mountPresentation();
+      globalThis.document = ui.doc as unknown as Document;
+      ui.state(delegatedState());
+      const element = ui.doc.getElementById;
+      descendants(element('history'), (node) => node.className.includes('ask-agent'))
+        .at(-1)!
+        .dispatch('click');
+      const prompt = element('prompt');
+      const quote = element('discussion-quote');
+      prompt.value = 'Check this choice';
+      quote.value = 'First version';
+      element('send').dispatch('click');
+      const first = ui.messages.at(-1)!;
+      assert.equal(first.type, 'submitPrompt');
+      element(edited).value = 'New draft';
+      ui.deliver({ type: 'promptAccepted', requestId: first.requestId });
+      assert.equal(element('discussion').hidden, false);
+      assert.equal(prompt.value, edited === 'prompt' ? 'New draft' : 'Check this choice');
+      assert.equal(quote.value, edited === 'discussion-quote' ? 'New draft' : 'First version');
+      element('send').dispatch('click');
+      const second = ui.messages.at(-1)!;
+      assert.notEqual(second.requestId, first.requestId);
+      assert.equal((second.discussion as { quote: string }).quote, quote.value);
+      assert.equal(second.text, prompt.value);
+      assert.equal(second.agentId, first.agentId);
+    }
+  } finally {
+    globalThis.document = previous;
+  }
+});

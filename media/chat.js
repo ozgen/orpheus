@@ -51,6 +51,7 @@
   }
   resizePrompt();
   let pendingPrompt;
+  let submissionNumber = 0;
   let submitModeChosen = false;
   byId('submit-mode').addEventListener('change', () => {
     submitModeChosen = true;
@@ -1733,13 +1734,14 @@
       vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text });
       return;
     }
-    const requestId = 'prompt-' + Date.now();
+    const requestId = 'prompt-' + Date.now() + '-' + ++submissionNumber;
     pendingPrompt = {
       requestId,
       text: promptEl.value,
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
       discussion,
+      quote: discussion ? byId('discussion-quote').value : undefined,
     };
     vscode.postMessage({
       type: 'submitPrompt',
@@ -1755,7 +1757,7 @@
               sourceTaskId: discussion.sourceTaskId,
               sourceTimestamp: discussion.sourceTimestamp,
               accountId: discussion.accountId,
-              quote: byId('discussion-quote').value,
+              quote: pendingPrompt.quote,
             },
           }
         : {}),
@@ -2331,10 +2333,13 @@
         if (
           currentState.sessionId === pendingPrompt.sessionId &&
           agentSelect.value === pendingPrompt.agent &&
-          promptEl.value === pendingPrompt.text
-        )
+          promptEl.value === pendingPrompt.text &&
+          pendingPrompt.discussion === discussion &&
+          (!discussion || byId('discussion-quote').value === pendingPrompt.quote)
+        ) {
           promptEl.value = '';
-        if (pendingPrompt.discussion && pendingPrompt.discussion === discussion) clearDiscussion();
+          if (discussion) clearDiscussion();
+        }
         pendingPrompt = undefined;
         save();
         resizePrompt();
