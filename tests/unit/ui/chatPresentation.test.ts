@@ -674,3 +674,34 @@ test('Gemini capacity progress renders before response text and settles without 
     globalThis.document = previous;
   }
 });
+
+test('stream updates preserve the text segment, progress and stop button', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.history = s.history.slice(0, 1);
+    s.tasks = s.tasks!.slice(0, 1);
+    s.busy = true;
+    const t = s.tasks[0];
+    t.status = 'running';
+    const hist = ui.doc.getElementById('history'),
+      nodes = (cls: string) => descendants(hist, (n) => n.className === cls)[0];
+    const replies = new Set(),
+      progress = new Set(),
+      stop = new Set();
+    for (let i = 1; i <= 30; i++) {
+      t.responseParts = [{ id: 'one', type: 'text', text: 'word '.repeat(i) }];
+      ui.state(s);
+      replies.add(nodes('markdown message-segment'));
+      progress.add(nodes('execution-progress'));
+      stop.add(nodes('execution-progress').children.at(-1));
+    }
+    assert.equal(replies.size, 1);
+    assert.equal(progress.size, 1);
+    assert.equal(stop.size, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});

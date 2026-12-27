@@ -2343,3 +2343,40 @@ test('retry replaces a partial answer and retains a single user prompt', async (
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('100 streamed chunks keep checkpoint writes and chat payloads bounded', async () => {
+  const { dir, sessions, adapter, states, host, clipboardReplies } = await setup(false);
+  try {
+    await sessions.create('default');
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'x'.repeat(1024 * 1024),
+      timestamp: new Date().toISOString(),
+    });
+    let writes = 0;
+    const store = sessions['storage'];
+    const write = store.write.bind(store);
+    store.write = async (key, value) => {
+      writes++;
+      await write(key, value);
+    };
+    adapter.streamResponse = async function* () {
+      for (let i = 0; i < 100; i++) yield { type: 'delta', text: '1234567890' };
+      yield { type: 'done' };
+    };
+    const start = performance.now();
+    await host.submitPrompt('coder', 'hello');
+    const elapsed = Math.round(performance.now() - start);
+    const bytes = [...states, ...clipboardReplies].reduce(
+      (a, s) => a + Buffer.byteLength(JSON.stringify(s)),
+      0,
+    );
+    assert.equal(states.at(-1)?.tasks?.[0]?.partialResult, '1234567890'.repeat(100));
+    if (process.env.ORPHEUS_BENCHMARK) console.log({ elapsed, writes, bytes });
+    assert.ok(writes <= 15, 'Too many writes: ' + writes);
+    assert.ok(bytes < 5 * 1024 * 1024, 'Payload too large: ' + bytes);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
