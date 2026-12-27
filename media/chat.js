@@ -91,13 +91,16 @@
         (!currentState.activeAgentId || currentState.activeAgentId === agent?.id))
     );
   }
+  // Only the Codex adapter can target a specific running turn for steering.
+  function supportsSteering(agent) {
+    return agent?.provider === 'codex';
+  }
   let executionControlsSignature;
   function renderExecutionControls() {
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported =
-      !selectedSkills.length && !discussion && agent?.provider !== 'antigravity';
+    const steeringSupported = !selectedSkills.length && !discussion && supportsSteering(agent);
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
@@ -1725,9 +1728,9 @@
       mode = 'queue';
     }
     if (selectedSkills.length) mode = 'queue';
-    if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
+    if (mode === 'steer' && !supportsSteering(intendedAgent)) {
       byId('error').textContent =
-        'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
+        agentLabel(intendedAgent) + ' steering is not verified. Queue a follow-up instead.';
       byId('error').hidden = false;
       return;
     }
@@ -2104,7 +2107,7 @@
           !execution?.canSteer ||
           !taskId ||
           !turnId;
-        steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
+        steer.hidden = !isWorking(agent.alias) || !supportsSteering(agent);
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
         steerLabel.textContent = 'Steer now';
@@ -2373,7 +2376,7 @@
     ) {
       event.preventDefault();
       const selectedAgent = currentState.agents.find((agent) => agent.alias === agentSelect.value);
-      const mode = selectedAgent?.provider === 'antigravity' ? 'queue' : byId('submit-mode').value;
+      const mode = !supportsSteering(selectedAgent) ? 'queue' : byId('submit-mode').value;
       submitComposer(
         isWorking(agentSelect.value) ? (mode === 'queue' ? 'steer' : 'queue') : 'queue',
       );
