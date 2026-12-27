@@ -686,6 +686,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }));
     const workspaceFree =
       session?.workspacePath === null || (!session?.workspacePath && folders.length === 0);
+    // An unset path defaults to the sole folder on Send. Explicit null stays workspace-free.
+    const previewPath =
+      session?.workspacePath === undefined && folders.length === 1
+        ? (findGitRoot(folders[0].fsPath, existsSync) ?? folders[0].fsPath)
+        : session?.workspacePath;
     const contextUsage = session
       ? Object.fromEntries(
           agents.flatMap((a) => {
@@ -814,9 +819,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       pendingApprovals: this.approvalRegistry.list(),
       view: this.renderView,
       sessions: this.renderView === 'history' ? await this.buildSessionSummaries() : undefined,
-      workspaceLabel: describeWorkspace(session?.workspacePath, folders),
-      workspaceFree:
-        session?.workspacePath === null || (!session?.workspacePath && folders.length === 0),
+      workspaceLabel:
+        previewPath === undefined && folders.length > 1
+          ? 'Choose a workspace before sending'
+          : describeWorkspace(previewPath, folders),
+      workspaceFree,
       draftAttachments: this.toWebviewAttachments(session?.draftAttachments),
     };
   }

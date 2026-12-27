@@ -288,6 +288,32 @@ test('selecting a configured Claude agent automatically revalidates native authe
   }
 });
 
+test('a new chat previews the actual workspace before Send and respects general conversation', async () => {
+  const { dir, repo, api, host, provider, states, sessions } = await setup();
+  try {
+    await provider.newChat();
+    const id = states.at(-1)!.sessionId;
+    assert.ok(id);
+    assert.equal(states.at(-1)?.workspaceLabel, 'Repo');
+    assert.equal(states.at(-1)?.workspaceFree, false);
+    assert.equal((await sessions.get(id))?.workspacePath, undefined);
+
+    api.workspace.workspaceFolders = [{ uri: { fsPath: join(repo, 'src') }, name: 'Source' }];
+    await provider.refresh();
+    assert.equal(states.at(-1)?.workspaceLabel, repo);
+    api.workspace.workspaceFolders.push({ uri: { fsPath: dir }, name: 'Other' });
+    await provider.refresh();
+    assert.match(states.at(-1)?.workspaceLabel ?? '', /Choose a workspace/);
+
+    await host.selectWorkspace();
+    assert.equal(states.at(-1)?.workspaceFree, true);
+    assert.match(states.at(-1)?.workspaceLabel ?? '', /No workspace/);
+    assert.equal(await provider.prepareWorkspace(id), undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('host persists the auto-selected repository and submitted message before a failed connection', async () => {
   const { dir, host, sessions, states, repo } = await setup();
   try {

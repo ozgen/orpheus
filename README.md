@@ -23,6 +23,8 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 ## Discuss a reply with another agent
 
+Check the workspace above the chat before sending. With one folder open, Orpheus selects its Git root or the folder itself. To keep the conversation independent of that project, select **Change → General conversation** before the first prompt.
+
 Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread and context usage in each conversation, even when aliases share an account. Switching back resumes that agent’s thread. The chat view shows messages from multiple agents, and their workspace permissions may allow access to the same files.
 
 1. Ask one agent for a proposal. On its completed reply, choose **Ask another agent**.
@@ -82,7 +84,7 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 ## Install and run (development preview)
 
-The global ownership activation gate has been removed. Multi-window persistence, recovery, authorization revocation and repository-write coordination remain unresolved; current verification uses one development host. See [DEVELOPMENT.md](DEVELOPMENT.md) for restored F5 behavior and known risks. Provider-specific restrictions below remain in force.
+Only one extension host can use the same Orpheus storage directory at a time. If another window owns it, close that window and choose **Retry**. See [DEVELOPMENT.md](DEVELOPMENT.md) for verification limits. Provider-specific restrictions below remain in force.
 
 Not yet published to the Marketplace; run from source. Requires VS Code **1.106+**. Use **Node 24** for development (the approved baseline).
 
