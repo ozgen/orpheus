@@ -1374,6 +1374,7 @@ export class Orchestration {
       if (task.status === 'running') task.status = 'cancelled';
       try {
         if (reserved) await this.sessions.finishTask(sessionId, task);
+        if (checkpointError) throw checkpointError;
       } finally {
         admission?.release();
         this.active.delete(key);

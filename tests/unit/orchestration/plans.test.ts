@@ -679,3 +679,21 @@ test('cancel during provider availability check prevents dispatch', async () => 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a queued prompt cannot follow an agent to a different account', async () => {
+  const { dir, agents, sessions, accounts } = await setup();
+  try {
+    const { orchestration, adapter } = orchestrationWithAdapter(agents, sessions);
+    const queued = await orchestration.enqueue('session-1', 'agent-1', 'private draft');
+    await accounts.create({ id: 'new', label: 'New', provider: 'codex', credentialHandle: {} });
+    await agents.update({ ...(await agents.get('agent-1'))!, accountId: 'new' });
+    await assert.rejects(
+      orchestration.drainQueue('session-1', 'agent-1').next(),
+      /account changed/,
+    );
+    assert.equal(adapter.calls.length, 0);
+    assert.equal((await sessions.getTask('session-1', queued.id))?.status, 'failed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

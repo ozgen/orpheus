@@ -86,12 +86,13 @@
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported = agent?.provider !== 'antigravity';
+    const steeringSupported = !discussion && agent?.provider !== 'antigravity';
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
       agent?.provider,
       agentAvailable(agent),
+      steeringSupported,
       working,
       execution,
       preferred,
@@ -1036,7 +1037,7 @@
       row = { node, label, body };
       rowCache.set(key, row);
     }
-    row.label.textContent = author;
+    if (row.label.textContent !== author) row.label.textContent = author;
     return row;
   }
   let discussion;
@@ -1045,6 +1046,7 @@
     byId('discussion').hidden = true;
     byId('discussion-quote').value = '';
     promptEl.placeholder = 'Ask your agent anything…';
+    renderExecutionControls();
   }
   function showDiscussion() {
     if (!discussion) return;

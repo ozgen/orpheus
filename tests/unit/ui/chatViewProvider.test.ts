@@ -2438,3 +2438,94 @@ test('discussion keeps user guidance and shares only the edited quote with the s
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Claude to Codex and back requires separate user submissions and preserves target threads', async () => {
+  const connections: string[] = [];
+  const claude = {
+    isConnected: () => false,
+    ensureConnected: async (id: string) => {
+      connections.push(id);
+    },
+  };
+  const { dir, sessions, host, agents, accounts, adapter } = await setup(
+    false,
+    undefined,
+    undefined,
+    claude,
+    () => true,
+  );
+  try {
+    await accounts.create({
+      id: 'anthropic',
+      provider: 'claude',
+      label: 'Claude account',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'claude',
+      alias: 'claude',
+      provider: 'claude',
+      accountId: 'anthropic',
+    });
+    await sessions.create('default');
+    for (const agent of ['claude', 'coder']) {
+      await sessions.setQueuePaused('default', agent, true);
+      await sessions.setThreadRef('default', agent, 'thread-' + agent);
+    }
+    await sessions.appendHistory('default', {
+      agentId: 'claude',
+      role: 'assistant',
+      content: 'Use A or B',
+      timestamp: new Date().toISOString(),
+    });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      text: 'Verify option B',
+      discussion: {
+        sourceId: 'claude',
+        sourceAlias: 'claude',
+        accountId: 'account',
+        quote: 'Use A or B',
+      },
+    });
+    assert.equal((await sessions.get('default'))?.tasks?.length, 1);
+    assert.deepEqual(connections, []);
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'Check B with a benchmark',
+      timestamp: new Date().toISOString(),
+    });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'claude',
+      agentAlias: 'claude',
+      text: 'I agree on A. Reconsider B.',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        accountId: 'anthropic',
+        quote: 'Check B with a benchmark',
+      },
+    });
+    const session = await sessions.get('default');
+    assert.deepEqual(
+      session?.tasks?.map((t) => t.recipientAccountId),
+      ['account', 'anthropic'],
+    );
+    assert.deepEqual(session?.providerThreadRefs, {
+      claude: 'thread-claude',
+      coder: 'thread-coder',
+    });
+    assert.deepEqual(connections, ['anthropic']);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
