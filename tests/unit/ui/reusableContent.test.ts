@@ -1175,3 +1175,67 @@ test('restored skill choices belong to their original draft session and can be r
     globalThis.document = previous;
   }
 });
+
+test('chat distinguishes attached skills from plain tokens and opens the Claude tool input for review', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state: ChatRenderState = {
+      sessionId: 'session',
+      accounts: [],
+      view: 'chat',
+      claudeAvailable: true,
+      agents: [{ id: 'a', alias: 'cla', provider: 'claude', accountId: 'account' }],
+      history: [
+        {
+          taskId: 'task',
+          agentId: 'a',
+          role: 'user',
+          content: '$document-it record',
+          timestamp: 'time',
+        },
+      ],
+      tasks: [
+        {
+          id: 'task',
+          agentId: 'a',
+          description: '$document-it record',
+          startedAt: 'time',
+          status: 'running',
+          partialResult: '',
+        },
+      ],
+      pendingApprovals: [],
+    };
+    ui.send({ type: 'state', state });
+    const history = ui.doc.getElementById('history');
+    assert.doesNotMatch(history.textContent, /Attached/);
+    state.tasks![0].skills = [{ name: 'document-it', instructions: 'private body' }];
+    state.pendingApprovals = [
+      {
+        requestId: 'approval',
+        accountId: 'account',
+        sessionId: 'session',
+        agentId: 'a',
+        taskId: 'task',
+        method: 'claude/can_use_tool',
+        summary: 'Write',
+        context: { input: { file_path: 'decision.md', content: '<script>example</script>' } },
+      },
+    ];
+    ui.send({ type: 'state', state });
+    assert.match(history.textContent, /You · Attached to @cla · \$document-it/);
+    assert.doesNotMatch(history.textContent, /private body/);
+    const card = descendants(history, (node) => node.className === 'approval')[0];
+    assert.match(card.textContent, /Write/);
+    assert.match(card.textContent, /decision.md/);
+    assert.match(card.textContent, /<script>example<\/script>/);
+    assert.ok(
+      descendants(card, (node) => node.open === true && node.textContent.includes('Tool input'))
+        .length,
+    );
+  } finally {
+    globalThis.document = previous;
+  }
+});

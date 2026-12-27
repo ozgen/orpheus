@@ -1414,7 +1414,10 @@
         entry.role === 'user'
           ? entry.steered || entry.queuedTaskId
             ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
-            : 'You'
+            : task?.skills?.length
+              ? `You · Attached to @${entry.agentAlias || task.agentAlias || agent?.alias || 'Agent'} · ` +
+                task.skills.map((skill) => '$' + skill.name).join(', ')
+              : 'You'
           : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
       row.node.dataset.key = key;

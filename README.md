@@ -40,7 +40,7 @@ After a restart, check **Needs attention** in the agent’s queue. **Retry** put
 
 ## Use a personal skill with any agent
 
-Type `$` in the composer, filter by name, and choose a skill with the arrow keys and **Tab** or **Enter**. You can also click a match. For example, choose `@rev`, select `$review-it`, and type “Check this change for regressions.” Expand **Review instructions** to inspect the text or use **×** to remove it. Only a picker selection attaches instructions. Pasting a dollar-prefixed word alone leaves it as ordinary text in Orpheus.
+Type `$` in the composer, filter by name, and choose a skill with the arrow keys and **Tab** or **Enter**. You can also click a match. For example, choose `@rev`, select `$review-it`, and type “Check this change for regressions.” Expand **Review instructions** to inspect the text or use **×** to remove it. The message header shows the selected skill names and recipient after submission. This records what was attached to the task. The model may still interpret the instructions differently or encounter a permission denial. Only a picker selection attaches instructions. Pasting a dollar-prefixed word alone leaves it as ordinary text in Orpheus.
 
 Orpheus discovers personal `SKILL.md` files one directory below `$CODEX_HOME/skills` (default `~/.codex/skills`) and `~/.agents/skills`. Linked skill folders work. The Codex folder wins for duplicate names. Each file needs a Markdown body and a front matter `name`. Hidden folders and files over 128 KiB are skipped.
 
