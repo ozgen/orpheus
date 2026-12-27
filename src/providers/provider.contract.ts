@@ -94,11 +94,12 @@ export interface ExecutionActivity {
   durationMs?: number;
 }
 
-export type ResponsePart = { type: 'text'; id: string; text: string } | ExecutionActivity;
+export type ResponsePart =
+  { type: 'text'; id: string; text: string; finalAnswer?: boolean } | ExecutionActivity;
 
 export type StreamEvent =
   | { type: 'delta'; text: string; itemId?: string }
-  | { type: 'message'; text: string; itemId: string }
+  | { type: 'message'; text: string; itemId: string; finalAnswer?: boolean }
   | { type: 'activity'; activity: ExecutionActivity }
   | { type: 'activityOutput'; itemId: string; text: string }
   | { type: 'done' }

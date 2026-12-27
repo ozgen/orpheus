@@ -63,6 +63,7 @@ export interface CollaborationPlan {
   objective: string;
   proposedByAgentId: string;
   proposedByAlias?: string;
+  approvedAccounts?: Record<string, string>; // agent id to account at approval
   status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   tasks: PlanTask[];
   createdAt: string;
@@ -115,6 +116,8 @@ export interface TaskAttempt {
 
 export interface SessionTask {
   recipientAccountId?: string;
+  reviewFor?: { agentId: string; accountId: string; threadRef: string };
+  returnThreadRef?: string;
   delegationGrantId?: string;
   agentAlias?: string;
   responseParts?: ResponsePart[];

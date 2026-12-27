@@ -273,6 +273,8 @@ export class SessionStore {
         task.steering
       )
         throw new Error('Prompt or active task is no longer eligible for steering');
+      if (task.reviewFor || task.returnThreadRef)
+        throw new Error('A discussion needs a separate turn. Leave this prompt queued.');
       if (task.attachments?.length)
         throw new Error('Attachments cannot be sent while steering. Leave this prompt queued.');
       task.steering = { state: 'pending', taskId, turnId };
@@ -363,6 +365,7 @@ export class SessionStore {
         if (action === 'edit') {
           if (task.status !== 'queued' || !text?.trim())
             throw new Error('Only pending prompts can be edited');
+          if (text !== task.description) delete task.reviewFor;
           task.description = text;
           if (attachments !== undefined) task.attachments = attachments;
         }
@@ -488,10 +491,7 @@ export class SessionStore {
     await this.mutate(sessionId, (session) => {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
-      const hasProgress = Object.values(plan.execution?.taskRuns ?? {}).some(
-        (run) => run.status !== 'pending',
-      );
-      if (plan.status !== 'pending' && !(plan.status === 'approved' && !hasProgress))
+      if (plan.status !== 'pending' && !(plan.status === 'approved' && !plan.execution))
         throw new Error('Only a pending plan, or an approved plan not yet executed, can be edited');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
@@ -500,6 +500,7 @@ export class SessionStore {
       // Editing is a material change: require re-approval before it can run again.
       if (plan.status === 'approved') {
         plan.status = 'pending';
+        delete plan.approvedAccounts;
         plan.execution = undefined;
       }
       plan.revision += 1;
@@ -512,6 +513,7 @@ export class SessionStore {
     expectedRevision: number,
     decision: 'approved' | 'rejected',
     reason?: string,
+    approvedAccounts?: Record<string, string>,
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const plan = session.plans?.find((p) => p.id === planId);
@@ -520,6 +522,7 @@ export class SessionStore {
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
       plan.status = decision;
+      plan.approvedAccounts = approvedAccounts;
       plan.decidedAt = new Date().toISOString();
       plan.decisionReason = reason;
       plan.revision += 1;
@@ -537,7 +540,7 @@ export class SessionStore {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
       if (plan.status !== 'approved') throw new Error('Only an approved plan can be cancelled');
-      if (plan.execution?.status === 'running' || plan.execution?.status === 'pausing')
+      if (plan.execution && ['running', 'pausing', 'cancelling'].includes(plan.execution.status))
         throw new Error('Stop execution before cancelling the plan');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
@@ -570,7 +573,7 @@ export class SessionStore {
       if (!plan) throw new Error('Unknown plan');
       if (plan.status !== 'approved') throw new Error('Only an approved plan can be executed');
       if (!plan.execution) {
-        const taskRuns: Record<string, PlanTaskRun> = {};
+        const taskRuns: Record<string, PlanTaskRun> = Object.create(null);
         for (const task of plan.tasks) taskRuns[task.id] = { status: 'pending' };
         plan.execution = { status: 'running', taskRuns, startedAt: new Date().toISOString() };
         return;
@@ -587,10 +590,10 @@ export class SessionStore {
         );
       for (const [taskId, run] of Object.entries(execution.taskRuns)) {
         if (run.status === 'failed' || run.status === 'interrupted') {
-          run.previousAttempts = [...(run.previousAttempts ?? []), { ...run }];
+          const { previousAttempts = [], ...attempt } = run;
           execution.taskRuns[taskId] = {
             status: 'pending',
-            previousAttempts: run.previousAttempts,
+            previousAttempts: [...previousAttempts, attempt],
           };
         }
       }
@@ -638,10 +641,13 @@ export class SessionStore {
     planId: string,
     planTaskId: string,
     sessionTaskId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let recorded = false;
     await this.mutate(sessionId, (session) => {
       const execution = session.plans?.find((p) => p.id === planId)?.execution;
       if (!execution) throw new Error('Plan is not executing');
+      if (execution.status !== 'running') return;
+      recorded = true;
       execution.taskRuns[planTaskId] = {
         status: 'dispatching',
         sessionTaskId,
@@ -650,6 +656,7 @@ export class SessionStore {
       };
       execution.currentTaskId = planTaskId;
     });
+    return recorded;
   }
 
   async markPlanTaskRunning(sessionId: string, planId: string, planTaskId: string): Promise<void> {

@@ -296,7 +296,12 @@ export class CodexAdapter implements ProviderAdapter {
             typeof p.item.id === 'string' &&
             typeof p.item.text === 'string'
           ) {
-            this.push(p.threadId, { type: 'message', itemId: p.item.id, text: p.item.text });
+            this.push(p.threadId, {
+              type: 'message',
+              itemId: p.item.id,
+              text: p.item.text,
+              ...(p.item.phase === 'final_answer' ? { finalAnswer: true } : {}),
+            });
             return;
           }
           // Non-deprecated compaction signal (supersedes `thread/compacted`); log-only for

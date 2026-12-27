@@ -332,3 +332,9 @@ Coordination feasibility results are preserved in [research](research.md). No da
 
 - [x] T169 Add native, no-inference comparison of approve-once versus remembered write scope across create/edit/resume, and non-content permission-result diagnostics. Eight focused runtime/approval tests passed on Linux / Node 24.24.0.
 - [ ] T170 Reproduce the user's repeated write prompts after a full F5 host restart, using `[permission]` output; the current native-runtime fixture does not reproduce it. Do not treat this report as fixed by the offline result.
+
+### MVP discussion round
+
+- [x] Verify review, editable return, stale identity checks, session store reopening and no automatic third request offline.
+- [x] Reject a changed destination thread on Send and after reopening a queued return. Prevent steering either leg into an active turn.
+- [ ] Verify the same journey in a clean installed VSIX using two Native Codex aliases. Check independent threads, Stop, interrupted work and resume.

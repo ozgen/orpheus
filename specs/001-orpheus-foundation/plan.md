@@ -339,3 +339,7 @@ the selected conversation; confirm allow-all and reapply modes on subsequent
 create/resume. Do not expose Codex sandbox tiers or its independent approval-policy
 selector as Copilot guarantees. Preserve managed restrictions and the existing narrow
 Orpheus MCP allowlist. Cancelled or completed turns must not accept a late approval.
+
+### Discussion round
+
+Accepted for manual return: persist the original agent, account and provider thread with the review task. Recheck the thread when sending and dispatching. Keep both turns separate from steering. Bind the return to its completed attempt. Reuse normal user submissions, threads and runtime permissions. Prefer explicitly marked final text for the editable quote. Preserve manual quoting for unclassified text. Never include activity records. Automatic return remains deferred pending evidence of enforceable tool isolation and authorization on both legs.

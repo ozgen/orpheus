@@ -1138,6 +1138,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      let reviewFor: { agentId: string; accountId: string; threadRef: string } | undefined;
+      let returnThreadRef: string | undefined;
       const reply = message?.discussion;
       if (reply) {
         if (
@@ -1152,14 +1154,51 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         )
           throw new Error('Check the discussion recipient and quote before sending.');
         const source = await this.agents.get(reply.sourceId);
+        const session = await this.sessions.get(sessionId);
+        const sourceTask = session?.tasks?.find((task) => task.id === reply.sourceTaskId);
+        const entry = session?.history.find(
+          (item) =>
+            item.role === 'assistant' &&
+            item.agentId === source?.id &&
+            item.taskId === reply.sourceTaskId &&
+            item.timestamp === reply.sourceTimestamp,
+        );
         if (
           !source ||
           source.alias !== reply.sourceAlias ||
-          !(await this.sessions.get(sessionId))?.history.some(
-            (entry) => entry.role === 'assistant' && entry.agentId === source.id,
-          )
+          !entry?.content.trim() ||
+          (reply.sourceTaskId !== undefined &&
+            (sourceTask?.agentId !== source.id || sourceTask.status !== 'completed'))
         )
           throw new Error('The quoted agent or conversation changed. Select the reply again.');
+        if (reply.returning) {
+          const destination = sourceTask?.reviewFor;
+          if (
+            !destination ||
+            destination.agentId !== agent.id ||
+            destination.accountId !== agent.accountId ||
+            sourceTask?.recipientAccountId !== source.accountId
+          )
+            throw new Error('Review participants changed. Select the reply again.');
+          if (
+            !destination.threadRef ||
+            destination.threadRef !== session?.providerThreadRefs[agent.id]
+          )
+            throw new Error(
+              'The original thread changed. Use Ask another agent to review the context.',
+            );
+          returnThreadRef = destination.threadRef;
+        } else if (
+          sourceTask?.recipientAccountId === source.accountId &&
+          sourceTask.threadRef &&
+          sourceTask.threadRef === session?.providerThreadRefs[source.id]
+        ) {
+          reviewFor = {
+            agentId: source.id,
+            accountId: source.accountId,
+            threadRef: sourceTask.threadRef,
+          };
+        }
         text = discussionPrompt(text, reply);
       }
       if (agent.provider === 'antigravity' && message?.mode === 'steer')
@@ -1188,6 +1227,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           undefined,
           message?.attachmentIds,
           agent.accountId,
+          reviewFor,
+          returnThreadRef,
         );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });

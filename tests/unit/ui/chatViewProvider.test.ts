@@ -2402,7 +2402,7 @@ test('discussion keeps user guidance and shares only the edited quote with the s
       agentId: 'coder',
       role: 'assistant',
       content: 'private notes and suggestion',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:00Z',
     });
     const message = {
       type: 'submitPrompt',
@@ -2413,6 +2413,7 @@ test('discussion keeps user guidance and shares only the edited quote with the s
       text: '@coder prefers 1. Check 2.',
       discussion: {
         sourceId: 'coder',
+        sourceTimestamp: '2026-12-27T14:00:00Z',
         sourceAlias: 'coder',
         accountId: 'other',
         quote: 'suggestion',
@@ -2425,6 +2426,22 @@ test('discussion keeps user guidance and shares only the edited quote with the s
           discussion: { ...message.discussion, accountId: 'account' },
         }),
       /recipient/,
+    );
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, sourceTimestamp: 'stale' },
+        }),
+      /quoted agent/,
+    );
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, sourceTaskId: 'missing' },
+        }),
+      /quoted agent/,
     );
     await host.handleMessage(message);
     const tasks = (await sessions.get('default'))!.tasks!;
@@ -2476,7 +2493,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       agentId: 'claude',
       role: 'assistant',
       content: 'Use A or B',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:01Z',
     });
     await host.handleMessage({
       type: 'submitPrompt',
@@ -2487,6 +2504,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       text: 'Verify option B',
       discussion: {
         sourceId: 'claude',
+        sourceTimestamp: '2026-12-27T14:00:01Z',
         sourceAlias: 'claude',
         accountId: 'account',
         quote: 'Use A or B',
@@ -2498,7 +2516,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       agentId: 'coder',
       role: 'assistant',
       content: 'Check B with a benchmark',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:02Z',
     });
     await host.handleMessage({
       type: 'submitPrompt',
@@ -2509,6 +2527,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       text: 'I agree on A. Reconsider B.',
       discussion: {
         sourceId: 'coder',
+        sourceTimestamp: '2026-12-27T14:00:02Z',
         sourceAlias: 'coder',
         accountId: 'anthropic',
         quote: 'Check B with a benchmark',
@@ -2525,6 +2544,80 @@ test('Claude to Codex and back requires separate user submissions and preserves 
     });
     assert.deepEqual(connections, ['anthropic']);
     assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('review survives reopening, returns only on user request and ends after the recommendation', async () => {
+  const { dir, sessions, host, agents, adapter } = await setup(false);
+  try {
+    await agents.create({ id: 'peer', alias: 'peer', provider: 'codex', accountId: 'account' });
+    await agents.create({ id: 'third', alias: 'third', provider: 'codex', accountId: 'account' });
+    await sessions.create('default');
+    await host.submitPrompt('coder', 'Propose a design');
+    const original = (await sessions.get('default'))!.tasks![0];
+    assert.equal(original.status, 'completed');
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'peer' });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'peer',
+      agentAlias: 'peer',
+      text: 'Challenge this',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        sourceTaskId: original.id,
+        sourceTimestamp: original.finishedAt,
+        accountId: 'account',
+        quote: 'Option A',
+      },
+    });
+    const reopened = new SessionStore(new FileStorage(dir));
+    const review = (await reopened.get('default'))!.tasks![1];
+    assert.equal(review.status, 'completed', review.error);
+    assert.deepEqual(review.reviewFor, {
+      agentId: 'coder',
+      accountId: 'account',
+      threadRef: original.threadRef,
+    });
+    assert.equal(adapter.calls.length, 2);
+    const reply = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      text: 'Explain the tradeoffs',
+      discussion: {
+        returning: true,
+        sourceId: 'peer',
+        sourceAlias: 'peer',
+        sourceTaskId: review.id,
+        sourceTimestamp: review.finishedAt,
+        accountId: 'account',
+        quote: 'Only edited critique',
+      },
+    } as const;
+    await assert.rejects(
+      host.handleMessage({ ...reply, agentId: 'third', agentAlias: 'third' }),
+      /participants changed/,
+    );
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'coder' });
+    await sessions.setThreadRef('default', 'coder', 'replacement');
+    await assert.rejects(host.handleMessage(reply), /original thread/i);
+    assert.equal(adapter.calls.length, 2);
+    await sessions.setThreadRef('default', 'coder', original.threadRef!);
+    await host.handleMessage(reply);
+    assert.equal(adapter.calls.length, 3);
+    assert.match(adapter.calls[2].prompt, /revised recommendation/);
+    assert.match(adapter.calls[2].prompt, /Only edited critique/);
+    assert.doesNotMatch(adapter.calls[2].prompt, /Hello from fake Codex/);
+    assert.equal(adapter.calls[2].threadRef, original.threadRef);
+    assert.notEqual(review.threadRef, original.threadRef);
+    assert.equal((await reopened.get('default'))!.tasks![2].reviewFor, undefined);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

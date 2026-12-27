@@ -2,6 +2,10 @@
 
 Orpheus now allows one active extension host per shared global-storage directory. Other windows show an inactive view and a warning with Retry, which reloads that window. Close the owning window before retrying. Ownership lasts until the extension-host process exits; old boot-epoch records remain ignored without deletion.
 
+## Discussion MVP
+
+Completed reviews with a known source thread offer an editable return to the original agent. The host checks the original thread at submission and dispatch, including after reload. A changed thread stops the return. The initial Apple Silicon package passed the release content checks and installed in an isolated profile. Its activation and preview tests used a simulated VS Code host. Offline coverage includes persisted routing, rejection of a different destination, independent threads and explicit Send. Real two-account acceptance in an installed extension remains open. Automatic forwarding remains disabled because workspace-free Codex sessions can still expose tools. Older plans without recorded approval-time account IDs cannot be checked retroactively.
+
 ## Implementation
 
 Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works with inline/native permission prompts, supported session approvals and conversation-level Manual/Assisted/Allow-all controls; the bundled `@github/copilot` CLI is now the production runtime (spawned over its own supported stdio JSON-RPC transport), so no source-only restriction remains. The Copilot SDK's OneAuth-bearing platform packages are permanently excluded regardless. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.

@@ -1610,6 +1610,7 @@ button[data-copy-state='copied'] {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
 }
+.response-actions .return-review,
 .response-actions .ask-agent {
   font-size: 11px;
   color: var(--vscode-textLink-foreground);

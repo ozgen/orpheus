@@ -408,6 +408,8 @@ test('a task assigned to the plan proposer runs as a direct turn and never touch
       (t) => t.id === finished?.execution?.taskRuns['t1'].sessionTaskId,
     );
     assert.equal(dispatched?.delegatedBy, undefined);
+    assert.equal(dispatched?.recipientAccountId, 'acc-1');
+    assert.equal(dispatched?.queueOrder, undefined);
     const unrelatedStored = await sessions.getTask('session-1', unrelated.id);
     assert.equal(unrelatedStored?.status, 'queued');
   } finally {
@@ -693,6 +695,157 @@ test('a queued prompt cannot follow an agent to a different account', async () =
     );
     assert.equal(adapter.calls.length, 0);
     assert.equal((await sessions.getTask('session-1', queued.id))?.status, 'failed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('queued steering cannot send a prompt to a reassigned account', async () => {
+  const { dir, agents, sessions, accounts } = await setup();
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    adapter.capabilities.steer = true;
+    adapter.activeTurnId = () => 'turn';
+    let sends = 0;
+    adapter.steer = async () => {
+      sends++;
+      return { accepted: true };
+    };
+    const queued = await o.enqueue('session-1', 'agent-1', 'private');
+    await accounts.create({ id: 'new', label: 'New', provider: 'codex', credentialHandle: {} });
+    await agents.update({ ...(await agents.get('agent-1'))!, accountId: 'new' });
+    const next = await o.enqueue('session-1', 'agent-1', 'new account prompt');
+    const running = o.drainQueue('session-1', 'agent-1', () => true, next.id);
+    await running.next();
+    try {
+      await assert.rejects(
+        o.steerQueued('session-1', 'agent-1', queued.id, next.id, 'turn'),
+        /account changed/,
+      );
+      assert.equal(sends, 0);
+      assert.equal((await sessions.getTask('session-1', queued.id))?.steering, undefined);
+    } finally {
+      await running.return(undefined);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an approved plan cannot follow its reviewer to another account', async () => {
+  const { dir, agents, sessions, accounts } = await setup();
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    const plan = await o.proposePlan('session-1', 'architect', 'Private review', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    await accounts.create({ id: 'new', label: 'New', provider: 'codex', credentialHandle: {} });
+    await agents.update({ ...(await agents.get('agent-2'))!, accountId: 'new' });
+    await assert.rejects(o.startPlanExecution('session-1', plan.id).next(), /account changed/);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('truncated provider output cannot advance dependent tasks or cross accounts on retry', async () => {
+  const { dir, agents, sessions, accounts } = await setup();
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    adapter.streamResponse = async function* () {
+      yield { type: 'delta', text: 'partial' };
+    };
+    const plan = await o.proposePlan('session-1', 'architect', 'Review', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+      { ...basicTasks[0], id: 't2', dependsOn: ['t1'], suggestedAssigneeAlias: 'architect' },
+    ]);
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    await assert.rejects(async () => {
+      for await (const event of o.startPlanExecution('session-1', plan.id)) void event;
+    }, /completion/);
+    const runs = (await sessions.getPlan('session-1', plan.id))!.execution!.taskRuns;
+    assert.equal(runs.t2.status, 'pending');
+    assert.equal(runs.t1.status, 'failed');
+    await accounts.create({ id: 'new', label: 'New', provider: 'codex', credentialHandle: {} });
+    await agents.update({ ...(await agents.get('agent-2'))!, accountId: 'new' });
+    await assert.rejects(o.retry('session-1', runs.t1.sessionTaskId!).next(), /account changed/);
+    assert.equal(adapter.calls.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('repeated retries store one flat attempt per failure', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    adapter.streamResponse = async function* () {
+      yield { type: 'error', message: 'boom' };
+    };
+    const plan = await o.proposePlan('session-1', 'architect', 'Review', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    for (let i = 0; i < 3; i++)
+      await assert.rejects(async () => {
+        for await (const event of o.startPlanExecution('session-1', plan.id)) void event;
+      }, /boom/);
+    const attempts = (await sessions.getPlan('session-1', plan.id))!.execution!.taskRuns.t1
+      .previousAttempts!;
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts.every((a) => !('previousAttempts' in a)));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a rejected plan handoff remains delegated when retried', async () => {
+  const { dir, agents, sessions } = await setup({ delegationAuthorization: 'deny' });
+  try {
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, sessions);
+    const plan = await o.proposePlan('session-1', 'architect', 'Review', [
+      { ...basicTasks[0], suggestedAssigneeAlias: 'coder' },
+    ]);
+    await o.decidePlan('session-1', plan.id, plan.revision, 'approved');
+    await assert.rejects(o.startPlanExecution('session-1', plan.id).next(), /not permitted/);
+    const run = (await sessions.getPlan('session-1', plan.id))!.execution!.taskRuns.t1;
+    await assert.rejects(o.retry('session-1', run.sessionTaskId!).next(), /Retry denied/);
+    assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a queued return stays on the original thread across restart and retry', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    await sessions.setThreadRef('session-1', 'agent-1', 'original');
+    await sessions.enqueue('session-1', {
+      id: 'return',
+      agentId: 'agent-1',
+      recipientAccountId: 'acc-1',
+      returnThreadRef: 'original',
+      description: 'Reconsider',
+      partialResult: '',
+      startedAt: 'time',
+      status: 'queued',
+    });
+    const reopened = new SessionStore(new FileStorage(dir));
+    await reopened.recoverInterruptedTasks();
+    await reopened.setThreadRef('session-1', 'agent-1', 'replacement');
+    const { orchestration: o, adapter } = orchestrationWithAdapter(agents, reopened);
+    await assert.rejects(
+      o.drainQueue('session-1', 'agent-1', () => true, 'return').next(),
+      /original thread/i,
+    );
+    assert.equal(adapter.calls.length, 0);
+    assert.equal((await reopened.getTask('session-1', 'return'))?.status, 'failed');
+    await reopened.setThreadRef('session-1', 'agent-1', 'original');
+    await reopened.setQueuePaused('session-1', 'agent-1', false);
+    for await (const event of o.retry('session-1', 'return')) void event;
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(adapter.calls[0].threadRef, 'original');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

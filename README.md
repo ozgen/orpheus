@@ -28,7 +28,9 @@ Configure an alias for each account in Management. The agent selector shows the 
 1. Ask one agent for a proposal. On its completed reply, choose **Ask another agent**.
 2. Check the recipient and account above the composer. Change the agent selector to choose a different recipient.
 3. Expand **Review quoted reply** and remove anything you do not want to share. Type your own question, for example “I agree with point one. Check whether point two works offline.”
-4. Press **Send** to queue the discussion. Repeat on the answer to bring it back to the first agent. The × button removes the quote.
+4. Press **Send** to queue the discussion. When the review finishes, choose **Return to @alias for a decision**. Check the editable review, add optional guidance, and press **Send**. The first agent is asked to explain which objections changed its recommendation and what remains unresolved. Nothing is forwarded automatically. The × button removes the quote.
+
+The return shortcut requires the original agent, account and conversation thread. If the thread changes, use **Ask another agent** and include the context you want to share. Reviews and returns run as separate turns. When Codex identifies one final answer, the preview uses that answer. Otherwise, check the full text in the preview for progress notes before sending.
 
 The recipient receives the edited text and your guidance alongside its own existing thread. Orpheus does not attach the other agent’s transcript, files or tool events. The prompt asks for analysis only. The recipient retains its normal runtime permissions, so select read-only permissions where supported if edits must be prevented. Claude still requires the development host and its native execution authorization.
 

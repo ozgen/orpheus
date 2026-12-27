@@ -191,3 +191,7 @@ Agent defaults stay unchanged; restoring defaults removes the override. Changes
 apply on the next turn and cannot alter a running turn or resolve a pending request.
 Do not imply OS sandbox confinement. Unknown callers, untrusted/workspace-free
 sessions and late approvals for cancelled turns must fail closed.
+
+### MVP discussion round (accepted scope)
+
+An editable review request can be followed by one user-confirmed return to the original agent. Both replies remain visible. Show the reviewer, destination and editable text before sharing. A changed account, failed answer or stale attempt must never route the return silently. The final recommendation should explain accepted and rejected objections, remaining disagreement and a next step. A separate action is needed to implement anything.

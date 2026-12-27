@@ -784,9 +784,54 @@ test('Ask another agent previews the destination and an editable quote without s
     assert.equal(request.type, 'submitPrompt');
     assert.equal(request.agentId, 'reviewer');
     assert.equal((request.discussion as { quote: string }).quote, 'Second proposal');
+    assert.equal((request.discussion as { sourceTaskId: string }).sourceTaskId, 'parent');
     assert.equal(request.mode, 'queue');
     ui.deliver({ type: 'promptAccepted', requestId: request.requestId });
     assert.equal(ui.doc.getElementById('discussion').hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('return action previews only final text, uses the original account and waits for Send', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.agents.push({ id: 'extra', alias: 'extra', provider: 'codex', accountId: 'other' });
+    const task = s.tasks![0];
+    task.recipientAccountId = 'account';
+    task.reviewFor = { agentId: 'reviewer', accountId: 'account', threadRef: 'original' };
+    task.finishedAt = 'time';
+    task.responseParts = [
+      { type: 'text', id: 'p', text: 'private progress' },
+      { type: 'text', id: 'f', text: 'Decision evidence', finalAnswer: true },
+    ];
+    ui.state(s);
+    const action = descendants(
+      ui.doc.getElementById('history'),
+      (n) => n.className.includes('return-review') && !n.hidden,
+    )[0];
+    assert.match(action.textContent, /Return to @reviewer/);
+    action.dispatch('click');
+    assert.equal(ui.doc.getElementById('discussion-preview').open, true);
+    const quote = ui.doc.getElementById('discussion-quote');
+    assert.equal(quote.value, 'Decision evidence');
+    assert.equal(
+      ui.messages.some((m) => m.type === 'submitPrompt'),
+      false,
+    );
+    quote.value = 'Edited evidence';
+    ui.doc.getElementById('send').dispatch('click');
+    const sent = ui.messages.at(-1)!;
+    assert.equal(sent.agentId, 'reviewer');
+    assert.equal(sent.mode, 'queue');
+    assert.equal((sent.discussion as { returning: boolean }).returning, true);
+    assert.equal((sent.discussion as { quote: string }).quote, 'Edited evidence');
+    s.agents[1].accountId = 'other';
+    ui.state(s);
+    assert.equal(action.hidden, true);
   } finally {
     globalThis.document = previous;
   }

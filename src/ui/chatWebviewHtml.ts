@@ -56,7 +56,7 @@ export function renderChatHtml({
           <strong id="discussion-route"></strong>
           <button type="button" class="quiet" id="remove-quote" aria-label="Remove quoted reply">×</button>
         </div>
-        <details><summary>Review quoted reply</summary>
+        <details id="discussion-preview"><summary>Review quoted reply</summary>
           <textarea id="discussion-quote" rows="5" aria-label="Edit quoted reply"></textarea>
         </details>
         <div id="discussion-note"></div>

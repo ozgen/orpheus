@@ -1044,6 +1044,7 @@
   function clearDiscussion() {
     discussion = undefined;
     byId('discussion').hidden = true;
+    byId('discussion-preview').open = false;
     byId('discussion-quote').value = '';
     promptEl.placeholder = 'Ask your agent anything…';
     renderExecutionControls();
@@ -1060,26 +1061,40 @@
     byId('discussion').hidden = false;
     byId('discussion-route').textContent =
       '@' + discussion.sourceAlias + ' → ' + (target ? agentLabel(target) : 'Select a recipient');
+    if (discussion.returning) {
+      byId('discussion-note').textContent =
+        'Review the text before sending. The original agent will be asked for a revised recommendation using its existing permissions.';
+      promptEl.placeholder = 'Optional guidance for the final recommendation';
+      return;
+    }
     byId('discussion-note').textContent =
       'Send shares this quote and your message. The recipient keeps its existing permissions.';
     promptEl.placeholder = 'What should they verify or challenge?';
   }
   byId('remove-quote').addEventListener('click', clearDiscussion);
-  function discussReply(row) {
+  function discussReply(row, returning = false) {
     if (pendingPrompt || !row.markdown) return;
     const candidates = currentState.agents.filter(
       (a) => a.id !== row.sourceId && agentAvailable(a),
     );
-    const recipient = candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
+    const recipient = returning
+      ? candidates.find(
+          (a) => a.id === row.reviewFor?.agentId && a.accountId === row.reviewFor.accountId,
+        )
+      : candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
     if (!recipient) return;
     discussion = {
       sessionId: currentState.sessionId,
+      returning,
       sourceId: row.sourceId,
       sourceAlias: row.sourceAlias,
+      sourceTaskId: row.sourceTaskId,
+      sourceTimestamp: row.sourceTimestamp,
       targetId: recipient.id,
       accountId: recipient.accountId,
     };
-    byId('discussion-quote').value = row.markdown;
+    byId('discussion-quote').value = row.quote;
+    byId('discussion-preview').open = returning;
     agentSelect.value = recipient.alias;
     save();
     notifyComposerSelection();
@@ -1102,18 +1117,42 @@
       ask.textContent = 'Ask another agent';
       ask.addEventListener('click', () => discussReply(row));
       row.ask = ask;
-      actions.append(copy, ask);
+      const revise = document.createElement('button');
+      revise.className = 'quiet return-review';
+      revise.hidden = true;
+      revise.addEventListener('click', () => discussReply(row, true));
+      row.revise = revise;
+      actions.append(copy, ask, revise);
       row.node.appendChild(actions);
       row.actions = actions;
     }
     if (source) {
+      const final = source.responseParts?.filter(
+        (part) => part.type === 'text' && part.finalAnswer,
+      );
+      row.quote = final?.length === 1 ? final[0].text : markdown;
+      row.reviewFor = source.reviewFor;
+      const recipient = currentState.agents.find(
+        (a) => a.id === source.reviewFor?.agentId && a.accountId === source.reviewFor.accountId,
+      );
+      const reviewer = currentState.agents.find((a) => a.id === source.agentId);
+      row.revise.hidden =
+        source.status !== 'completed' ||
+        !row.quote?.trim() ||
+        !source.reviewFor?.threadRef ||
+        !agentAvailable(recipient) ||
+        source.recipientAccountId !== reviewer?.accountId;
+      if (!row.revise.hidden)
+        row.revise.textContent = 'Return to @' + recipient.alias + ' for a decision';
       row.sourceId = source.agentId;
+      row.sourceTaskId = source.id || source.taskId;
+      row.sourceTimestamp = source.finishedAt || source.timestamp;
       row.sourceAlias =
         source.agentAlias ||
         currentState.agents.find((a) => a.id === source.agentId)?.alias ||
         'agent';
       row.ask.hidden =
-        !markdown?.trim() ||
+        !row.quote?.trim() ||
         (source.status && source.status !== 'completed') ||
         !currentState.agents.some((a) => a.id !== source.agentId && agentAvailable(a));
     }
@@ -1643,7 +1682,9 @@
   });
 
   function submitComposer(mode) {
-    const text = promptEl.value.trim();
+    const text =
+      promptEl.value.trim() ||
+      (discussion?.returning ? 'Please give me your revised recommendation.' : '');
     if (!text || !agentSelect.value || pendingPrompt) return;
     const intendedAlias = discussion
       ? agentSelect.value
@@ -1708,8 +1749,11 @@
       ...(discussion
         ? {
             discussion: {
+              returning: discussion.returning,
               sourceId: discussion.sourceId,
               sourceAlias: discussion.sourceAlias,
+              sourceTaskId: discussion.sourceTaskId,
+              sourceTimestamp: discussion.sourceTimestamp,
               accountId: discussion.accountId,
               quote: byId('discussion-quote').value,
             },
@@ -1739,7 +1783,12 @@
   agentSelect.addEventListener('change', () => {
     if (discussion) {
       const target = currentState.agents.find((a) => a.alias === agentSelect.value);
-      discussion = { ...discussion, targetId: target?.id, accountId: target?.accountId };
+      discussion = {
+        ...discussion,
+        returning: false,
+        targetId: target?.id,
+        accountId: target?.accountId,
+      };
       showDiscussion();
     }
     renderAttachments();
@@ -2002,7 +2051,10 @@
           }),
         );
         if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
-        steer.disabled = !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
+        const separateTurn = !!(task.reviewFor || task.returnThreadRef);
+        if (separateTurn) steer.title = 'Discussion requires a separate turn';
+        steer.disabled =
+          separateTurn || !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
         steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
