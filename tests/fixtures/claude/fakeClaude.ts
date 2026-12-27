@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,13 +23,40 @@ process.on('SIGINT', () => {
 
 let prompt = '';
 process.stdin.setEncoding('utf8');
-process.stdin.on('data', (text: string) => {
-  prompt += text;
-});
-process.stdin.on('end', () => {
-  void run();
-});
-
+if (option('--permission-prompts') === 'host') {
+  const lines = createInterface({ input: process.stdin });
+  lines.on('line', (line) => {
+    const frame = JSON.parse(line);
+    if (frame.type === 'user') {
+      prompt = frame.message.content[0].text;
+      send({ type: 'system', subtype: 'init' });
+      const request = {
+        type: 'control_request',
+        request_id: 'req',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Write',
+          tool_use_id: 'write-1',
+          input: { file_path: 'decision.md', content: prompt },
+          permission_suggestions: [{ type: 'setMode' }],
+        },
+      };
+      send(request);
+      if (prompt === 'duplicate') send(request);
+      if (prompt === 'cancel') {
+        send({ type: 'control_cancel_request', request_id: 'req' });
+        result({ result: 'cancelled' });
+      }
+    } else result({ result: JSON.stringify(frame) });
+  });
+} else {
+  process.stdin.on('data', (text: string) => {
+    prompt += text;
+  });
+  process.stdin.on('end', () => {
+    void run();
+  });
+}
 async function run() {
   if (args.includes('--resume')) {
     try {

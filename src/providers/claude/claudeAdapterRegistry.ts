@@ -1,3 +1,4 @@
+import type { ClaudeToolRequest } from './claudePermissions.ts';
 import type { AdapterRegistry, ProviderAdapter, QuotaState } from '../provider.contract.ts';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
@@ -49,6 +50,7 @@ interface ClaudeRegistryOptions {
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
   selectExecutable?(): Promise<string>;
+  approveTool?(accountId: string, request: ClaudeToolRequest): Promise<boolean>;
   confirmNativeExecution?(
     accountId: string,
     context: { sessionId?: string; cwd?: string },
@@ -341,6 +343,14 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
           this.checkAccess();
           return confirmed === true;
         },
+        options.approveTool
+          ? async (request) => {
+              this.checkAccess();
+              const allowed = await options.approveTool!(accountId, request);
+              this.checkAccess();
+              return allowed;
+            }
+          : undefined,
       );
       adapter.requestTimeoutMs = options.requestTimeoutMs ?? 0;
       await adapter.connect({ executable, configDirectory: handle.configDirectory });

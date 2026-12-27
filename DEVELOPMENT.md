@@ -2,6 +2,12 @@
 
 Orpheus now allows one active extension host per shared global-storage directory. Other windows show an inactive view and a warning with Retry, which reloads that window. Close the owning window before retrying. Ownership lasts until the extension-host process exits; old boot-epoch records remain ignored without deletion.
 
+## Claude tools in F5
+
+In a trusted scratch workspace, use a fresh Claude conversation. Request a short local Markdown file with the Write tool. Review the path and content in the approval card. Deny first and check the file is absent. Repeat and allow once, then verify the exact file. Stop a third request while its card is open and verify the card disappears. Check that the streamed answer appears once even when thinking or tools precede text.
+
+The offline fixture covers the bidirectional stream and simulated decisions. Live confirmation is still pending. Native CLI policy may independently allow or deny tools before a prompt reaches Orpheus.
+
 ## Discussion MVP
 
 Completed reviews with a known source thread offer an editable return to the original agent. The host checks the original thread at submission and dispatch, including after reload. A changed thread stops the return. Automatic forwarding remains disabled because workspace-free Codex sessions can still expose tools. Older plans without recorded approval-time account IDs cannot be checked retroactively.

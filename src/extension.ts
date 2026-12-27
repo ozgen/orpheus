@@ -344,6 +344,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         terminal.dispose();
       }
     },
+    approveTool: (accountId, request) => chatViewProvider.requestClaudeApproval(accountId, request),
     confirmNativeExecution: async (accountId, promptContext) => {
       assertClaudeDevelopmentAccess(claudeDevelopment);
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before execution');
@@ -369,9 +370,9 @@ function activateOwned(context: vscode.ExtensionContext): void {
         ...(conversationOption ? [conversationOption] : []),
         ...(workspaceOption ? [workspaceOption] : []),
       );
-      if (choice === conversationOption)
+      if (conversationOption && choice === conversationOption)
         nativeExecutionAuthorization.allowSession(promptContext.sessionId!, accountId);
-      else if (choice === workspaceOption)
+      else if (workspaceOption && choice === workspaceOption)
         await nativeExecutionAuthorization.allowWorkspace(
           accountId,
           promptContext.cwd!,

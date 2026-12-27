@@ -465,7 +465,12 @@
       itemId: approval.itemId,
     };
     if (Object.values(context).some((value) => value !== undefined)) {
-      const more = details(`approval-context:${approval.requestId}`, 'Context');
+      const claude = approval.method === 'claude/can_use_tool';
+      const more = details(
+        `approval-context:${approval.requestId}`,
+        claude ? 'Tool input' : 'Context',
+      );
+      if (claude) more.open = true;
       const pre = document.createElement('pre');
       pre.textContent = JSON.stringify(context, null, 2);
       more.appendChild(pre);

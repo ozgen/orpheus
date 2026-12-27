@@ -208,6 +208,7 @@ async function setup(
     sessions,
     agents,
     provider,
+    orchestration,
     host,
     registry,
     states,
@@ -2716,3 +2717,83 @@ test('skill picker checks trust, account and revision and freezes only the selec
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const action of [
+  'approve',
+  'deny',
+  'stop',
+  'disconnect',
+  'rebind',
+  'task-change',
+  'untrusted',
+]) {
+  test(
+    'Claude approvals stay bound to the active chat and task: ' + action,
+    { timeout: 10000 },
+    async () => {
+      const t = await setup(false, undefined, undefined, new ClaudeAdapterRegistry(), () => true);
+      try {
+        await t.accounts.create({
+          id: 'claude',
+          provider: 'claude',
+          label: 'Claude',
+          credentialHandle: {},
+        });
+        await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+        await t.sessions.create('default');
+        await t.sessions.setWorkspacePath('default', t.repo);
+        await t.sessions.setThreadRef('default', 'c', 'native');
+        const controller = new AbortController();
+        const request = {
+          sessionId: 'default',
+          threadId: 'native',
+          cwd: t.repo,
+          tool: 'Write',
+          input: { file_path: 'decision.md', content: 'example' },
+          signal: controller.signal,
+        };
+        assert.equal(await t.provider.requestClaudeApproval('claude', request), false);
+        let task = 'task1';
+        t.orchestration.activeTaskId = () => task;
+        t.orchestration.isActive = () => true;
+        assert.equal(await t.provider.requestClaudeApproval('account', request), false);
+        assert.equal(
+          await t.provider.requestClaudeApproval('claude', { ...request, cwd: 'other' }),
+          false,
+        );
+        const posted = new Promise<PendingApproval>((resolve) => {
+          t.host.view = {
+            webview: {
+              postMessage: (message: HostMessage) => {
+                if (message.type === 'state' && message.state.pendingApprovals[0])
+                  resolve(message.state.pendingApprovals[0]);
+              },
+            },
+          };
+        });
+        const pending = t.provider.requestClaudeApproval('claude', request);
+        const approval = await posted;
+        assert.equal(approval.taskId, 'task1');
+        assert.equal(approval.summary, 'Write');
+        assert.deepEqual(approval.context?.input, request.input);
+        assert.deepEqual(
+          Array.from(approval.options ?? [], (o) => o.id),
+          ['approve', 'deny'],
+        );
+        if (action === 'stop') controller.abort();
+        if (action === 'disconnect') t.provider.rejectApprovalsForAccount('claude');
+        if (action === 'rebind') await t.sessions.setThreadRef('default', 'c', 'other');
+        if (action === 'task-change') task = 'other';
+        if (action === 'untrusted') t.api.workspace.isTrusted = false;
+        await t.host.handleMessage({
+          type: 'resolveApproval',
+          requestId: approval.requestId,
+          decision: action === 'deny' ? 'deny' : 'approve',
+        });
+        assert.equal(await pending, action === 'approve');
+      } finally {
+        await rm(t.dir, { recursive: true, force: true });
+      }
+    },
+  );
+}

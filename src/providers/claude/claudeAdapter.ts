@@ -1,3 +1,4 @@
+import { ClaudePermissions, type ClaudeToolApproval } from './claudePermissions.ts';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -62,6 +63,7 @@ interface Turn {
   closed: boolean;
   cancelled: boolean;
   failure?: Error;
+  permissions?: ClaudePermissions;
   child?: ChildProcessWithoutNullStreams;
   mcp?: McpConnection;
   cleanup?: Promise<void>;
@@ -114,6 +116,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private handle?: ClaudeAccountHandle;
   private readonly turns = new Map<string, Turn>();
 
+  private readonly approveTool?: ClaudeToolApproval;
   private readonly launch: ClaudeRuntimeLauncher;
   private readonly createMcp?: (threadId: string) => Promise<McpConnection>;
   private readonly confirmNativeExecution?: (context: {
@@ -125,7 +128,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     launch: ClaudeRuntimeLauncher,
     createMcp?: (threadId: string) => Promise<McpConnection>,
     confirmNativeExecution?: (context: { sessionId?: string; cwd?: string }) => Promise<boolean>,
+    approveTool?: ClaudeToolApproval,
   ) {
+    this.approveTool = approveTool;
     if (typeof launch !== 'function') throw new Error('A runtime launcher is required');
     this.launch = launch;
     this.createMcp = createMcp;
@@ -242,6 +247,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.assertRunning(turn);
       if (this.createMcp) turn.mcp = await this.createMcp(id);
       this.assertRunning(turn);
+      if (this.confirmNativeExecution && this.approveTool && options.sessionId && options.cwd) {
+        turn.permissions = new ClaudePermissions(
+          { threadId: id, sessionId: options.sessionId, cwd: options.cwd },
+          this.approveTool,
+          (line) => turn.child?.stdin.write(line),
+        );
+      }
       const args = [
         '-p',
         '--output-format',
@@ -251,8 +263,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         '--permission-mode',
         'default',
         '--permission-prompts',
-        'none',
+        turn.permissions ? 'host' : 'none',
       ];
+      if (turn.permissions) args.push('--permission-prompt-tool', 'stdio');
       args.push(threadRef === undefined ? '--session-id' : '--resume', id);
       if (options.model !== undefined) args.push('--model', options.model);
       if (options.reasoningEffort !== undefined) args.push('--effort', options.reasoningEffort);
@@ -268,13 +281,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       const fullPrompt = options.teammatesContext
         ? `${options.teammatesContext}\n\n${prompt}`
         : prompt;
-      if (options.attachments?.length) args.push('--input-format', 'stream-json');
+      if (turn.permissions || options.attachments?.length)
+        args.push('--input-format', 'stream-json');
       const child = this.launch({ ...this.handle, args, cwd: options.cwd });
       turn.child = child;
       this.attach(turn, child);
-      if (options.attachments?.length) {
+      if (turn.permissions || options.attachments?.length) {
         const blocks: Record<string, unknown>[] = [{ type: 'text', text: fullPrompt }];
-        for (const attachment of options.attachments) {
+        for (const attachment of options.attachments ?? []) {
           if (attachment.kind === 'image')
             blocks.push({
               type: 'image',
@@ -290,9 +304,9 @@ export class ClaudeAdapter implements ProviderAdapter {
               text: `Attached file "${attachment.originalName}":\n\n${readFileSync(attachment.path, 'utf8')}`,
             });
         }
-        child.stdin.end(
-          `${JSON.stringify({ type: 'user', message: { role: 'user', content: blocks } })}\n`,
-        );
+        const line = `${JSON.stringify({ type: 'user', message: { role: 'user', content: blocks } })}\n`;
+        if (turn.permissions) child.stdin.write(line);
+        else child.stdin.end(line);
       } else child.stdin.end(fullPrompt);
       this.assertRunning(turn);
       return { threadRef: id };
@@ -338,6 +352,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private cleanup(turn: Turn): Promise<void> {
+    turn.permissions?.close();
     return (turn.cleanup ??= Promise.resolve().then(() => turn.mcp?.stop()));
   }
 
@@ -416,9 +431,12 @@ export class ClaudeAdapter implements ProviderAdapter {
       if (message.session_id !== turn.id) throw new Error('Missing Claude session identity');
       return;
     }
+    if (message.type === 'control_request' || message.type === 'control_cancel_request') {
+      if (!turn.permissions) throw new Error('Unexpected Claude permission request');
+      turn.permissions.handle(message);
+      return;
+    }
     if (message.parent_tool_use_id != null) return;
-    if (message.type === 'control_request')
-      throw new Error('Claude interactive control is unsupported');
     if (message.type === 'stream_event') {
       const event = object(message.event);
       if (event.type === 'message_start') {
@@ -478,6 +496,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         typeof message.is_error !== 'boolean'
       )
         throw new Error('Invalid Claude result');
+      if (turn.permissions && !turn.resultSeen) {
+        turn.permissions.close();
+        turn.child?.stdin.end();
+      }
       turn.resultSeen = true;
       if (message.is_error || message.subtype !== 'success') {
         const detail =
@@ -539,6 +561,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private stop(turn: Turn): Promise<void> {
+    turn.permissions?.close();
     return (turn.stop ??= (async () => {
       await turn.setup;
       const cleanup = this.cleanup(turn);

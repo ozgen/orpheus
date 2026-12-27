@@ -1,3 +1,4 @@
+import type { ClaudeToolRequest } from '../providers/claude/claudePermissions.ts';
 import { discoverSkills, resolveSkills } from '../context/skills.ts';
 import { QueueScheduler } from '../orchestration/queueScheduler.ts';
 import { discussionPrompt } from '../context/discussion.ts';
@@ -1406,6 +1407,67 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   // Deny if neither inline approval nor the native picker is available.
   async requestApproval(accountId: string, request: CodexApproval): Promise<boolean | string> {
     return this.requestProviderApproval(accountId, 'codex', request);
+  }
+
+  async requestClaudeApproval(accountId: string, request: ClaudeToolRequest): Promise<boolean> {
+    const { signal, sessionId, threadId, cwd, tool, input } = request;
+    const current = async () => {
+      if (!this.claudeAvailable() || !this.view || signal.aborted || !vscode.workspace.isTrusted)
+        return;
+      const matches = await resolveThreadIdentity(this.agents, this.sessions, accountId, threadId);
+      const identity = matches[0];
+      if (
+        matches.length !== 1 ||
+        identity.sessionId !== sessionId ||
+        (await this.accounts.get(accountId))?.provider !== 'claude' ||
+        (await this.agents.get(identity.agentId))?.provider !== 'claude' ||
+        (await this.sessions.get(sessionId))?.workspacePath !== cwd ||
+        !this.orchestration.isActive(sessionId, identity.agentId)
+      )
+        return;
+      const taskId = this.orchestration.activeTaskId(sessionId, identity.agentId);
+      if (taskId && this.view && !signal.aborted && vscode.workspace.isTrusted)
+        return { ...identity, taskId };
+    };
+    const requestId = randomUUID();
+    const cancel = () => {
+      this.approvalRegistry.rejectAll((entry) => entry.requestId === requestId);
+      void this.postState().catch(() => {});
+    };
+    try {
+      if (!this.view || signal.aborted || !vscode.workspace.isTrusted) return false;
+      const before = await current();
+      if (!before) return false;
+      await vscode.commands.executeCommand('orpheus.openChat');
+      if (!this.view || signal.aborted || !vscode.workspace.isTrusted) return false;
+      const decision = this.approvalRegistry.register({
+        ...before,
+        accountId,
+        requestId,
+        cwd,
+        requestedAt: Date.now(),
+        method: 'claude/can_use_tool',
+        summary: tool,
+        reason: 'Claude requests one use of this tool. Review the full input before allowing it.',
+        context: { input },
+        options: [
+          { id: 'approve', label: 'Allow once' },
+          { id: 'deny', label: 'Deny' },
+        ],
+      });
+      signal.addEventListener('abort', cancel, { once: true });
+      await this.postState();
+      if ((await decision) !== 'approve') return false;
+      const after = await current();
+      return (
+        after?.agentId === before.agentId && after?.taskId === before.taskId && !signal.aborted
+      );
+    } catch {
+      cancel();
+      return false;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
   }
 
   async requestCopilotApproval(
