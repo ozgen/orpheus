@@ -2266,7 +2266,7 @@ test('a mention cannot silently drop another agent’s draft', async () => {
 });
 for (const mode of ['run', 'plan'] as const)
   test('follow-up drains after ' + mode, async () => {
-    const { dir, sessions, host, adapter } = await setup(false);
+    const { dir, sessions, host, adapter, states } = await setup(false);
     try {
       await sessions.create('default');
       const q = { type: 'queueAction', sessionId: 'default', agentId: 'coder' } as const;
@@ -2300,12 +2300,16 @@ for (const mode of ['run', 'plan'] as const)
           sessionId: 'default',
           planId: 'plan-1',
         });
-      for (
-        let i = 0;
-        i < 100 && (await sessions.get('default'))?.tasks?.[1]?.status !== 'completed';
-        i++
-      )
-        await new Promise((r) => setTimeout(r, 5));
+      // The task can appear completed while the queue worker is still active.
+      // Wait for the settled view before removing the session directory.
+      const settled = () => {
+        const state = states.at(-1);
+        return (
+          state?.tasks?.[1]?.status === 'completed' && !state.busy && !state.agentExecution?.coder
+        );
+      };
+      for (let i = 0; i < 500 && !settled(); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(settled(), 'follow-up did not reach an idle view');
       assert.equal((await sessions.get('default'))?.tasks?.[1]?.status, 'completed');
       assert.equal(adapter.calls.length, 2);
     } finally {
