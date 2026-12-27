@@ -17,6 +17,7 @@ export interface AccountSummary {
 }
 
 export interface AgentSummary {
+  repositoryAccess?: string;
   checkingAccount?: boolean;
   executionBlockedReason?: string;
   model?: string;

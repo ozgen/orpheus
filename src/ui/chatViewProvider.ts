@@ -812,9 +812,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             workspaceFree,
           );
           let executionBlockedReason: string | undefined;
+          let repositoryAccess: string | undefined;
           if (session?.repositories) {
             try {
-              repositoryScope(session.repositories, a, permissions.permissionMode);
+              const scope = repositoryScope(session.repositories, a, permissions.permissionMode);
+              permissions.permissionMode = scope.some((r) => r.mode === 'workspaceWrite')
+                ? 'workspaceWrite'
+                : 'readOnly';
+              permissions.approvalPolicy = 'never';
+              repositoryAccess = scope
+                .map(
+                  (r) =>
+                    r.path + ' (' + (r.mode === 'workspaceWrite' ? 'write' : 'read only') + ')',
+                )
+                .join(' · ');
             } catch (error) {
               executionBlockedReason = (error as Error).message;
             }
@@ -845,6 +856,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             accountId: a.accountId,
             provider: a.provider,
             executionBlockedReason,
+            repositoryAccess,
             checkingAccount,
             model: a.model,
             reasoningEffort: a.reasoningEffort,
@@ -1888,7 +1900,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (agent.provider === 'claude') return this.configureClaudeFiles(agent, sessionId);
     if (agent.provider !== 'codex' && agent.provider !== 'copilot')
       throw new Error('Permission selection is not supported by this provider');
-    const modes = agent.provider === 'copilot' ? copilotPermissionModes : codexPermissionModes;
+    const allModes = agent.provider === 'copilot' ? copilotPermissionModes : codexPermissionModes;
     await this.ensureSession();
     const session = await this.sessions.get(sessionId);
     if (
@@ -1900,6 +1912,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
       return;
     }
+    const modes = session?.repositories
+      ? codexPermissionModes.filter((m) => m.value !== 'dangerFullAccess')
+      : allModes;
     const current = session?.agentPermissions?.[agent.id];
     const effective = effectiveAgentPermissions(agent, current);
     const picked = await vscode.window.showQuickPick(
@@ -1916,7 +1931,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           action: 'mode',
           description: modes.find((mode) => mode.value === effective.permissionMode)?.label,
         },
-        ...(agent.provider === 'copilot'
+        ...(agent.provider === 'copilot' || session?.repositories
           ? []
           : [
               {
@@ -1930,7 +1945,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ],
       {
         title: `Permissions for @${alias}`,
-        placeHolder: 'This conversation only; agent defaults stay unchanged',
+        placeHolder: session?.repositories
+          ? 'Caps repository access. Use Repos to change individual folders.'
+          : 'This conversation only; agent defaults stay unchanged',
       },
     );
     if (!picked || this.busy || sessionId !== this.sessionId) return;
@@ -1973,7 +1990,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     )
       return;
     const latestSession = await this.sessions.get(sessionId);
-    if (latestSession?.workspacePath !== session?.workspacePath) return;
+    if (
+      latestSession?.workspacePath !== session?.workspacePath ||
+      latestSession?.repositoryRevision !== session?.repositoryRevision
+    )
+      return;
     const latestAgent = await this.agents.get(agent.id);
     if (
       !latestAgent ||

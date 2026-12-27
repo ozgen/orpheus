@@ -77,7 +77,7 @@ export async function pickRepositories(session: Session, agents: Agent[]) {
       title: 'Repositories · ' + draft.length,
       placeHolder: 'Select a row to change permissions, then Save. Esc discards changes.',
     });
-    if (!pick) return;
+    if (!pick?.action) return;
     const { action, repo, agent } = pick;
     if (action === 'add') {
       const folders = await vscode.window.showOpenDialog({
@@ -115,7 +115,7 @@ export async function pickRepositories(session: Session, agents: Agent[]) {
       repo.access = repo.access.filter((g) => g.agentId !== agent.id);
       if (option.mode)
         repo.access.push({ agentId: agent.id, accountId: agent.accountId, mode: option.mode });
-    } else {
+    } else if (action === 'save' || action === 'reset') {
       const repositories = action === 'save' ? draft : undefined;
       if (repositories) {
         validateRepositories(repositories, primary);

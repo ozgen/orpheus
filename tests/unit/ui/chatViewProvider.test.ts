@@ -117,7 +117,9 @@ async function setup(
       },
       showQuickPick: async (items: unknown[]) => {
         menus.push(items);
-        return picks.shift() ?? { mode: 'conversation' };
+        const pick = picks.shift();
+        if (typeof pick?.row === 'number') return items[pick.row];
+        return pick ?? { mode: 'conversation' };
       },
       showOpenDialog: async () => openDialogPicks.shift() ?? undefined,
       showInformationMessage: async () => undefined,
@@ -2942,6 +2944,24 @@ test(
         );
       }
       assert.deepEqual((await t.sessions.get('default'))?.repositories?.[1].access, []);
+      t.picks.push({ row: 2 }, { row: 2 }, { action: 'save' });
+      await manage();
+      assert.equal(
+        (await t.sessions.get('default'))?.repositories?.[1].access[0].mode,
+        'workspaceWrite',
+      );
+      const coder = t.states.at(-1)?.agents.find((a) => a.alias === 'coder');
+      assert.match(coder?.repositoryAccess ?? '', /external \(read only\)/);
+      t.picks.push({ action: 'mode' }, { value: 'workspaceWrite' });
+      await t.host.handleMessage({
+        type: 'configurePermissions',
+        sessionId: 'default',
+        agentAlias: 'coder',
+      });
+      assert.match(
+        t.states.at(-1)?.agents.find((a) => a.alias === 'coder')?.repositoryAccess ?? '',
+        /external \(write\)/,
+      );
       t.picks.push({ action: 'reset' });
       await manage();
       assert.equal((await t.sessions.get('default'))?.repositories, undefined);

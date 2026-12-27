@@ -206,6 +206,12 @@
   }
   function permissionLabel(agent) {
     if (agent && !agentAvailable(agent)) return 'Provider unavailable';
+    if (agent?.repositoryAccess)
+      return (
+        agent.repositoryAccess +
+        ' · No approval escalation · ' +
+        (agent.networkAccess ? 'Network enabled' : 'Network restricted')
+      );
     if (agent?.provider === 'antigravity')
       return (
         agent.executionBlockedReason || 'Conversation only · native tools and delegation disabled'
