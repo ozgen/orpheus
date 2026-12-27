@@ -94,6 +94,8 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
   const home = join(dir, 'runtime');
   const conversation = join(dir, 'conversation');
   const privateRepo = join(dir, 'private-repo');
+  const writable = join(dir, 'second repository');
+  await mkdir(join(writable, '.git'), { recursive: true });
   await Promise.all([home, conversation, privateRepo].map((path) => mkdir(path)));
   await writeFile(join(conversation, 'allowed.txt'), 'allowed');
   const opensslConfig = join(conversation, 'openssl.cnf');
@@ -110,7 +112,7 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
   const filesystem =
     process.platform === 'win32'
       ? `{":root"="read",${JSON.stringify(privateRepo)}="deny"}`
-      : `{":minimal"="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
+      : `{":minimal"="read",${JSON.stringify(writable)}="write",${JSON.stringify(join(writable, '.git'))}="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
   client.spawn(
     binary,
     [
@@ -183,6 +185,22 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
       });
     } else {
       const result = await denied;
+      const write = async (path: string) =>
+        client.request<{ exitCode: number; stderr: string }>('command/exec', {
+          cwd: conversation,
+          command: [
+            process.execPath,
+            `--openssl-config=${opensslConfig}`,
+            '-e',
+            'require("node:fs").writeFileSync(process.argv[1],"ok")',
+            path,
+          ],
+        });
+      const changed = await write(join(writable, 'result.txt'));
+      assert.equal(changed.exitCode, 0, changed.stderr);
+      assert.equal(await readFile(join(writable, 'result.txt'), 'utf8'), 'ok');
+      assert.notEqual((await write(join(conversation, 'denied.txt'))).exitCode, 0);
+      assert.notEqual((await write(join(writable, '.git', 'denied.txt'))).exitCode, 0);
       assert.notEqual(result.exitCode, 0);
       assert.equal(result.stdout, '');
     }

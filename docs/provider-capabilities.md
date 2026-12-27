@@ -298,3 +298,9 @@ does not accept dynamic-tool registration. Native no-inference tests also verify
 registration and the restricted conversation profile. Real model invocation,
 tool selection, persisted-tool restoration after a live thread restart, and SIWC
 inference remain pending live-provider validation.
+
+## Multiple local Git roots
+
+Codex on macOS and Linux uses named profiles with minimal system reads, per-root read/write rules, protected credential paths, and read-only Git and agent configuration directories. The agent shield caps write access. Full access never overrides repository boundaries. Approval escalation is disabled. A delegated recipient must fit within the sender's repository permissions. The runtime starts in the first assigned root.
+
+Claude, Copilot, Gemini and Windows Codex cannot currently enforce this default-deny filesystem policy through the Orpheus adapters. They remain available in single-workspace conversations. Native sandbox permissions do not constrain independent MCP servers or prevent information sharing via prompts and results.

@@ -26,7 +26,8 @@ export function renderChatHtml({
   <header><span class="brand"><img src="${logoUri}" alt="" />Orpheus</span><span id="status" role="status">Not connected</span></header>
   <div id="workspace-bar">
     <span id="workspace-label"></span>
-    <button id="change-workspace" class="quiet" title="Change workspace for this conversation">Change</button>
+    <button id="repositories" class="quiet" title="Attach local Git repositories and assign agent permissions">Repos</button>
+ <button id="change-workspace"  class="quiet" title="Change workspace for this conversation">Change</button>
   </div>
   <div id="error" role="alert" hidden></div>
 

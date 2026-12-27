@@ -1160,3 +1160,54 @@ test('steering diagnostics capture correlated RPC request/response and redact in
     adapter.dispose();
   }
 });
+
+test(
+  'multi-repo native profiles enforce mixed access and a tighter subsequent turn',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const adapter = await createConnectedAdapter();
+    const { mkdir, realpath } = await import('node:fs/promises');
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'orpheus-multi-')));
+    try {
+      const cwd = join(dir, 'a');
+      const second = join(dir, 'b');
+      for (const root of [cwd, second]) await mkdir(join(root, '.git'), { recursive: true });
+      const repositories = [
+        { path: cwd, mode: 'readOnly' as const },
+        { path: second, mode: 'workspaceWrite' as const },
+      ];
+      const first = await inspectSentConfig(adapter, undefined, {
+        cwd,
+        repositories,
+        permissionMode: 'workspaceWrite',
+      });
+      const config = first.sent.thread.config as Record<
+        string,
+        { filesystem: Record<string, string> }
+      >;
+      const fs = config['permissions.orpheus-repos-write-offline'].filesystem;
+      assert.equal(fs[cwd], 'read');
+      assert.equal(fs[second], 'write');
+      assert.equal(fs[join(second, '.git')], 'read');
+      assert.equal(fs[':minimal'], 'read');
+      assert.equal(first.sent.turn.permissions, 'orpheus-repos-write-offline');
+      assert.equal(first.sent.turn.approvalPolicy, 'never');
+      const next = await inspectSentConfig(adapter, first.threadRef, {
+        cwd,
+        repositories,
+        permissionMode: 'readOnly',
+      });
+      assert.equal(next.sent.turn.permissions, 'orpheus-repos-read-offline');
+      await assert.rejects(
+        inspectSentConfig(adapter, first.threadRef, {
+          cwd,
+          repositories: repositories.slice(0, 1),
+        }),
+        /changed/,
+      );
+    } finally {
+      adapter.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

@@ -33,7 +33,13 @@ import { resolveThreadIdentity } from '../providers/mcp/threadIdentity.ts';
 import * as vscode from 'vscode';
 import { existsSync, statSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { parse } from 'node:path';
+import { parse, isAbsolute } from 'node:path';
+import { pickRepositories } from './repositoryPicker.ts';
+import {
+  containsRoot,
+  repositoryScope,
+  validateRepositories,
+} from '../permissions/repositories.ts';
 import { randomUUID } from 'node:crypto';
 import type { AccountStore } from '../accounts/accounts.ts';
 import type { AgentStore } from '../agents/agents.ts';
@@ -303,7 +309,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (!change) throw new Error('The file change is no longer available');
         const path =
           activity.status === 'completed' ? (change.movePath ?? change.path) : change.path;
-        await openNativeGitDiff(path, session.workspacePath);
+        let root = session.workspacePath;
+        if (session.repositories) {
+          validateRepositories(session.repositories, root);
+          const cwd = session.tasks?.find((t) => t.id === message.taskId)?.workspacePath;
+          const match = session.repositories.find((r) =>
+            isAbsolute(path) ? containsRoot(r.path, path) : r.path === cwd,
+          );
+          if (!match) throw new Error('Change outside the current repository set.');
+          root = match.path;
+        }
+        await openNativeGitDiff(path, root);
         return;
       }
       case 'openExternal': {
@@ -316,7 +332,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const session = await this.sessions.get(this.sessionId);
         if (!session?.workspacePath)
           throw new Error('Select a conversation workspace before opening repository files');
-        const reference = await resolveWorkspaceFile(message.reference, session.workspacePath);
+        if (session.repositories) validateRepositories(session.repositories, session.workspacePath);
+        const matches = session.repositories
+          ? (
+              await Promise.all(
+                session.repositories.map((r) =>
+                  resolveWorkspaceFile(message.reference, r.path).catch(() => undefined),
+                ),
+              )
+            ).filter(Boolean)
+          : [await resolveWorkspaceFile(message.reference, session.workspacePath)];
+        if (matches.length !== 1 || !matches[0])
+          throw new Error('Use an absolute file path in one of the selected repositories.');
+        const reference = matches[0];
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(reference.path));
         const line = Math.min(reference.line - 1, Math.max(0, document.lineCount - 1));
         const column = Math.min(reference.column - 1, document.lineAt(line).text.length);
@@ -515,6 +543,34 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'deleteSession':
         await this.deleteSession(message.sessionId);
         return;
+      case 'manageRepositories': {
+        const id = this.sessionId;
+        const allowed = () =>
+          message.sessionId === id &&
+          id === this.sessionId &&
+          vscode.workspace.isTrusted &&
+          !this.busy &&
+          !this.queues.size;
+        if (!allowed()) return;
+        await this.ensureSession(id);
+        let current = await this.sessions.get(id);
+        if (current?.workspacePath === undefined) {
+          await this.resolveWorkspace(id);
+          current = await this.sessions.get(id);
+        }
+        if (!current?.workspacePath)
+          throw new Error('Select your primary Git repository with Change first.');
+        const result = await pickRepositories(current, await this.agents.list());
+        if (!result || !allowed()) return;
+        await this.sessions.setRepositories(
+          id,
+          current.workspacePath,
+          current.repositoryRevision,
+          result.repositories,
+        );
+        await this.postState();
+        return;
+      }
       case 'selectWorkspace':
         await this.selectWorkspace();
         return;
@@ -756,6 +812,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             workspaceFree,
           );
           let executionBlockedReason: string | undefined;
+          if (session?.repositories) {
+            try {
+              repositoryScope(session.repositories, a, permissions.permissionMode);
+            } catch (error) {
+              executionBlockedReason = (error as Error).message;
+            }
+          }
           let checkingAccount: boolean | undefined;
           if (a.provider === 'antigravity') {
             const status = this.antigravityAdapters?.statusFor(a.accountId);
@@ -846,6 +909,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       ),
       contextUsage,
       sessionId: this.sessionId,
+      repositoryCount: session?.repositories?.length,
       workspacePath: session?.workspacePath ?? undefined,
       pendingApprovals: this.approvalRegistry.list(),
       view: this.renderView,
@@ -1184,6 +1248,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      const context = await this.sessions.get(sessionId);
+      if (context?.repositories) {
+        validateRepositories(context.repositories, context.workspacePath);
+        repositoryScope(context.repositories, agent, 'readOnly');
+      }
       if (
         message?.skills &&
         (!message.agentId ||
@@ -1657,7 +1726,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const context = await this.resolveApprovalContext(accountId, request.params);
     if (!context.sessionId) return false;
     const session = await this.sessions.get(context.sessionId);
-    if (!session?.workspacePath) return false;
+    if (!session?.workspacePath || session.repositories) return false;
     const params = (request.params ?? {}) as Record<string, unknown>;
     const approval: PendingApproval = {
       taskId: context.agentId

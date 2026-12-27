@@ -40,6 +40,7 @@ export interface PromptAttachment {
 }
 
 export interface PromptOptions {
+  repositories?: import('../permissions/repositories.ts').RepositoryScope[];
   model?: string;
   reasoningEffort?: string;
   // Codex-only: maps to the app-server's serviceTier. Unset/omitted means Standard.

@@ -29,6 +29,8 @@ export interface SessionHistoryEntry {
 }
 
 export interface Session {
+  repositories?: import('../permissions/repositories.ts').Repository[];
+  repositoryRevision?: string;
   agentPermissions?: Record<string, AgentPermissionOverride>;
   id: string;
   // Falls back to the first user message when absent.
@@ -116,6 +118,7 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  repositoryRevision?: string;
   recipientAccountId?: string;
   reviewFor?: { agentId: string; accountId: string; threadRef: string };
   returnThreadRef?: string;

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { type Repository, validateRepositories } from '../permissions/repositories.ts';
 import { hasSkillToken } from '../context/skills.ts';
 import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
@@ -165,6 +167,7 @@ export class SessionStore {
 
   async enqueue(sessionId: string, task: SessionTask, draftIds?: string[]): Promise<void> {
     await this.mutate(sessionId, (session) => {
+      task.repositoryRevision = session.repositoryRevision;
       if (draftIds?.length) {
         const drafts = session.draftAttachments?.[task.agentId] ?? [];
         const selected = drafts.filter((a) => draftIds.includes(a.id) && a.status === 'ready');
@@ -222,6 +225,11 @@ export class SessionStore {
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const tasks = (session.tasks ??= []);
+      if (
+        tasks.some((t) => t.id === task.id && t.repositoryRevision !== session.repositoryRevision)
+      )
+        throw new Error('Repository permissions changed. Resubmit your prompt.');
+      task.repositoryRevision = session.repositoryRevision;
       if (!claimed && session.queuePaused?.[task.agentId])
         throw new Error('Prompt queue is paused');
       if (
@@ -376,6 +384,8 @@ export class SessionStore {
         if (action === 'remove') task.dismissed = true;
         if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
         if (action === 'retry') {
+          if (task.repositoryRevision !== session.repositoryRevision)
+            throw new Error('Repository permissions changed. Resubmit your prompt.');
           task.previousAttempts = [
             ...(task.previousAttempts ?? []),
             {
@@ -692,6 +702,41 @@ export class SessionStore {
     });
   }
 
+  async setRepositories(
+    id: string,
+    primary: string,
+    revision: string | undefined,
+    repos: Repository[] | undefined,
+  ): Promise<void> {
+    const release = await this.beforeSecurityChange?.(
+      id,
+      undefined,
+      'Conversation repositories changed',
+    );
+    try {
+      await this.mutate(id, (session) => {
+        if (session.repositoryRevision !== revision || session.workspacePath !== primary)
+          throw new Error('Conversation changed. Reopen Repositories.');
+        if (
+          session.tasks?.some((t) => ['queued', 'dispatching', 'running'].includes(t.status)) ||
+          session.plans?.some(
+            (p) =>
+              p.execution &&
+              ['running', 'pausing', 'paused', 'cancelling'].includes(p.execution.status),
+          )
+        )
+          throw new Error('Finish active plans and queued tasks before changing repositories.');
+        if (repos) validateRepositories(repos, primary);
+        session.repositories = structuredClone(repos);
+        session.repositoryRevision = randomUUID();
+        session.providerThreadRefs = {};
+        session.contextUsage = {};
+      });
+    } finally {
+      release?.();
+    }
+  }
+
   async setWorkspacePath(id: string, path: string | null | undefined): Promise<void> {
     const release =
       (await this.get(id))?.workspacePath !== path
@@ -699,6 +744,8 @@ export class SessionStore {
         : undefined;
     try {
       await this.mutate(id, (session) => {
+        if (session.repositories && session.workspacePath !== path)
+          throw new Error('Disconnect additional repositories in Repositories first.');
         session.workspacePath = path;
       });
     } finally {

@@ -199,3 +199,7 @@ An editable review request can be followed by one user-confirmed return to the o
 ### Claude file permissions (accepted)
 
 For direct Claude turns, offer one use, this conversation, this workspace or denial for eligible file requests. Allow users to configure each tool and revoke grants. Keep shell, external tools and delegated tasks on individual decisions. Never convert native execution consent into file access.
+
+## Local repository sets
+
+A trusted user can attach disjoint local Git roots to one conversation without adding VS Code folders. One prompt can change multiple assigned repositories. Access is explicit per agent and account, with no access by default for additions. Delegation cannot expand access. Single-folder conversations remain compatible.

@@ -245,7 +245,7 @@
     const messages = [
       currentState.error,
       currentState.warning,
-      agent?.provider === 'antigravity' ? agent.executionBlockedReason : undefined,
+      agent?.executionBlockedReason,
     ].filter(Boolean);
     byId('error').textContent = messages.join(' ');
     byId('error').hidden = messages.length === 0;
@@ -1603,7 +1603,11 @@
     renderAttachments();
     agentSelect.disabled = !currentState.agents.length;
     byId('workspace-label').textContent = currentState.workspaceLabel || '';
-    byId('change-workspace').disabled = Boolean(currentState.busy);
+    byId('repositories').textContent = currentState.repositoryCount
+      ? 'Repos (' + currentState.repositoryCount + ')'
+      : 'Repos';
+    byId('repositories').disabled = Boolean(currentState.busy);
+    byId('change-workspace').disabled = Boolean(currentState.busy || currentState.repositoryCount);
   }
   function selectedAgentId() {
     return currentState.agents.find((a) => a.alias === agentSelect.value)?.id;
@@ -2442,6 +2446,9 @@
     }),
   );
 
+  byId('repositories').addEventListener('click', () =>
+    vscode.postMessage({ type: 'manageRepositories', sessionId: currentState.sessionId }),
+  );
   byId('change-workspace').addEventListener('click', () =>
     vscode.postMessage({ type: 'selectWorkspace' }),
   );

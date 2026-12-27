@@ -58,7 +58,7 @@ async function setup(
   const clipboardWrites: string[] = [];
   const clipboardReplies: HostMessage[] = [];
   const picks: Record<string, unknown>[] = [];
-  const openDialogPicks: { fsPath: string }[][] = [];
+  const openDialogPicks: { fsPath: string; scheme?: string }[][] = [];
   const menus: unknown[][] = [];
   const warnings: { message: string; detail?: string }[] = [];
   let warningChoice = 'Delete';
@@ -2920,3 +2920,33 @@ for (const choice of ['workspace', 'conversation'] as const) {
     },
   );
 }
+
+test(
+  'repository picker attaches unopened local roots only on confirmation and supports reset',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const t = await setup(false);
+    try {
+      const extra = join(t.dir, 'external');
+      await mkdir(join(extra, '.git'), { recursive: true });
+      const manage = () =>
+        t.host.handleMessage({ type: 'manageRepositories', sessionId: 'default' });
+      for (const choice of ['Cancel', 'Apply']) {
+        t.openDialogPicks.push([{ scheme: 'file', fsPath: extra }]);
+        t.picks.push({ action: 'add' }, { action: 'save' });
+        t.setWarningChoice(choice);
+        await manage();
+        assert.equal(
+          (await t.sessions.get('default'))?.repositories?.length,
+          choice === 'Apply' ? 2 : undefined,
+        );
+      }
+      assert.deepEqual((await t.sessions.get('default'))?.repositories?.[1].access, []);
+      t.picks.push({ action: 'reset' });
+      await manage();
+      assert.equal((await t.sessions.get('default'))?.repositories, undefined);
+    } finally {
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  },
+);

@@ -344,3 +344,8 @@ Coordination feasibility results are preserved in [research](research.md). No da
 - [x] Verify review, editable return, stale identity checks, session store reopening and no automatic third request offline.
 - [x] Reject a changed destination thread on Send and after reopening a queued return. Prevent steering either leg into an active turn.
 - [ ] Verify the same journey in a clean installed VSIX using two Native Codex aliases. Check independent threads, Stop, interrupted work and resume.
+
+## Local repository sets
+
+- Implement session persistence, native picker, per-agent access, provider enforcement, delegation checks and overlapping writer protection.
+- Verify with temporary repositories, offline provider fixtures and CI.

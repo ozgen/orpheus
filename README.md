@@ -21,6 +21,18 @@ Orpheus is a free, open-source, local-first VS Code extension that turns your **
 
 `@architect` (Codex) is asked to add a feature. It discovers `@coder` (Codex) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it; nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
 
+## Work across local repositories
+
+On macOS or Linux, choose a primary Git root with **Change**. In a trusted conversation, select **Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
+
+1. Select each repository and Codex alias row to set **No access**, **Read only** or **Read and write**. Added folders start with no access. The primary starts with the agent's current access.
+2. Select **Save repository access → Apply**. Verify the paths and aliases. Saving starts fresh provider threads and keeps visible chat history. Set the agent shield to workspace write if you want edits.
+3. Try `@coder Update the API field and its web client in both repositories. Run each project's tests and summarize the changes separately.`
+
+Use **Repos → Return to single workspace** to disconnect the set and restore ordinary provider permissions. Finish queued work and active plans first. Each Git checkout keeps its branch. Changes are independent and can partially succeed. Review and commit separately. Git metadata stays read-only and VS Code's native diff requires Git to recognize the repository.
+
+Only attach trusted code. The restrictions govern Codex sandbox filesystem operations. External MCP servers have independent permissions. Repository settings do not redact shared chat content, attachments or agent messages. See [provider capabilities](docs/provider-capabilities.md).
+
 ## Discuss a reply with another agent
 
 Check the workspace above the chat before sending. With one folder open, Orpheus selects its Git root or the folder itself. To keep the conversation independent of that project, select **Change → General conversation** before the first prompt.

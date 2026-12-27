@@ -347,3 +347,7 @@ Accepted for manual return: persist the original agent, account and provider thr
 ### Claude file permissions (accepted)
 
 Keep Claude in default native mode. Answer individual stdio requests using an explicit decision or a matching user grant for the same account, agent, runtime configuration, canonical workspace and file tool. Conversation grants live in memory with the conversation ID. Save workspace grants separately in SecretStorage. Recheck paths on each request. This checks permission requests and provides no OS sandbox or protection against simultaneous filesystem replacement.
+
+## Local repository sets
+
+Use a native folder picker and confirmed session snapshot. Validate canonical roots, invalidate threads and grants on reconfiguration, and lock all writable roots together. Use named Codex filesystem profiles for mixed access. Reject unsupported runtimes and out-of-scope escalation. Keep the existing agent permission ceiling.

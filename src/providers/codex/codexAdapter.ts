@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { overlaps, repositoryRoot } from '../../permissions/repositories.ts';
+import { join as joinRoot } from 'node:path';
 import { resolveCodexBinaryPathForCurrentPlatform } from './binaryResolver.ts';
 import { JsonRpcClient, JsonRpcError, type ServerRequest } from './jsonRpcClient.ts';
 import type {
@@ -202,6 +204,8 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>;
   private readonly streams = new Map<string, TurnStream>();
   private readonly interruptions = new Map<string, Promise<void>>();
+  private runtimeCommand?: string;
+  private readonly threadScopes = new Map<string, string>();
   private readonly loadedThreads = new Set<string>();
   private readonly approvals = new Map<string, ServerRequest>();
   private quota: QuotaInfo | undefined;
@@ -255,6 +259,7 @@ export class CodexAdapter implements ProviderAdapter {
         ? join(codexHome, 'conversations')
         : await mkdtemp(join(tmpdir(), 'orpheus-conversations-')));
     await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
+    this.runtimeCommand = command;
     client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
     // Codex emits retry errors before turn/completed supplies the final stream status.
@@ -597,9 +602,26 @@ export class CodexAdapter implements ProviderAdapter {
     // Sent unconditionally (never omitted) so a prior Fast selection can never persist:
     // the app-server's serviceTier is sticky across subsequent turns within a thread.
     const serviceTier = requestedSpeed === 'fast' ? fastTier!.id : 'default';
-    const approvalPolicy = options?.workspaceFree
-      ? 'never'
-      : (options?.approvalPolicy ?? 'on-request');
+    const repositories = options?.repositories;
+    if (
+      repositories &&
+      (!this.experimentalApi ||
+        process.platform === 'win32' ||
+        options.workspaceFree ||
+        options.permissionMode === 'dangerFullAccess' ||
+        !repositories.length ||
+        options.cwd !== repositories[0].path)
+    )
+      throw new Error('Cannot enforce repository permissions for this turn.');
+    const scopeKey = JSON.stringify(repositories ?? null);
+    if (
+      threadRef &&
+      this.loadedThreads.has(threadRef) &&
+      (this.threadScopes.get(threadRef) ?? 'null') !== scopeKey
+    )
+      throw new Error('Repository permissions changed. Start a fresh thread.');
+    const approvalPolicy =
+      repositories || options?.workspaceFree ? 'never' : (options?.approvalPolicy ?? 'on-request');
     const networkAccess = options?.networkAccess ?? false;
     const conversationDirectory =
       options?.conversationDirectory ??
@@ -608,11 +630,44 @@ export class CodexAdapter implements ProviderAdapter {
     const cwd = options?.cwd ?? conversationDirectory;
     const protectedProfile =
       this.protectedPaths.length > 0 && options?.permissionMode !== 'dangerFullAccess';
-    const permissionProfile = options?.workspaceFree
-      ? 'orpheus-conversation'
-      : protectedProfile
-        ? `orpheus-account-${options?.permissionMode === 'workspaceWrite' ? 'write' : 'read'}-${networkAccess ? 'network' : 'offline'}`
-        : undefined;
+    const repositoryProfiles: Record<string, unknown> = {};
+    if (repositories) {
+      const roots: string[] = [];
+      for (const { path } of repositories) {
+        if (
+          repositoryRoot(path) !== path ||
+          [...this.protectedPaths, ...roots].some((root) => overlaps(root, path))
+        )
+          throw new Error('Unsafe or overlapping repository path.');
+        roots.push(path);
+      }
+      for (const mode of ['read', 'write']) {
+        const filesystem: Record<string, string> = { ':minimal': 'read' };
+        if (process.platform === 'linux' && this.runtimeCommand)
+          filesystem[this.runtimeCommand] = 'read';
+        for (const repo of repositories) {
+          const write = mode === 'write' && repo.mode === 'workspaceWrite';
+          filesystem[repo.path] = write ? 'write' : 'read';
+          if (write)
+            for (const name of ['.git', '.agents', '.codex'])
+              filesystem[joinRoot(repo.path, name)] = 'read';
+        }
+        for (const path of this.protectedPaths) filesystem[path] = 'deny';
+        for (const enabled of [false, true])
+          repositoryProfiles[
+            'permissions.orpheus-repos-' + mode + (enabled ? '-network' : '-offline')
+          ] = { filesystem, network: { enabled } };
+      }
+    }
+    const permissionProfile = repositories
+      ? 'orpheus-repos-' +
+        (options.permissionMode === 'workspaceWrite' ? 'write' : 'read') +
+        (networkAccess ? '-network' : '-offline')
+      : options?.workspaceFree
+        ? 'orpheus-conversation'
+        : protectedProfile
+          ? `orpheus-account-${options?.permissionMode === 'workspaceWrite' ? 'write' : 'read'}-${networkAccess ? 'network' : 'offline'}`
+          : undefined;
     const denies = Object.fromEntries(this.protectedPaths.map((path) => [path, 'deny']));
     const config = {
       model,
@@ -640,6 +695,7 @@ export class CodexAdapter implements ProviderAdapter {
           network: { enabled: false },
         },
         ...this.protectedProfiles(),
+        ...repositoryProfiles,
       },
       // Advertise one delegation mechanism only, with an available handler.
       dynamicTools:
@@ -661,6 +717,7 @@ export class CodexAdapter implements ProviderAdapter {
         } catch (error) {
           if (!config.dynamicTools || !this.isExperimentalRejection(error)) throw error;
           this.disableExperimentalApi();
+          if (repositories) throw new Error('Runtime rejected repository permissions.');
           if (options?.workspaceFree)
             throw new Error(
               'This runtime cannot enforce workspace-free permissions; select a workspace for ordinary chat.',
@@ -674,6 +731,7 @@ export class CodexAdapter implements ProviderAdapter {
         throw error;
       }
       threadId = result.thread.id;
+      this.threadScopes.set(threadId, scopeKey);
       this.loadedThreads.add(threadId);
     } else if (!this.loadedThreads.has(threadId)) {
       const resumeConfig = { ...config, dynamicTools: undefined };
@@ -686,6 +744,7 @@ export class CodexAdapter implements ProviderAdapter {
         );
         throw error;
       }
+      this.threadScopes.set(threadId, scopeKey);
       this.loadedThreads.add(threadId);
     }
     await options?.onThreadReady?.(threadId);
@@ -1071,6 +1130,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.toolCalls.clear();
     this.client?.dispose();
     this.client = undefined;
+    this.threadScopes.clear();
     this.loadedThreads.clear();
     this.interruptions.clear();
     this.approvals.clear();

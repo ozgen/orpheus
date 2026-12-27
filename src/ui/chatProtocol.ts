@@ -63,6 +63,7 @@ export interface ChatRenderState {
   view: 'chat' | 'history';
   // Fetched on demand while viewing history.
   sessions?: SessionSummary[];
+  repositoryCount?: number;
   workspaceLabel?: string;
   workspaceFree?: boolean;
   // agentId -> attachments staged in the composer but not yet submitted (host-persisted).
@@ -154,6 +155,7 @@ export type WebviewMessage =
   | { type: 'backToChat' }
   | { type: 'renameSession'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
+  | { type: 'manageRepositories'; sessionId: string }
   | { type: 'selectWorkspace' }
   | { type: 'showContextUsageDetail'; agentAlias: string }
   | { type: 'previewPlan'; sessionId: string; planId: string; token: number }
