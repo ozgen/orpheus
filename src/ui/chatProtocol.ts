@@ -68,7 +68,15 @@ export interface ChatRenderState {
 
 // Host messages replace the full webview state; the webview does not accumulate deltas.
 export type HostMessage =
-  | { type: 'state'; state: ChatRenderState }
+  | { type: 'state'; state: ChatRenderState; sequence?: number }
+  | {
+      type: 'responseUpdate';
+      sequence: number;
+      sessionId: string;
+      taskId: string;
+      startedAt: string;
+      parts: ResponsePart[];
+    }
   | { type: 'promptAccepted'; requestId: string }
   | { type: 'clipboardResult'; requestId: string; ok: boolean }
   | { type: 'attachmentAdded'; requestId?: string; attachment: AttachmentRef }

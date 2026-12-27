@@ -2216,7 +2216,7 @@ test('attachFiles reads the picked file directly off disk and stores it as a dra
 });
 
 test('a mention cannot silently drop another agent’s draft', async () => {
-  const { dir, agents, sessions, host, clipboardReplies, attachmentStorage } = await setup(
+  const { dir, agents, sessions, host, clipboardReplies } = await setup(
     true,
     undefined,
     undefined,

@@ -165,7 +165,12 @@ function mountPresentation() {
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
   });
-  return { doc, messages, state: (state: unknown) => receive({ data: { type: 'state', state } }) };
+  return {
+    doc,
+    messages,
+    deliver: (data: unknown) => receive({ data }),
+    state: (state: unknown) => receive({ data: { type: 'state', state } }),
+  };
 }
 
 function delegatedState(): import('../../../src/ui/chatProtocol.ts').ChatRenderState {
@@ -701,6 +706,46 @@ test('stream updates preserve the text segment, progress and stop button', () =>
     assert.equal(replies.size, 1);
     assert.equal(progress.size, 1);
     assert.equal(stop.size, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('incremental chat rejects stale frames and requests a snapshot on a gap', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.history = s.history.slice(0, 1);
+    s.tasks = s.tasks!.slice(0, 1);
+    s.busy = true;
+    const task = s.tasks[0];
+    task.status = 'running';
+    task.responseParts = [];
+    ui.deliver({ type: 'state', sequence: 1, state: s });
+    const push = (sequence: number, text: string) =>
+      ui.deliver({
+        type: 'responseUpdate',
+        sequence,
+        sessionId: s.sessionId,
+        taskId: task.id,
+        startedAt: task.startedAt,
+        parts: [{ type: 'text', id: 'part', text }],
+      });
+    push(2, 'first');
+    push(2, 'stale');
+    const history = ui.doc.getElementById('history');
+    assert.match(history.textContent, /first/);
+    assert.doesNotMatch(history.textContent, /stale/);
+    const count = ui.messages.length;
+    push(4, 'gap');
+    push(5, 'missing');
+    assert.equal(ui.messages.length, count + 1);
+    assert.equal(ui.messages.at(-1)?.type, 'ready');
+    ui.deliver({ type: 'state', sequence: 6, state: s });
+    push(7, 'resumed');
+    assert.match(history.textContent, /resumed/);
   } finally {
     globalThis.document = previous;
   }

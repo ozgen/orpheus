@@ -45,7 +45,6 @@ import type { Agent } from '../agents/agents.types.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
 import { findGitRoot, describeWorkspace } from '../workspace/workspaceContext.ts';
 import { renderChatHtml } from './chatWebviewHtml.ts';
-import { applyStreamEvent } from './chatState.ts';
 import { ApprovalRegistry, type PendingApproval } from './approvalRegistry.ts';
 import { summarizeSession, sortByRecentActivity } from './historyState.ts';
 import { liveContextUsage } from '../sessions/contextUsage.ts';
@@ -107,7 +106,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private pendingSubmissions = 0;
   private readonly sessionCreation = new Map<string, Promise<void>>();
   private cancellationRequested = false;
-  private streamState: ChatRenderState | undefined;
+  private sequence = 0;
+  private stateRequest = 0;
+  private lastStateRequest = 0;
   private activeAlias: string | undefined;
   private executionSessionId: string | undefined;
   private compactingKey?: string;
@@ -148,6 +149,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.agents = agents;
     this.sessions = sessions;
     this.orchestration = orchestration;
+    orchestration.onProgress = (sessionId, task) => {
+      if (sessionId !== this.sessionId || !this.view || this.renderView !== 'chat') return;
+      this.post({
+        type: 'responseUpdate',
+        sequence: ++this.sequence,
+        sessionId,
+        taskId: task.id,
+        startedAt: task.startedAt,
+        parts: task.responseParts ?? [],
+      });
+    };
     orchestration.onIdle = (sessionId, agentId) => {
       if (!this.busy && this.queueDrains.has(`${sessionId}:${agentId}`))
         void this.pumpQueue().catch((error) => this.postError(String(error)));
@@ -832,24 +844,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async postState(partial?: Partial<ChatRenderState>): Promise<void> {
+    const sessionId = this.sessionId;
+    const request = ++this.stateRequest;
     const base = await this.buildBaseState();
-    this.post({
-      type: 'state',
-      state: {
-        ...base,
-        streaming:
-          this.executionSessionId === this.sessionId ? this.streamState?.streaming : undefined,
-        ...partial,
-      },
-    });
+    if (sessionId !== this.sessionId || request < this.lastStateRequest) return;
+    this.lastStateRequest = request;
+    this.post({ type: 'state', state: { ...base, ...partial } });
   }
 
   private async postError(message: string): Promise<void> {
-    const base = await this.buildBaseState();
-    this.post({ type: 'state', state: { ...base, error: message } });
+    await this.postState({ error: message });
   }
 
   private post(message: HostMessage): void {
+    if (message.type === 'state') {
+      message.sequence = ++this.sequence;
+      const state = message.state;
+      if (state.sessionId)
+        state.tasks = state.tasks?.map((task) =>
+          this.orchestration.liveTask(state.sessionId!, task),
+        );
+    }
     void this.view?.webview.postMessage(message);
   }
 
@@ -1092,6 +1107,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async runQueue(sessionId: string, agentId: string, taskId?: string): Promise<void> {
     let errorMessage: string | undefined;
     try {
+      let announced: string | undefined;
       for await (const event of this.orchestration.drainQueue(
         sessionId,
         agentId,
@@ -1099,7 +1115,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         taskId,
       )) {
         if (event.type === 'error') errorMessage = event.message;
-        await this.postState({ error: errorMessage });
+        const id = this.orchestration.activeTaskId(sessionId, agentId);
+        if (id && id !== announced) {
+          announced = id;
+          await this.postState({ error: errorMessage });
+        }
       }
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
@@ -1251,24 +1271,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.cancellationRequested = false;
     this.activeAlias = agentAlias;
     this.executionSessionId = sessionId;
+    let executionError: string | undefined;
     try {
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.retry(sessionId, taskId)) {
-        state = { ...(await this.buildBaseState()), streaming: state.streaming };
-        state = applyStreamEvent(state, agentAlias, event);
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
     } catch (err) {
       this.busy = false;
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+      executionError = (err as Error).message;
       return;
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
+      await this.postState({ error: executionError });
       void this.pumpQueue();
     }
   }
@@ -1442,6 +1457,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         throw new Error('The calling task is no longer active');
       // Orchestration.delegate enforces provider availability and delegation authorization.
       let parts: import('../providers/provider.contract.ts').ResponsePart[] = [];
+      let first = true;
       for await (const event of this.orchestration.delegate(
         context.sessionId,
         context.agentAlias,
@@ -1449,7 +1465,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         task,
       )) {
         parts = applyResponseEvent(parts, event);
-        await this.postState();
+        if (first) {
+          first = false;
+          await this.postState();
+        }
         if (event.type === 'error') throw new Error(event.message);
       }
       await this.postState();
@@ -1761,32 +1780,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.busy = true;
     this.cancellationRequested = false;
     this.executionSessionId = sessionId;
+    let executionError: string | undefined;
     try {
       await this.ensureSession(sessionId);
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.startPlanExecution(
         sessionId,
         planId,
         retryInterruptedTaskId,
       )) {
         const active = this.orchestration.getActivePlanTask(sessionId, planId);
-        const refreshed = await this.buildBaseState();
-        state = { ...refreshed, streaming: state.streaming };
-        if (active) {
+        if (active && this.activeAlias !== active.alias) {
           this.activeAlias = active.alias;
-          state = applyStreamEvent(state, active.alias, event);
+          await this.postState();
         }
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
     } catch (err) {
-      this.streamState = { ...(await this.buildBaseState()), error: (err as Error).message };
+      executionError = (err as Error).message;
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
+      await this.postState({ error: executionError });
       void this.pumpQueue();
     }
   }
@@ -1814,6 +1828,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.cancellationRequested = false;
     this.executionSessionId = sessionId;
     this.activeAlias = toAlias;
+    let executionError: string | undefined;
     try {
       await this.ensureSession(sessionId);
       const workspace = await this.resolveWorkspace(sessionId);
@@ -1823,8 +1838,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const toAgent = await this.agents.resolve(toAlias);
       await this.agents.validateBinding(toAgent);
 
-      let state = await this.buildBaseState();
-      this.streamState = state;
       for await (const event of this.orchestration.delegate(
         sessionId,
         fromAlias,
@@ -1832,22 +1845,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         taskDescription,
         cwd,
       )) {
-        state = { ...(await this.buildBaseState()), streaming: state.streaming };
-        state = applyStreamEvent(state, toAlias, event);
-        this.streamState = state;
-        this.post({ type: 'state', state });
+        if (event.type === 'error') executionError = event.message;
       }
       return {};
     } catch (err) {
       this.busy = false;
       const message = (err as Error).message;
-      this.streamState = { ...(await this.buildBaseState()), error: message };
+      executionError = message;
       return { error: message };
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
-      await this.postState({ error: this.streamState?.error });
-      this.streamState = undefined;
+      await this.postState({ error: executionError });
       void this.pumpQueue();
     }
   }

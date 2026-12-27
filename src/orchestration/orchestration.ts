@@ -1,3 +1,4 @@
+import { ResponseBuffer } from './responseBuffer.ts';
 import {
   DelegationAuthorization,
   type DelegationAdmission,
@@ -236,6 +237,14 @@ export class Orchestration {
         agents,
         sessions,
       );
+  }
+
+  onProgress?: (sessionId: string, task: SessionTask) => void;
+  liveTask(sessionId: string, task: SessionTask): SessionTask {
+    const active = this.active.get(`${sessionId}:${task.agentId}`)?.task;
+    if (task.status !== 'running' || active?.id !== task.id || active.startedAt !== task.startedAt)
+      return task;
+    return { ...task, partialResult: active.partialResult, responseParts: active.responseParts };
   }
 
   onIdle?: (sessionId: string, agentId: string) => void;
@@ -1146,7 +1155,16 @@ export class Orchestration {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let admission: DelegationAdmission | undefined;
     let reserved = false;
-    let fullText = '';
+    let checkpointError: Error | undefined;
+    const buffer = new ResponseBuffer(
+      task,
+      (snapshot) => this.sessions.saveTask(sessionId, snapshot),
+      (current) => this.onProgress?.(sessionId, current),
+      (error) => {
+        checkpointError = error instanceof Error ? error : new Error(String(error));
+        controller.abort(checkpointError);
+      },
+    );
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
@@ -1301,12 +1319,7 @@ export class Orchestration {
           const next = await untilAborted(iterator.next(), controller.signal);
           if (next.done) break;
           const event = next.value;
-          if (['delta', 'message', 'activity', 'activityOutput'].includes(event.type)) {
-            task.responseParts = applyResponseEvent(task.responseParts ?? [], event);
-            fullText = responseText(task.responseParts);
-            task.partialResult = fullText;
-            await this.sessions.saveTask(sessionId, task);
-          }
+          await buffer.push(event);
           if (event.type === 'error') {
             failed = true;
             cancelled = event.cancelled ?? false;
@@ -1329,6 +1342,11 @@ export class Orchestration {
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
+      await buffer.close();
+      if (checkpointError) {
+        task.status = 'failed';
+        task.error = checkpointError.message;
+      }
       await cleanupAttachments().catch(() => {});
       parent?.controller.signal.removeEventListener('abort', abortFromParent);
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
@@ -1345,7 +1363,6 @@ export class Orchestration {
         if (task.status !== 'completed') void active.stop?.().catch(() => {});
         this.repositoryWriters.delete(task.id);
       }
-      task.partialResult = fullText;
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
       try {

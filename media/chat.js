@@ -966,9 +966,9 @@
     if (cached?.signature === signature) return cached.node;
     let node;
     if (part.type === 'text') {
-      node = document.createElement('div');
+      node = cached?.node || document.createElement('div');
       node.className = 'markdown message-segment';
-      node.appendChild(OrpheusMarkdown.renderMarkdown(part.text, markdownActions));
+      OrpheusMarkdown.updateMarkdown(node, part.text, markdownActions);
     } else {
       node = details(key, part.title);
       node.className = 'execution-activity';
@@ -1092,32 +1092,46 @@
         used.add(approval.requestId);
       }
     if (task?.status === 'running') {
-      const progress = document.createElement('div');
-      progress.className = 'execution-progress';
-      const started = Date.parse(task.startedAt);
-      progress.append(
-        document.createTextNode(approvals.length ? 'Waiting for approval ' : 'Working '),
-      );
-      if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
-      const stop = OrpheusMarkdown.iconButton(
-        'Stop @' +
-          (task.agentAlias ||
-            currentState.agents.find((a) => a.id === task.agentId)?.alias ||
-            'agent'),
-        'pause',
-      );
-      stop.addEventListener('click', () =>
-        vscode.postMessage({
-          type: 'cancel',
-          sessionId: currentState.sessionId,
-          agentId: task.agentId,
-          agentAlias:
-            task.agentAlias || currentState.agents.find((a) => a.id === task.agentId)?.alias,
-          taskId: task.id,
-        }),
-      );
-      progress.appendChild(stop);
-      children.push(progress);
+      liveRows.set(task.id, () => {
+        renderResponse(row, task.responseParts || [], task, approvals, new Set(), delegations);
+        if (task.delegatedBy) renderResponseActions(row, task.partialResult);
+      });
+      const progressKey = JSON.stringify([
+        task.id,
+        task.startedAt,
+        !!approvals.length,
+        task.agentAlias,
+      ]);
+      if (row.progressKey !== progressKey) {
+        const progress = document.createElement('div');
+        progress.className = 'execution-progress';
+        const started = Date.parse(task.startedAt);
+        progress.append(
+          document.createTextNode(approvals.length ? 'Waiting for approval ' : 'Working '),
+        );
+        if (Number.isFinite(started)) progress.appendChild(elapsedNode(started));
+        const stop = OrpheusMarkdown.iconButton(
+          'Stop @' +
+            (task.agentAlias ||
+              currentState.agents.find((a) => a.id === task.agentId)?.alias ||
+              'agent'),
+          'pause',
+        );
+        stop.addEventListener('click', () =>
+          vscode.postMessage({
+            type: 'cancel',
+            sessionId: currentState.sessionId,
+            agentId: task.agentId,
+            agentAlias:
+              task.agentAlias || currentState.agents.find((a) => a.id === task.agentId)?.alias,
+            taskId: task.id,
+          }),
+        );
+        progress.appendChild(stop);
+        row.progress = progress;
+        row.progressKey = progressKey;
+      }
+      children.push(row.progress);
     } else if (
       task &&
       (task.status === 'failed' || task.status === 'interrupted' || task.status === 'timedOut')
@@ -1137,7 +1151,7 @@
     }
     reconcile(row.body, children);
   }
-  function renderDelegation(task, tasks, pending, used) {
+  function renderDelegation(task, index, pending, used) {
     const key = `delegation:${task.id}`;
     let node = activityGroups.get(key);
     if (!node) {
@@ -1165,9 +1179,7 @@
     const summary = node.firstElementChild;
     summary.textContent = `@${agent?.alias || task.agentAlias || 'Agent'} · ${status} · ${task.description}`;
     summary.title = summary.textContent;
-    const entry = currentState.history.find(
-      (item) => item.taskId === task.id && item.role === 'assistant',
-    );
+    const entry = index.replies.get(task.id);
     const markdown = task.partialResult ?? entry?.content ?? '';
     const row = messageRow(
       `${key}:response`,
@@ -1184,9 +1196,9 @@
       task,
       [],
       used,
-      tasks
-        .filter((child) => child.delegatedBy && child.parentTaskId === task.id)
-        .map((child) => renderDelegation(child, tasks, pending, used)),
+      (index.children.get(task.id) || []).map((child) =>
+        renderDelegation(child, index, pending, used),
+      ),
     );
     renderResponseActions(row, markdown);
     const children = [summary, contextLine('Task', task.description), row.node];
@@ -1195,7 +1207,21 @@
     reconcile(node, children);
     return node;
   }
+  // The host sends complete parts for one attempt. Repaint only its live row.
+  const liveRows = new Map();
+  let framePending = false;
+  const changedTasks = new Set();
+  function paintUpdates() {
+    framePending = false;
+    const nearBottom = historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
+    const top = historyEl.scrollTop;
+    for (const id of changedTasks) liveRows.get(id)?.();
+    changedTasks.clear();
+    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : top;
+  }
   function renderConversation() {
+    liveRows.clear();
+    changedTasks.clear();
     const changing = renderedSession !== currentState.sessionId;
     const nearBottom =
       changing || historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
@@ -1215,29 +1241,39 @@
     const used = new Set();
     const tasks = currentState.tasks || [];
     const standaloneDelegations = new Set();
+    const index = {
+      byId: new Map(),
+      children: new Map(),
+      replies: new Map(),
+      agents: new Map(currentState.agents.map((agent) => [agent.id, agent])),
+    };
+    for (const task of tasks) {
+      index.byId.set(task.id, task);
+      if (task.delegatedBy && task.parentTaskId) {
+        if (!index.children.has(task.parentTaskId)) index.children.set(task.parentTaskId, []);
+        index.children.get(task.parentTaskId).push(task);
+      }
+    }
+    for (const entry of currentState.history)
+      if (entry.role === 'assistant' && entry.taskId) index.replies.set(entry.taskId, entry);
     const childDelegations = (taskId) =>
-      taskId
-        ? tasks
-            .filter((task) => task.delegatedBy && task.parentTaskId === taskId)
-            .map((task) => renderDelegation(task, tasks, pending, used))
-        : [];
-    for (const [index, entry] of currentState.history.entries()) {
-      const task = tasks.find((candidate) => candidate.id === entry.taskId);
+      (index.children.get(taskId) || []).map((task) =>
+        renderDelegation(task, index, pending, used),
+      );
+    for (const [position, entry] of currentState.history.entries()) {
+      const task = index.byId.get(entry.taskId);
       if (task?.delegatedBy) {
-        if (
-          !tasks.some((parent) => parent.id === task.parentTaskId) &&
-          !standaloneDelegations.has(task.id)
-        ) {
-          rows.push(renderDelegation(task, tasks, pending, used));
+        if (!index.byId.has(task.parentTaskId) && !standaloneDelegations.has(task.id)) {
+          rows.push(renderDelegation(task, index, pending, used));
           standaloneDelegations.add(task.id);
         }
         continue;
       }
-      const agent = currentState.agents.find((candidate) => candidate.id === entry.agentId);
+      const agent = index.agents.get(entry.agentId);
       const key =
         entry.role === 'assistant' && entry.taskId
           ? `reply:${entry.taskId}`
-          : `history:${index}:${entry.agentId}:${entry.role}`;
+          : `history:${position}:${entry.agentId}:${entry.role}`;
       const row = messageRow(
         key,
         entry.role,
@@ -1270,12 +1306,10 @@
     for (const task of tasks.filter(
       (entry) =>
         !entry.delegatedBy &&
-        (entry.status === 'running' || tasks.some((child) => child.parentTaskId === entry.id)) &&
-        !currentState.history.some(
-          (history) => history.role === 'assistant' && history.taskId === entry.id,
-        ),
+        (entry.status === 'running' || index.children.has(entry.id)) &&
+        !index.replies.has(entry.id),
     )) {
-      const agent = currentState.agents.find((candidate) => candidate.id === task.agentId);
+      const agent = index.agents.get(task.agentId);
       const row = messageRow(
         `reply:${task.id}`,
         'assistant',
@@ -1298,10 +1332,10 @@
     for (const task of tasks)
       if (
         task.delegatedBy &&
-        !tasks.some((parent) => parent.id === task.parentTaskId) &&
+        !index.byId.has(task.parentTaskId) &&
         !standaloneDelegations.has(task.id)
       )
-        rows.push(renderDelegation(task, tasks, pending, used));
+        rows.push(renderDelegation(task, index, pending, used));
     if (currentState.busy && !tasks.some((task) => task.status === 'running')) {
       const row = messageRow('working', 'assistant', `@${currentState.activeAlias || 'Agent'}`);
       renderResponse(
@@ -2097,7 +2131,38 @@
     byId(control).addEventListener('click', () =>
       vscode.postMessage({ type: 'configureModel', agentAlias: agentSelect.value, control }),
     );
+  let sequence = 0;
+  let recovering = false;
   window.addEventListener('message', (event) => {
+    const message = event.data;
+    if (message?.type === 'responseUpdate') {
+      if (message.sequence <= sequence || recovering) return;
+      const task = currentState.tasks?.find((t) => t.id === message.taskId);
+      if (
+        message.sequence !== sequence + 1 ||
+        message.sessionId !== currentState.sessionId ||
+        !task ||
+        task.startedAt !== message.startedAt ||
+        task.status !== 'running'
+      ) {
+        recovering = true;
+        vscode.postMessage({ type: 'ready' });
+        return;
+      }
+      sequence = message.sequence;
+      task.responseParts = message.parts;
+      task.partialResult = message.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n\n');
+      changedTasks.add(task.id);
+      if (!framePending) {
+        framePending = true;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paintUpdates);
+        else paintUpdates();
+      }
+      return;
+    }
     if (event.data?.type === 'promptAccepted') {
       if (pendingPrompt?.requestId === event.data.requestId) {
         if (
@@ -2121,6 +2186,11 @@
       return;
     }
     if (event.data?.type === 'state') {
+      if (message.sequence !== undefined) {
+        if (message.sequence <= sequence) return;
+        sequence = message.sequence;
+        recovering = false;
+      }
       const incoming = event.data.state;
       // Ignore responses to superseded plan-preview requests.
       if (
