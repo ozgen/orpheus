@@ -13,6 +13,10 @@
   let currentState = { accounts: [], agents: [], history: [], pendingApprovals: [], view: 'chat' };
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
+  let selectedSkills = saved.skills || [];
+  let skillCatalog;
+  let loadingSkills = false;
+  let wantsSkills = false;
 
   // Mirrors src/ui/relativeTime.ts because the webview cannot import host modules.
   function providerAvailable(provider) {
@@ -42,7 +46,12 @@
   }
 
   function save() {
-    vscode.setState({ draft: promptEl.value, agent: agentSelect.value });
+    vscode.setState({
+      draft: promptEl.value,
+      agent: agentSelect.value,
+      skills: selectedSkills,
+      sessionId: currentState.sessionId,
+    });
   }
 
   function resizePrompt() {
@@ -87,7 +96,8 @@
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported = !discussion && agent?.provider !== 'antigravity';
+    const steeringSupported =
+      !selectedSkills.length && !discussion && agent?.provider !== 'antigravity';
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
@@ -1709,6 +1719,7 @@
       }
       mode = 'queue';
     }
+    if (selectedSkills.length) mode = 'queue';
     if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
       byId('error').textContent =
         'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
@@ -1738,6 +1749,7 @@
     pendingPrompt = {
       requestId,
       text: promptEl.value,
+      skills: JSON.stringify(selectedSkills),
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
       discussion,
@@ -1748,6 +1760,9 @@
       requestId,
       sessionId: currentState.sessionId,
       agentId: intendedAgent.id,
+      ...(selectedSkills.length
+        ? { skills: selectedSkills, skillAccountId: intendedAgent.accountId }
+        : {}),
       ...(discussion
         ? {
             discussion: {
@@ -1779,6 +1794,14 @@
 
   promptEl.addEventListener('input', () => {
     resizePrompt();
+    const remaining = selectedSkills.filter((skill) =>
+      promptEl.value.split(/\s+/).includes('$' + skill.name),
+    );
+    if (remaining.length !== selectedSkills.length) {
+      selectedSkills = remaining;
+      renderSkills();
+      renderExecutionControls();
+    }
     save();
     updateMentions();
   });
@@ -1862,6 +1885,7 @@
         t.steering,
         t.error,
         !!t.attachments?.length,
+        !!t.skills?.length,
         !!(t.reviewFor || t.returnThreadRef),
       ]),
     ]);
@@ -2064,10 +2088,12 @@
           }),
         );
         if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
+        if (task.skills?.length) steer.title = 'Skills require a separate turn';
         const separateTurn = !!(task.reviewFor || task.returnThreadRef);
         if (separateTurn) steer.title = 'Discussion requires a separate turn';
         steer.disabled =
           separateTurn ||
+          !!task.skills?.length ||
           !!task.attachments?.length ||
           !agentAvailable(agent) ||
           !execution?.canSteer ||
@@ -2168,6 +2194,49 @@
     reconcile(byId('queue-items'), children);
   }
 
+  function renderSkills() {
+    const list = byId('selected-skills');
+    list.hidden = !selectedSkills.length;
+    list.replaceChildren();
+    for (const skill of selectedSkills) {
+      const row = document.createElement('div');
+      const details = document.createElement('details');
+      const label = document.createElement('summary');
+      label.textContent = '$' + skill.name + ' · Review instructions';
+      const preview = document.createElement('pre');
+      preview.dataset.digest = skill.digest;
+      preview.textContent = 'Loading…';
+      details.addEventListener('toggle', () => {
+        if (details.open) vscode.postMessage({ type: 'previewSkill', choice: skill });
+      });
+      details.append(label, preview);
+      const remove = document.createElement('button');
+      remove.className = 'quiet';
+      remove.textContent = '×';
+      remove.title = 'Remove $' + skill.name;
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', () => {
+        selectedSkills = selectedSkills.filter((s) => s.name !== skill.name);
+        promptEl.value = promptEl.value
+          .replace(new RegExp('(^|\\s)\\$' + skill.name + '(?=\\s|$)', 'g'), '$1')
+          .trimStart();
+        hideMentions();
+        renderSkills();
+        renderExecutionControls();
+        resizePrompt();
+        save();
+        promptEl.focus?.();
+      });
+      row.append(details, remove);
+      list.appendChild(row);
+    }
+    if (selectedSkills.length) {
+      const note = document.createElement('small');
+      note.textContent = 'Send shares these instructions with the recipient in a separate turn.';
+      list.appendChild(note);
+    }
+  }
+
   let mentionStart = -1;
   let mentionIndex = 0;
   let mentionMatches = [];
@@ -2175,19 +2244,31 @@
   function currentMentionQuery() {
     const caret = promptEl.selectionStart;
     const before = promptEl.value.slice(0, caret);
-    const match = before.match(/(?:^|\s)@([^\s@]*)$/);
-    if (!match) return null;
-    return { query: match[1], start: caret - match[1].length - 1 };
+    const match = before.match(/(?:^|\s)([@$])([^\s@$]*)$/);
+    if (!match || (match[1] === '$' && !/^[a-zA-Z0-9_-]*$/.test(match[2]))) return null;
+    return { skill: match[1] === '$', query: match[2], start: caret - match[2].length - 1 };
   }
 
   function updateMentions() {
     const found = currentMentionQuery();
+    wantsSkills = !!found?.skill;
+    if (!wantsSkills) skillCatalog = undefined;
     if (!found) {
       hideMentions();
       return;
     }
     const query = found.query.toLowerCase();
-    mentionMatches = currentState.agents.filter((a) => a.alias.toLowerCase().startsWith(query));
+    if (found.skill && !skillCatalog) {
+      hideMentions();
+      if (!loadingSkills) {
+        loadingSkills = true;
+        vscode.postMessage({ type: 'listSkills' });
+      }
+      return;
+    }
+    mentionMatches = found.skill
+      ? skillCatalog.filter((s) => s.name.toLowerCase().includes(query))
+      : currentState.agents.filter((a) => a.alias.toLowerCase().startsWith(query));
     if (mentionMatches.length === 0) {
       hideMentions();
       return;
@@ -2201,7 +2282,14 @@
     mentionsEl.replaceChildren();
     mentionMatches.forEach((agent, index) => {
       const item = document.createElement('li');
-      item.textContent = `@${agent.alias}`;
+      if (agent.digest) {
+        const name = document.createElement('strong');
+        name.textContent = '$' + agent.name;
+        const description = document.createElement('span');
+        description.textContent = agent.description;
+        item.title = agent.description;
+        item.append(name, description);
+      } else item.textContent = `@${agent.alias}`;
       if (index === mentionIndex) item.classList.add('active');
       item.addEventListener('mousedown', (event) => {
         event.preventDefault();
@@ -2210,9 +2298,14 @@
       mentionsEl.appendChild(item);
     });
     mentionsEl.hidden = false;
+    mentionsEl.children[mentionIndex]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function hideMentions() {
+    if (mentionMatches[0]?.digest) {
+      skillCatalog = undefined;
+      wantsSkills = false;
+    }
     mentionStart = -1;
     mentionMatches = [];
     mentionsEl.hidden = true;
@@ -2222,17 +2315,51 @@
   function acceptMention(index) {
     const agent = mentionMatches[index];
     if (!agent || mentionStart < 0) return;
+    if (currentMentionQuery()?.start !== mentionStart) {
+      hideMentions();
+      return;
+    }
     const caret = promptEl.selectionStart;
     const before = promptEl.value.slice(0, mentionStart);
     const after = promptEl.value.slice(caret);
-    promptEl.value = `${before}@${agent.alias} ${after}`;
-    const newCaret = before.length + agent.alias.length + 2;
+    const token = agent.digest ? '$' + agent.name : '@' + agent.alias;
+    if (agent.digest) {
+      selectedSkills = [
+        ...selectedSkills.filter((s) => s.name !== agent.name),
+        { name: agent.name, digest: agent.digest },
+      ];
+      renderSkills();
+      renderExecutionControls();
+    }
+    promptEl.value = before + token + ' ' + after;
+    const newCaret = before.length + token.length + 1;
+    resizePrompt();
     promptEl.setSelectionRange(newCaret, newCaret);
     hideMentions();
     save();
   }
 
+  promptEl.addEventListener('blur', () => {
+    wantsSkills = false;
+    hideMentions();
+  });
   promptEl.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && (wantsSkills || !mentionsEl.hidden)) {
+      event.preventDefault();
+      wantsSkills = false;
+      hideMentions();
+      return;
+    }
+    if (
+      loadingSkills &&
+      wantsSkills &&
+      currentMentionQuery()?.skill &&
+      (event.key === 'Enter' || event.key === 'Tab')
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (
       event.key === 'Enter' &&
       (event.metaKey || event.ctrlKey) &&
@@ -2263,10 +2390,6 @@
       if (event.key === 'Tab' || event.key === 'Enter') {
         event.preventDefault();
         acceptMention(mentionIndex);
-        return;
-      }
-      if (event.key === 'Escape') {
-        hideMentions();
         return;
       }
     }
@@ -2316,6 +2439,21 @@
   let recovering = false;
   window.addEventListener('message', (event) => {
     const message = event.data;
+    if (message?.type === 'skillList') {
+      loadingSkills = false;
+      if (wantsSkills && currentMentionQuery()?.skill) {
+        skillCatalog = message.skills;
+        updateMentions();
+      }
+      return;
+    }
+    if (message?.type === 'skillPreview') {
+      for (const row of byId('selected-skills').children) {
+        const preview = row.children[0]?.children[1];
+        if (preview?.dataset.digest === message.digest) preview.textContent = message.instructions;
+      }
+      return;
+    }
     if (message?.type === 'responseUpdate') {
       if (message.sequence <= sequence || recovering) return;
       const task = currentState.tasks?.find((t) => t.id === message.taskId);
@@ -2350,10 +2488,15 @@
           currentState.sessionId === pendingPrompt.sessionId &&
           agentSelect.value === pendingPrompt.agent &&
           promptEl.value === pendingPrompt.text &&
+          pendingPrompt.skills === JSON.stringify(selectedSkills) &&
           pendingPrompt.discussion === discussion &&
           (!discussion || byId('discussion-quote').value === pendingPrompt.quote)
         ) {
           promptEl.value = '';
+          selectedSkills = [];
+          renderSkills();
+          renderExecutionControls();
+          hideMentions();
           if (discussion) clearDiscussion();
         }
         pendingPrompt = undefined;
@@ -2385,8 +2528,17 @@
         incoming.planPreview = currentState.planPreview;
         incoming.planPreviewToken = currentState.planPreviewToken;
       }
+      if (currentState.sessionId !== incoming.sessionId) {
+        if ((currentState.sessionId ?? saved.sessionId) !== incoming.sessionId) selectedSkills = [];
+        wantsSkills = false;
+        hideMentions();
+        renderSkills();
+      }
       currentState = incoming;
-      if (currentState.error) pendingPrompt = undefined;
+      if (currentState.error) {
+        pendingPrompt = undefined;
+        loadingSkills = false;
+      }
       render();
     }
   });

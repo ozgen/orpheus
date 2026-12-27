@@ -38,6 +38,14 @@ The recipient receives the edited text and your guidance alongside its own exist
 
 After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
+## Use a personal skill with any agent
+
+Type `$` in the composer, filter by name, and choose a skill with the arrow keys and **Tab** or **Enter**. You can also click a match. For example, choose `@rev`, select `$review-it`, and type “Check this change for regressions.” Expand **Review instructions** to inspect the text or use **×** to remove it. Only a picker selection attaches instructions. Pasting a dollar-prefixed word alone leaves it as ordinary text in Orpheus.
+
+Orpheus discovers personal `SKILL.md` files one directory below `$CODEX_HOME/skills` (default `~/.codex/skills`) and `~/.agents/skills`. Linked skill folders work. The Codex folder wins for duplicate names. Each file needs a Markdown body and a front matter `name`. Hidden folders and files over 128 KiB are skipped.
+
+Send shares the selected Markdown bodies with the chosen provider as prompt instructions, up to 128 KiB combined. Orpheus saves a copy in the local task for queued execution and retry. Removing the skill token from a queued prompt drops its instructions. Skills use a separate turn and keep the agent’s normal permissions. Orpheus does not automatically attach referenced files, run bundled scripts or install provider-specific tools. The provider may retain the instructions in its conversation context.
+
 ## Supported providers
 
 | Provider             | Status                                                                 |

@@ -50,6 +50,7 @@ export function renderChatHtml({
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>
+      <div id="selected-skills" hidden></div>
       <div id="attachments" hidden></div>
       <section id="discussion" hidden aria-label="Review a reply with another agent">
         <div class="discussion-heading">
@@ -62,7 +63,7 @@ export function renderChatHtml({
         <div id="discussion-note"></div>
       </section>
 
-      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
+      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…  $ for skills"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>
         <button id="attach" class="quiet" title="Attach files or images" aria-label="Attach files or images">

@@ -8,7 +8,7 @@ import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 
 const source = await readFile(new URL('../../../media/chat.js', import.meta.url), 'utf8');
 
-function mount() {
+function mount(saved: Record<string, unknown> = {}) {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];
   const timers: (() => void)[] = [];
@@ -28,7 +28,7 @@ function mount() {
     clearTimeout() {},
     OrpheusMarkdown: markdown,
     acquireVsCodeApi: () => ({
-      getState: () => ({}),
+      getState: () => saved,
       setState() {},
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
@@ -1037,6 +1037,134 @@ test('Gemini hides unsupported steering and queues follow-ups despite a global S
     assert.equal(prompt.value, 'Keep this draft');
     assert.match(ui.doc.getElementById('error').textContent, /steering is not verified/);
     assert.equal(ui.messages.filter((message) => message.type === 'submitPrompt').length, 1);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('dollar completion previews personal skills and sends a selected skill to any provider without changing @ mentions', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const agents = ['codex', 'copilot', 'claude', 'antigravity'].map((provider, i) => ({
+      id: 'agent' + i,
+      alias: 'alias' + i,
+      accountId: 'account' + i,
+      provider,
+    }));
+    ui.send({
+      type: 'state',
+      state: {
+        sessionId: 'test',
+        agents,
+        accounts: [],
+        history: [],
+        view: 'chat',
+        pendingApprovals: [],
+        claudeAvailable: true,
+        antigravityAvailable: true,
+      },
+    });
+    const prompt = ui.doc.getElementById('prompt'),
+      menu = ui.doc.getElementById('mentions'),
+      skills = ui.doc.getElementById('selected-skills');
+    const input = (value: string) => {
+      prompt.value = value;
+      prompt.selectionStart = value.length;
+      prompt.dispatch('input');
+    };
+    const key = (key: string) =>
+      prompt.listeners.get('keydown')![0]({ key, preventDefault() {}, target: prompt } as never);
+    const catalog = [
+      { name: 'review-it', digest: 'abc', description: '<img> Check changes' },
+      { name: 'teach-it', digest: 'def', description: 'Explain' },
+    ];
+    input('@ali');
+    assert.equal(menu.children.length, 4);
+    key('Escape');
+    input('$rev');
+    key('Escape');
+    ui.send({ type: 'skillList', skills: catalog });
+    assert.equal(menu.hidden, true);
+    input('cost $20 today');
+    assert.equal(menu.hidden, true);
+    for (const [i, agent] of agents.entries()) {
+      const select = ui.doc.getElementById('agent-select');
+      select.value = agent.alias;
+      select.dispatch('change');
+      input('$rev');
+      assert.equal(ui.messages.at(-1)?.type, 'listSkills');
+      ui.send({ type: 'skillList', skills: catalog });
+      assert.equal(menu.children.length, 1);
+      assert.match(menu.textContent, /review-it.*Check changes/);
+      if (i === 0) menu.children[0].dispatch('mousedown');
+      else key('Tab');
+      assert.equal(prompt.value, '$review-it ');
+      assert.equal(skills.hidden, false);
+      const details = skills.children[0].children[0];
+      details.open = true;
+      details.dispatch('toggle');
+      assert.equal(ui.messages.at(-1)?.type, 'previewSkill');
+      ui.send({
+        type: 'skillPreview',
+        name: 'review-it',
+        digest: 'abc',
+        instructions: 'Check <script> tags',
+      });
+      assert.match(skills.textContent, /Check <script> tags/);
+      input('$review-it my request');
+      ui.doc.getElementById('send').dispatch('click');
+      const message = ui.messages.at(-1)!;
+      assert.equal(message.type, 'submitPrompt');
+      assert.equal(message.skillAccountId, agent.accountId);
+      assert.equal(message.agentId, agent.id);
+      assert.equal(message.mode, 'queue');
+      assert.equal(JSON.stringify(message.skills), '[{"name":"review-it","digest":"abc"}]');
+      ui.send({ type: 'promptAccepted', requestId: message.requestId });
+      assert.equal(skills.hidden, true);
+    }
+    input('$');
+    ui.send({ type: 'skillList', skills: catalog });
+    key('ArrowDown');
+    key('Enter');
+    assert.equal(prompt.value, '$teach-it ');
+    input('ordinary prompt');
+    assert.equal(skills.hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('restored skill choices belong to their original draft session and can be removed', () => {
+  const previous = globalThis.document;
+  try {
+    for (const sessionId of ['draft', 'different']) {
+      const ui = mount({
+        draft: '$review-it check',
+        sessionId: 'draft',
+        skills: [{ name: 'review-it', digest: 'abc' }],
+      });
+      globalThis.document = ui.doc as unknown as Document;
+      ui.send({
+        type: 'state',
+        state: {
+          sessionId,
+          accounts: [],
+          agents: [],
+          history: [],
+          view: 'chat',
+          pendingApprovals: [],
+        },
+      });
+      const skills = ui.doc.getElementById('selected-skills');
+      assert.equal(skills.hidden, sessionId !== 'draft');
+      if (sessionId === 'draft') {
+        descendants(skills, (n) => n.title === 'Remove $review-it')[0].dispatch('click');
+        assert.equal(skills.hidden, true);
+        assert.equal(ui.doc.getElementById('prompt').value, 'check');
+      }
+    }
   } finally {
     globalThis.document = previous;
   }

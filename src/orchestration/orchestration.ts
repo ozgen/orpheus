@@ -1,3 +1,4 @@
+import { skillPrompt } from '../context/skills.ts';
 import { ResponseBuffer } from './responseBuffer.ts';
 import {
   DelegationAuthorization,
@@ -268,6 +269,7 @@ export class Orchestration {
     expectedAccountId?: string,
     reviewFor?: SessionTask['reviewFor'],
     returnThreadRef?: string,
+    skills?: SessionTask['skills'],
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
@@ -282,6 +284,7 @@ export class Orchestration {
       recipientAccountId: agent.accountId,
       reviewFor,
       returnThreadRef,
+      skills,
       status: 'queued',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1202,6 +1205,7 @@ export class Orchestration {
       recipientAccountId: existingTask?.recipientAccountId ?? agent.accountId,
       reviewFor: existingTask?.reviewFor,
       returnThreadRef: existingTask?.returnThreadRef,
+      skills: existingTask?.skills,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1357,7 +1361,7 @@ export class Orchestration {
         throw new Error('Recipient account changed. Review and resubmit the prompt.');
       controller.signal.throwIfAborted();
       const { threadRef } = await untilAborted(
-        adapter.submitPrompt(existingThreadRef, text, {
+        adapter.submitPrompt(existingThreadRef, skillPrompt(text, task.skills), {
           ...agent,
           ...permissions,
           sessionId,

@@ -1615,3 +1615,39 @@ button[data-copy-state='copied'] {
   font-size: 11px;
   color: var(--vscode-textLink-foreground);
 }
+#mentions li span {
+  display: block;
+  font-size: 0.9em;
+  opacity: 0.85;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#selected-skills {
+  padding: 6px 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+#selected-skills > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+#selected-skills details {
+  flex: 1;
+  min-width: 0;
+}
+#selected-skills summary {
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+  overflow-wrap: anywhere;
+}
+#selected-skills pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--vscode-editor-font-size);
+}
+#selected-skills small {
+  color: var(--vscode-descriptionForeground);
+}

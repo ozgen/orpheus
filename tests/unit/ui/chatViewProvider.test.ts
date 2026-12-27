@@ -2656,3 +2656,63 @@ test('review survives reopening, returns only on user request and ends after the
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('skill picker checks trust, account and revision and freezes only the selected instructions for a queued turn', async () => {
+  const { dir, api, host, clipboardReplies, sessions, adapter, states } = await setup(false);
+  const original = process.env.CODEX_HOME;
+  try {
+    process.env.CODEX_HOME = dir;
+    const path = join(dir, 'skills', 'fixture');
+    await mkdir(path, { recursive: true });
+    const file = join(path, 'SKILL.md');
+    await writeFile(file, '---\nname: fixture-it\ndescription: Test\n---\nFirst instructions');
+    api.workspace.isTrusted = false;
+    await assert.rejects(host.handleMessage({ type: 'listSkills' }), /Trust/);
+    api.workspace.isTrusted = true;
+    await host.handleMessage({ type: 'listSkills' });
+    const catalog = clipboardReplies.at(-1)!;
+    assert.ok(catalog.type === 'skillList');
+    const choice = catalog.skills.find((s) => s.name === 'fixture-it')!;
+    assert.ok(choice);
+    assert.ok(!JSON.stringify(choice).includes('First instructions'));
+    await host.handleMessage({ type: 'previewSkill', choice });
+    assert.equal(clipboardReplies.at(-1)?.type, 'skillPreview');
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'coder', true);
+    const message = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      skillAccountId: 'account',
+      skills: [choice],
+      text: '$fixture-it check',
+    } as const;
+    const request = { ...message, skills: [choice] };
+    await assert.rejects(host.handleMessage({ ...request, skillAccountId: 'other' }), /recipient/);
+    await assert.rejects(host.handleMessage({ ...request, mode: 'steer' }), /separate turn/);
+    await host.handleMessage(request);
+    const task = (await sessions.get('default'))!.tasks![0];
+    assert.equal(task.description, request.text);
+    assert.equal(task.skills?.[0].instructions, 'First instructions');
+    assert.ok(!JSON.stringify(states.at(-1)).includes('First instructions'));
+    await writeFile(file, '---\nname: fixture-it\n---\nNew instructions');
+    await assert.rejects(host.handleMessage(request), /changed/);
+    await host.handleMessage({
+      type: 'queueAction',
+      sessionId: 'default',
+      agentId: 'coder',
+      action: 'run',
+      ids: [task.id],
+    });
+    assert.equal(adapter.calls.length, 1);
+    assert.match(adapter.calls[0].prompt, /First instructions/);
+    assert.doesNotMatch(adapter.calls[0].prompt, /New instructions/);
+    assert.equal((await sessions.get('default'))?.history[0].content, request.text);
+  } finally {
+    if (original === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = original;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

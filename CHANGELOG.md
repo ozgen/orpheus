@@ -6,6 +6,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Added
 
+- Type `$` to find personal engineering skills, review the instructions and include them in a chat turn with any available agent.
 - Local chat with streaming, cancellation, persisted conversations and multiple independent agent aliases per account.
 - Codex integration through the pinned app-server and ChatGPT sign-in.
 - GitHub Copilot device-code authentication, model discovery and quota display, with the official CLI runtime bundled in the packaged extension.

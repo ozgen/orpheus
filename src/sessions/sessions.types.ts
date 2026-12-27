@@ -1,3 +1,4 @@
+import type { PromptSkill } from '../context/skills.ts';
 import type {
   AgentPermissionOverride,
   EffectivePermissions,
@@ -118,6 +119,7 @@ export interface SessionTask {
   recipientAccountId?: string;
   reviewFor?: { agentId: string; accountId: string; threadRef: string };
   returnThreadRef?: string;
+  skills?: PromptSkill[];
   delegationGrantId?: string;
   agentAlias?: string;
   responseParts?: ResponsePart[];

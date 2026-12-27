@@ -1,3 +1,4 @@
+import { discoverSkills, resolveSkills } from '../context/skills.ts';
 import { QueueScheduler } from '../orchestration/queueScheduler.ts';
 import { discussionPrompt } from '../context/discussion.ts';
 import {
@@ -329,6 +330,32 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'settings':
         await this.showSettings();
         return;
+      case 'listSkills': {
+        if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to use skills.');
+        const catalog = await discoverSkills();
+        this.post({
+          type: 'skillList',
+          skills: Array.from(catalog.values(), ({ name, description, digest }) => ({
+            name,
+            description,
+            digest,
+          })),
+        });
+        return;
+      }
+      case 'previewSkill': {
+        if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to use skills.');
+        const skill = (await discoverSkills()).get(message.choice?.name);
+        if (!skill || skill.digest !== message.choice.digest)
+          throw new Error('Skill changed. Select it again.');
+        this.post({
+          type: 'skillPreview',
+          name: skill.name,
+          digest: skill.digest,
+          instructions: skill.instructions,
+        });
+        return;
+      }
       case 'ready':
         await this.postState();
         return;
@@ -868,9 +895,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       message.sequence = ++this.sequence;
       const state = message.state;
       if (state.sessionId)
-        state.tasks = state.tasks?.map((task) =>
-          this.orchestration.liveTask(state.sessionId!, task),
-        );
+        state.tasks = state.tasks?.map((task) => {
+          const live = this.orchestration.liveTask(state.sessionId!, task);
+          // Keep the instruction snapshot in local storage, out of routine webview updates.
+          return live.skills?.length
+            ? { ...live, skills: live.skills.map(({ name }) => ({ name, instructions: '' })) }
+            : live;
+        });
     }
     void this.view?.webview.postMessage(message);
   }
@@ -1149,6 +1180,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      if (
+        message?.skills &&
+        (!message.agentId ||
+          !message.sessionId ||
+          message.mode !== 'queue' ||
+          message.skillAccountId !== agent.accountId)
+      )
+        throw new Error('Check the skill recipient and send as a separate turn.');
+      const skills = message?.skills ? await resolveSkills(message.skills, text) : undefined;
+      if (skills && sessionId !== this.sessionId)
+        throw new Error('Conversation changed. Review skills before sending.');
       let reviewFor: { agentId: string; accountId: string; threadRef: string } | undefined;
       let returnThreadRef: string | undefined;
       const reply = message?.discussion;
@@ -1240,6 +1282,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           agent.accountId,
           reviewFor,
           returnThreadRef,
+          skills,
         );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });

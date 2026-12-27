@@ -1,3 +1,4 @@
+import { hasSkillToken } from '../context/skills.ts';
 import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
 import type {
@@ -273,6 +274,7 @@ export class SessionStore {
         task.steering
       )
         throw new Error('Prompt or active task is no longer eligible for steering');
+      if (task.skills?.length) throw new Error('Skills require a separate turn');
       if (task.reviewFor || task.returnThreadRef)
         throw new Error('A discussion needs a separate turn. Leave this prompt queued.');
       if (task.attachments?.length)
@@ -366,6 +368,8 @@ export class SessionStore {
           if (task.status !== 'queued' || !text?.trim())
             throw new Error('Only pending prompts can be edited');
           if (text !== task.description) delete task.reviewFor;
+          if (task.skills)
+            task.skills = task.skills.filter((skill) => hasSkillToken(text, skill.name));
           task.description = text;
           if (attachments !== undefined) task.attachments = attachments;
         }

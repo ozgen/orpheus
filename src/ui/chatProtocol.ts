@@ -1,3 +1,4 @@
+import type { SkillChoice, SkillSummary } from '../context/skills.ts';
 import type { DiscussionQuote } from '../context/discussion.ts';
 import type { PromptOptions } from '../providers/provider.contract.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
@@ -69,6 +70,8 @@ export interface ChatRenderState {
 
 // Full snapshots establish a baseline. Each sequenced update replaces one running response.
 export type HostMessage =
+  | { type: 'skillList'; skills: SkillSummary[] }
+  | { type: 'skillPreview'; name: string; digest: string; instructions: string }
   | { type: 'state'; state: ChatRenderState; sequence?: number }
   | {
       type: 'responseUpdate';
@@ -84,6 +87,8 @@ export type HostMessage =
   | { type: 'attachmentRejected'; requestId?: string; name: string; reason: string };
 
 export type WebviewMessage =
+  | { type: 'listSkills' }
+  | { type: 'previewSkill'; choice: SkillChoice }
   | { type: 'ready' }
   | {
       type: 'openChangeDiff';
@@ -111,6 +116,8 @@ export type WebviewMessage =
       turnId?: string;
       requestId?: string;
       attachmentIds?: string[];
+      skills?: SkillChoice[];
+      skillAccountId?: string;
       discussion?: DiscussionQuote;
     }
   | {
