@@ -265,15 +265,19 @@ export class Orchestration {
     text: string,
     attachments?: AttachmentRef[],
     draftIds?: string[],
+    expectedAccountId?: string,
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
+    if (expectedAccountId && expectedAccountId !== agent.accountId)
+      throw new Error('Recipient account changed. Review the recipient before sending.');
     const task: SessionTask = {
       id: randomUUID(),
       agentId,
       agentAlias: agent.alias,
       description: text,
       attachments,
+      recipientAccountId: agent.accountId,
       status: 'queued',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -300,6 +304,8 @@ export class Orchestration {
       try {
         const agent = await this.agents.get(agentId);
         if (!agent) throw new Error('Queued agent no longer exists');
+        if (task.recipientAccountId && agent.accountId !== task.recipientAccountId)
+          throw new Error('Recipient account changed. Review and resubmit the prompt.');
         yield* this.runTurn(
           sessionId,
           agent,
@@ -1140,6 +1146,7 @@ export class Orchestration {
       delegatedBy: existingTask?.delegatedBy ?? delegatedBy,
       description: text,
       attachments: existingTask?.attachments,
+      recipientAccountId: existingTask?.recipientAccountId,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',

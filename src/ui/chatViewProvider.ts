@@ -1,3 +1,4 @@
+import { discussionPrompt } from '../context/discussion.ts';
 import {
   copilotPermissionModes,
   copilotApprovalOptions,
@@ -1151,7 +1152,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.ensureSession();
       const sessionId = message?.sessionId ?? this.sessionId;
       if (sessionId !== this.sessionId) throw new Error('Conversation changed; draft retained');
-      const mentioned = text.match(/^@([^\s]+)\s+([\s\S]+)$/);
+      const mentioned = !message?.discussion && text.match(/^@([^\s]+)\s+([\s\S]+)$/);
       if (mentioned) {
         agentAlias = mentioned[1];
         text = mentioned[2];
@@ -1160,6 +1161,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
+      const reply = message?.discussion;
+      if (reply) {
+        if (
+          !message.sessionId ||
+          !message.agentId ||
+          reply.accountId !== agent.accountId ||
+          reply.sourceId === agent.id ||
+          typeof reply.quote !== 'string' ||
+          !reply.quote.trim() ||
+          message.mode !== 'queue' ||
+          message.attachmentIds?.length
+        )
+          throw new Error('Check the discussion recipient and quote before sending.');
+        const source = await this.agents.get(reply.sourceId);
+        if (
+          !source ||
+          source.alias !== reply.sourceAlias ||
+          !(await this.sessions.get(sessionId))?.history.some(
+            (entry) => entry.role === 'assistant' && entry.agentId === source.id,
+          )
+        )
+          throw new Error('The quoted agent or conversation changed. Select the reply again.');
+        text = discussionPrompt(text, reply);
+      }
       if (agent.provider === 'antigravity' && message?.mode === 'steer')
         throw new Error(ANTIGRAVITY_STEERING_UNAVAILABLE_REASON);
       this.registryFor(agent.provider);
@@ -1185,6 +1210,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           text,
           undefined,
           message?.attachmentIds,
+          agent.accountId,
         );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });

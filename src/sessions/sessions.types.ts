@@ -114,6 +114,7 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  recipientAccountId?: string;
   delegationGrantId?: string;
   agentAlias?: string;
   responseParts?: ResponsePart[];

@@ -51,6 +51,16 @@ export function renderChatHtml({
     <div id="composer">
       <ul id="mentions" hidden></ul>
       <div id="attachments" hidden></div>
+      <section id="discussion" hidden aria-label="Review a reply with another agent">
+        <div class="discussion-heading">
+          <strong id="discussion-route"></strong>
+          <button type="button" class="quiet" id="remove-quote" aria-label="Remove quoted reply">×</button>
+        </div>
+        <details><summary>Review quoted reply</summary>
+          <textarea id="discussion-quote" rows="5" aria-label="Edit quoted reply"></textarea>
+        </details>
+        <div id="discussion-note"></div>
+      </section>
 
       <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
       <div id="composer-controls">

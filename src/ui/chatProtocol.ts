@@ -1,3 +1,4 @@
+import type { DiscussionQuote } from '../context/discussion.ts';
 import type { PromptOptions } from '../providers/provider.contract.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
 import type { ProviderId } from '../accounts/accounts.types.ts';
@@ -66,7 +67,7 @@ export interface ChatRenderState {
   draftAttachments?: Record<string, AttachmentRef[]>;
 }
 
-// Host messages replace the full webview state; the webview does not accumulate deltas.
+// Full snapshots establish a baseline. Each sequenced update replaces one running response.
 export type HostMessage =
   | { type: 'state'; state: ChatRenderState; sequence?: number }
   | {
@@ -110,6 +111,7 @@ export type WebviewMessage =
       turnId?: string;
       requestId?: string;
       attachmentIds?: string[];
+      discussion?: DiscussionQuote;
     }
   | {
       type: 'queueAction';

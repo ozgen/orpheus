@@ -1578,3 +1578,39 @@ button[data-copy-state='copied'] {
   padding: 2px 4px;
   font-size: 10px;
 }
+
+#discussion {
+  border-left: 2px solid var(--vscode-focusBorder);
+  background: var(--vscode-textBlockQuote-background);
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.discussion-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#discussion summary {
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+}
+#discussion-quote {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  min-height: 60px;
+  max-height: 28vh;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+#discussion-note {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+.response-actions .ask-agent {
+  font-size: 11px;
+  color: var(--vscode-textLink-foreground);
+}

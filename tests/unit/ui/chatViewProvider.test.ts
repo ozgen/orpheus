@@ -2380,3 +2380,61 @@ test('100 streamed chunks keep checkpoint writes and chat payloads bounded', asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('discussion keeps user guidance and shares only the edited quote with the selected account', async () => {
+  const { dir, sessions, host, agents, accounts } = await setup(false);
+  try {
+    await accounts.create({
+      id: 'other',
+      provider: 'codex',
+      label: 'Second account',
+      credentialHandle: {},
+    });
+    await agents.create({
+      id: 'reviewer',
+      alias: 'reviewer',
+      accountId: 'other',
+      provider: 'codex',
+    });
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'reviewer', true);
+    await sessions.appendHistory('default', {
+      agentId: 'coder',
+      role: 'assistant',
+      content: 'private notes and suggestion',
+      timestamp: new Date().toISOString(),
+    });
+    const message = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'reviewer',
+      agentAlias: 'reviewer',
+      text: '@coder prefers 1. Check 2.',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        accountId: 'other',
+        quote: 'suggestion',
+      },
+    } as const;
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, accountId: 'account' },
+        }),
+      /recipient/,
+    );
+    await host.handleMessage(message);
+    const tasks = (await sessions.get('default'))!.tasks!;
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].agentId, 'reviewer');
+    assert.equal(tasks[0].recipientAccountId, 'other');
+    assert.match(tasks[0].description, /@coder prefers 1. Check 2./);
+    assert.match(tasks[0].description, /> suggestion/);
+    assert.doesNotMatch(tasks[0].description, /private notes/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

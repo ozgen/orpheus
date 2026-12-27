@@ -138,6 +138,14 @@
     };
     setAction(byId('send'), working ? preferred : 'queue', true);
   }
+  function agentLabel(agent) {
+    const provider =
+      { codex: 'Codex', claude: 'Claude', copilot: 'Copilot', antigravity: 'Gemini' }[
+        agent.provider
+      ] || agent.provider;
+    const label = currentState.accounts.find((account) => account.id === agent.accountId)?.label;
+    return ['@' + agent.alias, provider, label].filter(Boolean).join(' · ');
+  }
   let agentRosterSignature;
   function renderAgents() {
     if (document.activeElement === agentSelect) return;
@@ -162,7 +170,7 @@
     }
     currentState.agents.forEach((agent, index) => {
       const option = agentSelect.children[index];
-      const label = `@${agent.alias} · ${!agentAvailable(agent) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
+      const label = `${agentLabel(agent)} · ${!agentAvailable(agent) ? 'Unavailable' : isWorking(agent.alias) ? 'Working' : currentState.queuePaused?.[agent.id] ? 'Queue paused' : 'Available'}`;
       if (option.textContent !== label) option.textContent = label;
       const title =
         agent.provider === 'antigravity'
@@ -170,6 +178,7 @@
           : agent.provider === 'codex'
             ? 'Codex'
             : agent.provider;
+
       if (option.title !== title) option.title = title;
     });
   }
@@ -1030,16 +1039,81 @@
     row.label.textContent = author;
     return row;
   }
-  function renderResponseActions(row, markdown) {
+  let discussion;
+  function clearDiscussion() {
+    discussion = undefined;
+    byId('discussion').hidden = true;
+    byId('discussion-quote').value = '';
+    promptEl.placeholder = 'Ask your agent anything…';
+  }
+  function showDiscussion() {
+    if (!discussion) return;
+    if (discussion.sessionId !== currentState.sessionId) {
+      clearDiscussion();
+      return;
+    }
+    const target = currentState.agents.find(
+      (a) => a.id === discussion.targetId && a.accountId === discussion.accountId,
+    );
+    byId('discussion').hidden = false;
+    byId('discussion-route').textContent =
+      '@' + discussion.sourceAlias + ' → ' + (target ? agentLabel(target) : 'Select a recipient');
+    byId('discussion-note').textContent =
+      'Send shares this quote and your message. The recipient keeps its existing permissions.';
+    promptEl.placeholder = 'What should they verify or challenge?';
+  }
+  byId('remove-quote').addEventListener('click', clearDiscussion);
+  function discussReply(row) {
+    if (pendingPrompt || !row.markdown) return;
+    const candidates = currentState.agents.filter(
+      (a) => a.id !== row.sourceId && agentAvailable(a),
+    );
+    const recipient = candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
+    if (!recipient) return;
+    discussion = {
+      sessionId: currentState.sessionId,
+      sourceId: row.sourceId,
+      sourceAlias: row.sourceAlias,
+      targetId: recipient.id,
+      accountId: recipient.accountId,
+    };
+    byId('discussion-quote').value = row.markdown;
+    agentSelect.value = recipient.alias;
+    save();
+    notifyComposerSelection();
+    renderSelection();
+    renderExecutionControls();
+    renderQueue();
+    renderAttachments();
+    showDiscussion();
+    promptEl.focus?.();
+  }
+  function renderResponseActions(row, markdown, source) {
     if (!row.actions) {
       const actions = document.createElement('div');
       actions.className = 'response-actions';
       const copy = OrpheusMarkdown.iconButton('Copy response as Markdown');
       copy.classList.add('copy-response');
       copy.addEventListener('click', () => copyText('copyResponse', row.markdown, copy));
-      actions.appendChild(copy);
+      const ask = document.createElement('button');
+      ask.className = 'quiet ask-agent';
+      ask.textContent = 'Ask another agent';
+      ask.addEventListener('click', () => discussReply(row));
+      row.ask = ask;
+      actions.append(copy, ask);
       row.node.appendChild(actions);
       row.actions = actions;
+    }
+    if (source) {
+      row.sourceId = source.agentId;
+      row.sourceAlias =
+        source.agentAlias ||
+        currentState.agents.find((a) => a.id === source.agentId)?.alias ||
+        'agent';
+      row.ask.hidden =
+        !markdown?.trim() ||
+        (source.status && source.status !== 'completed') ||
+        !currentState.agents.some((a) => a.id !== source.agentId && agentAvailable(a));
     }
     row.markdown = markdown;
   }
@@ -1200,7 +1274,7 @@
         renderDelegation(child, index, pending, used),
       ),
     );
-    renderResponseActions(row, markdown);
+    renderResponseActions(row, markdown, task);
     const children = [summary, contextLine('Task', task.description), row.node];
     if (task.error) children.push(contextLine('Error', task.error));
     // Approvals stay in the conversation, outside every collapsed delegation.
@@ -1299,7 +1373,7 @@
           used,
           childDelegations(entry.taskId),
         );
-        renderResponseActions(row, entry.content);
+        renderResponseActions(row, entry.content, task || entry);
       }
       rows.push(row.node);
     }
@@ -1425,6 +1499,7 @@
     renderAgents();
     notifyComposerSelection();
     renderSelection();
+    showDiscussion();
     renderPlans();
     renderQueue();
     if (
@@ -1568,9 +1643,28 @@
   function submitComposer(mode) {
     const text = promptEl.value.trim();
     if (!text || !agentSelect.value || pendingPrompt) return;
-    const intendedAlias = text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    const intendedAlias = discussion
+      ? agentSelect.value
+      : text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
     const intendedAgent = currentState.agents.find((a) => a.alias === intendedAlias);
     if (!intendedAgent || !agentAvailable(intendedAgent)) return;
+    if (discussion) {
+      if (
+        discussion.sessionId !== currentState.sessionId ||
+        intendedAgent.id !== discussion.targetId ||
+        intendedAgent.accountId !== discussion.accountId ||
+        intendedAgent.id === discussion.sourceId ||
+        !byId('discussion-quote').value.trim() ||
+        currentDraftAttachments().length ||
+        text === '/compact'
+      ) {
+        byId('error').textContent =
+          'Select another recipient, keep a nonempty quote and remove draft attachments before discussing.';
+        byId('error').hidden = false;
+        return;
+      }
+      mode = 'queue';
+    }
     if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
       byId('error').textContent =
         'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
@@ -1602,14 +1696,23 @@
       text: promptEl.value,
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
+      discussion,
     };
     vscode.postMessage({
       type: 'submitPrompt',
       requestId,
       sessionId: currentState.sessionId,
-      agentId: currentState.agents.find(
-        (a) => a.alias === (text.match(/^@([^\s]+)\s/)?.[1] || agentSelect.value),
-      )?.id,
+      agentId: intendedAgent.id,
+      ...(discussion
+        ? {
+            discussion: {
+              sourceId: discussion.sourceId,
+              sourceAlias: discussion.sourceAlias,
+              accountId: discussion.accountId,
+              quote: byId('discussion-quote').value,
+            },
+          }
+        : {}),
       agentAlias: agentSelect.value,
       text,
       mode: submitMode,
@@ -1632,6 +1735,12 @@
     updateMentions();
   });
   agentSelect.addEventListener('change', () => {
+    if (discussion) {
+      const target = currentState.agents.find((a) => a.alias === agentSelect.value);
+      discussion = { ...discussion, targetId: target?.id, accountId: target?.accountId };
+      showDiscussion();
+    }
+    renderAttachments();
     save();
     notifyComposerSelection();
     renderSelection();
@@ -2171,6 +2280,7 @@
           promptEl.value === pendingPrompt.text
         )
           promptEl.value = '';
+        if (pendingPrompt.discussion && pendingPrompt.discussion === discussion) clearDiscussion();
         pendingPrompt = undefined;
         save();
         resizePrompt();

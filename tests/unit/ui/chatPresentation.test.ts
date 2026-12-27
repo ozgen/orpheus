@@ -750,3 +750,44 @@ test('incremental chat rejects stale frames and requests a snapshot on a gap', (
     globalThis.document = previous;
   }
 });
+
+test('Ask another agent previews the destination and an editable quote without sending', () => {
+  const ui = mountPresentation(),
+    previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const s = delegatedState();
+    s.accounts = [
+      { id: 'account', label: 'Work', connected: true },
+      { id: 'other', label: 'Personal', connected: true },
+    ];
+    s.agents[1].accountId = 'other';
+    ui.state(s);
+    const actions = descendants(ui.doc.getElementById('history'), (node) =>
+      node.className.includes('ask-agent'),
+    );
+    actions.at(-1)!.dispatch('click');
+    assert.equal(
+      ui.messages.some((m) => m.type === 'submitPrompt'),
+      false,
+    );
+    assert.match(
+      ui.doc.getElementById('discussion-route').textContent,
+      /coder.*reviewer.*Codex.*Personal/,
+    );
+    const quote = ui.doc.getElementById('discussion-quote');
+    assert.equal(quote.value, 'Originating final response');
+    quote.value = 'Second proposal';
+    ui.doc.getElementById('prompt').value = 'Accept point one. Check point two.';
+    ui.doc.getElementById('send').dispatch('click');
+    const request = ui.messages.at(-1)!;
+    assert.equal(request.type, 'submitPrompt');
+    assert.equal(request.agentId, 'reviewer');
+    assert.equal((request.discussion as { quote: string }).quote, 'Second proposal');
+    assert.equal(request.mode, 'queue');
+    ui.deliver({ type: 'promptAccepted', requestId: request.requestId });
+    assert.equal(ui.doc.getElementById('discussion').hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
