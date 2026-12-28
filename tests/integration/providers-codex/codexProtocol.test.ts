@@ -111,7 +111,7 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
   const reads = [conversation, binary, process.execPath];
   const filesystem =
     process.platform === 'win32'
-      ? `{":root"="read",${JSON.stringify(privateRepo)}="deny"}`
+      ? `{":root"="read",${JSON.stringify(privateRepo)}="deny",${JSON.stringify(writable)}="write",${JSON.stringify(join(writable, '.git'))}="read"}`
       : `{":minimal"="read",${JSON.stringify(writable)}="write",${JSON.stringify(join(writable, '.git'))}="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
   client.spawn(
     binary,
@@ -170,6 +170,34 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
     );
     assert.equal(allowed.exitCode, 0, allowed.stderr);
     assert.equal(allowed.stdout, 'allowed');
+    const write = async (path: string) =>
+      client.request<{ exitCode: number; stderr: string }>('command/exec', {
+        cwd: conversation,
+        command: [
+          process.execPath,
+          `--openssl-config=${opensslConfig}`,
+          '-e',
+          'require("node:fs").writeFileSync(process.argv[1],"ok")',
+          path,
+        ],
+      });
+    const changed = await write(join(writable, 'result.txt'));
+    assert.equal(changed.exitCode, 0, changed.stderr);
+    assert.equal(await readFile(join(writable, 'result.txt'), 'utf8'), 'ok');
+    for (const path of [join(conversation, 'denied.txt'), join(writable, '.git', 'denied.txt')]) {
+      if (process.platform === 'win32') {
+        await assert.rejects(
+          write(path),
+          (error) =>
+            error instanceof JsonRpcError &&
+            /EPERM|EACCES/.test(error.message) &&
+            error.message.includes(path),
+        );
+      } else {
+        assert.notEqual((await write(path)).exitCode, 0);
+      }
+      await assert.rejects(readFile(path), { code: 'ENOENT' });
+    }
     const deniedFile = join(privateRepo, 'denied.txt');
     const denied = client.request<{ exitCode: number; stdout: string }>('command/exec', {
       command: read(deniedFile),
@@ -185,22 +213,6 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
       });
     } else {
       const result = await denied;
-      const write = async (path: string) =>
-        client.request<{ exitCode: number; stderr: string }>('command/exec', {
-          cwd: conversation,
-          command: [
-            process.execPath,
-            `--openssl-config=${opensslConfig}`,
-            '-e',
-            'require("node:fs").writeFileSync(process.argv[1],"ok")',
-            path,
-          ],
-        });
-      const changed = await write(join(writable, 'result.txt'));
-      assert.equal(changed.exitCode, 0, changed.stderr);
-      assert.equal(await readFile(join(writable, 'result.txt'), 'utf8'), 'ok');
-      assert.notEqual((await write(join(conversation, 'denied.txt'))).exitCode, 0);
-      assert.notEqual((await write(join(writable, '.git', 'denied.txt'))).exitCode, 0);
       assert.notEqual(result.exitCode, 0);
       assert.equal(result.stdout, '');
     }
