@@ -334,6 +334,7 @@ jobs:
           import os
           import sys
           import zipfile
+          import re
           import json
 
           target = os.environ["TARGET"]
@@ -346,6 +347,25 @@ jobs:
           with zipfile.ZipFile(vsix_path) as z:
               names = z.namelist()
               pkg = json.loads(z.read("extension/package.json"))
+
+              # Local sync tools may create numbered copies of an entire native runtime.
+              copies = [
+                  name for name in names
+                  if name.startswith(("extension/node_modules/@openai/", "extension/node_modules/@github/"))
+                  and re.search(r" [0-9]+(?:\.[^/]*)?$", name)
+              ]
+              if copies or len(names) != len(set(names)):
+                  sys.exit(f"Duplicate package entries or runtime copies: {copies[:5]}")
+
+              required = {
+                  "extension/dist/extension.js", "extension/dist/mcpBridge.js",
+                  "extension/media/markdown.js", "extension/media/chat.js",
+                  "extension/media/chat.css", "extension/media/management.js",
+                  "extension/media/management.css", "extension/THIRD_PARTY_LICENSES.md",
+              }
+              missing = required.difference(names)
+              if missing:
+                  sys.exit(f"Missing extension resources: {sorted(missing)}")
 
               if pkg["version"] != version:
                   sys.exit(
@@ -457,6 +477,7 @@ jobs:
           import os
           import sys
           import zipfile
+          import re
           import json
 
           targets = os.environ["TARGETS_CSV"].split(",")

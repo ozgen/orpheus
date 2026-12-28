@@ -26,3 +26,7 @@ CLAUDE.md
 **/*.patch
 **/*.diff
 **/*.vsix
+dist/**/*.map
+media/demo.gif
+media/orpheus-icon_v0.png
+.prettierignore
