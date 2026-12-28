@@ -7,7 +7,7 @@ const { download } = require('../../src/runtime/download.cjs');
 const lock = require('../../package-lock.json').packages;
 const manifest = require('../../src/runtime/manifest.json');
 
-test('all six targets pin three official archives, matching bundled versions where applicable', () => {
+test('all six targets pin three official archives, matching development versions where applicable', () => {
   assert.equal(Object.keys(manifest).length, 6);
   for (const platform of ['darwin', 'linux', 'win32'])
     for (const arch of ['x64', 'arm64']) {
@@ -101,7 +101,11 @@ test('reuses the verified package offline and refuses a changed helper', async (
     );
     await writeFile(join(source, 'package', 'helper'), 'helper');
     const archive = join(stage, 'fixture.tgz');
-    require('node:child_process').execFileSync('tar', ['-czf', archive, '-C', source, 'package']);
+    const tar =
+      process.platform === 'win32'
+        ? join(process.env.SystemRoot, 'System32', 'tar.exe')
+        : '/usr/bin/tar';
+    require('node:child_process').execFileSync(tar, ['-czf', archive, '-C', source, 'package']);
     return { archive };
   });
   assert.equal(await install(root, 'claude', false, signal), path);
