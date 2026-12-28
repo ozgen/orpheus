@@ -33,10 +33,15 @@ function checkPicker() {
     const body = get('.choice-body');
     const action = get('.choice-controls button:last-child');
     const before = action.getBoundingClientRect();
+    const choices = Array.from(body.querySelectorAll('button.approval-option'));
+    const fits =
+      choices.length === 3 &&
+      choices.every((choice) => choice.scrollHeight <= choice.clientHeight + 1);
     body.scrollTop = body.scrollHeight;
     results.push({
       label: action.textContent,
       visible:
+        fits &&
         before.height > 0 &&
         before.top >= body.getBoundingClientRect().bottom &&
         before.bottom <= get('#reply-choices').getBoundingClientRect().bottom &&

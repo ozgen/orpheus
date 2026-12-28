@@ -642,7 +642,7 @@ summary:hover {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;
 }
-.approval .approval-option {
+#history .approval .approval-option {
   min-height: 28px;
   padding: 6px 8px;
   line-height: 1.4;
