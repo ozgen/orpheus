@@ -1,3 +1,4 @@
+import { delegationTaskGuidance } from '../../context/context.ts';
 import type { AgentStore } from '../../agents/agents.ts';
 import type { SessionStore } from '../../sessions/sessions.ts';
 import type {
@@ -32,7 +33,11 @@ export const ORPHEUS_MCP_TOOLS = [
       type: 'object',
       properties: {
         alias: { type: 'string', description: "The teammate agent's alias to delegate to." },
-        task: { type: 'string', description: 'A concise, self-contained description of the task.' },
+        task: {
+          type: 'string',
+          description:
+            'A concise, self-contained description of the task. ' + delegationTaskGuidance,
+        },
       },
       required: ['alias', 'task'],
     },

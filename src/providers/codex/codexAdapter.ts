@@ -1,3 +1,4 @@
+import { delegationTaskGuidance } from '../../context/context.ts';
 import { validQuestions } from './userInput.ts';
 import { SteeringRejectedError } from '../provider.contract.ts';
 import { codexActivity } from './codexActivity.ts';
@@ -84,7 +85,10 @@ const DELEGATE_TOOL_SPEC = {
     type: 'object',
     properties: {
       alias: { type: 'string', description: "The teammate agent's alias to delegate to." },
-      task: { type: 'string', description: 'A concise, self-contained description of the task.' },
+      task: {
+        type: 'string',
+        description: 'A concise, self-contained description of the task. ' + delegationTaskGuidance,
+      },
     },
     required: ['alias', 'task'],
   },

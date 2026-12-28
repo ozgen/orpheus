@@ -4,6 +4,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.2 — Private preview — 2026-12-28
+
+### Fixed
+
+- Preserve partial answers and offer reviewed takeover after extension shutdown. An explicit Stop still cancels the turn.
+- Clarify delegation instructions for requests that combine literal text with an explanation.
+
 ## 0.1.1 — Private preview — 2026-12-28
 
 ### Fixed
