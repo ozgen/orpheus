@@ -460,6 +460,9 @@ jobs:
           print(f"OK: {vsix_path} validated for {target}")
           PYEOF
 
+      - name: Check isolated extension loading and PDF resources
+        run: python scripts/check-vsix.py orpheus-${{ matrix.target }}.vsix
+
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v4
         with:

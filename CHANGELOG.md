@@ -4,6 +4,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.1 — Private preview — 2026-12-28
+
+### Fixed
+
+- Include PDF.js metadata, standard fonts and licenses so the installed extension can load without development dependencies.
+
 ## 0.1.0 — Private preview — 2026-12-28
 
 ### Added
