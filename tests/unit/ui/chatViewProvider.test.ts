@@ -132,6 +132,10 @@ async function setup(
         menus.push(items);
         const pick = picks.shift();
         if (pick?.all) return items;
+        if (typeof pick?.prefix === 'string')
+          return items.find((item) =>
+            (item as { label: string }).label.startsWith(String(pick.prefix)),
+          );
         if (typeof pick?.row === 'number') return items[pick.row];
         return pick ?? { mode: 'conversation' };
       },
@@ -204,6 +208,15 @@ async function setup(
     undefined,
     attachmentStorage,
     fileGrants,
+    {
+      get: async (k) => grants.get(k),
+      store: async (k, v) => {
+        grants.set(k, v);
+      },
+      delete: async (k) => {
+        grants.delete(k);
+      },
+    },
   );
   const host = provider as unknown as {
     view: unknown;
@@ -3197,6 +3210,161 @@ test('pending question consults reviewers without answering, excludes secrets an
       reason: { answers: ['Renamed'] },
     });
     assert.equal(current(), undefined);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+async function takeoverFixture() {
+  const t = await setup(
+    false,
+    async () => ({ available: true }),
+    async () => true,
+  );
+  t.registry.ensureConnected = async () => t.adapter as never;
+  for (const alias of ['backup', 'last'])
+    await t.agents.create({ id: alias, alias, provider: 'codex', accountId: 'account' });
+  t.adapter.streamResponse = async function* () {
+    const n = t.adapter.calls.length;
+    if (n < 3) {
+      yield { type: 'delta', text: 'Progress ' + n };
+      yield {
+        type: 'error',
+        message: 'Usage limit reached',
+        failureReason: 'quota',
+        stopped: true,
+      };
+    } else {
+      yield { type: 'delta', text: 'Finished' };
+      yield { type: 'done' };
+    }
+  };
+  return t;
+}
+
+test('manual takeover previews an editable draft and leaves the original attempt and queue intact', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.host.submitPrompt('coder', 'Implement API');
+    const source = (await t.sessions.get('default'))!.tasks![0];
+    assert.equal(t.adapter.calls.length, 1);
+    assert.equal(source.status, 'failed');
+    assert.ok(t.states.at(-1)?.takeoverTasks?.includes(source.id));
+    t.picks.push({ row: 0 });
+    await t.host.handleMessage({ type: 'takeoverTask', sessionId: 'default', taskId: source.id });
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.text, /Implement API/);
+    assert.match(draft.text, /Progress 1/);
+    t.setWarningChoice('Cancel');
+    const send = () =>
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: 'Edited handover',
+      });
+    await send();
+    assert.equal(t.adapter.calls.length, 1);
+    t.setWarningChoice('Continue');
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'done' };
+    };
+    await send();
+    await send();
+    const after = (await t.sessions.get('default'))!;
+    assert.equal(t.adapter.calls.length, 2);
+    assert.equal(t.adapter.calls[1].prompt, 'Edited handover');
+    assert.equal(after.tasks![0].partialResult, 'Progress 1');
+    assert.equal(after.tasks![1].takeover?.sourceId, source.id);
+    assert.equal(after.queuePaused?.coder, true);
+    await assert.rejects(t.orchestration.retry('default', source.id).next(), /latest continuation/);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('opt-in fallback handles a chain once per agent and preserves independent threads', async () => {
+  const t = await takeoverFixture();
+  try {
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 0 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Implement API');
+    const after = (await t.sessions.get('default'))!;
+    assert.equal(t.adapter.calls.length, 3, JSON.stringify(t.states.at(-1)?.error));
+    assert.deepEqual(
+      after.tasks?.map((task) => task.status),
+      ['failed', 'failed', 'completed'],
+    );
+    assert.deepEqual(after.tasks?.at(-1)?.takeover?.visited, ['coder', 'backup', 'last']);
+    assert.match(t.adapter.calls[2].prompt, /Progress 1/);
+    assert.match(t.adapter.calls[2].prompt, /Progress 2/);
+    assert.equal(new Set(Object.values(after.providerThreadRefs)).size, 3);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback refuses to silently expand permissions or send a cancelled task', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.sessions.create('default');
+    await t.sessions.setAgentPermissions('default', 'backup', { permissionMode: 'workspaceWrite' });
+    t.picks.push({ row: 2 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Implement API');
+    assert.equal(t.adapter.calls.length, 1);
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.recipient, /workspaceWrite/);
+    await t.host.handleMessage({ type: 'sendHandover', sessionId: 'default', id: draft.id });
+    assert.equal(t.states.at(-1)?.handover, undefined);
+    assert.equal(t.adapter.calls.length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex quota before first output requires explicit consent for native Claude takeover', async () => {
+  const t = await setup(false, undefined, undefined, { isConnected: () => false }, () => true);
+  try {
+    await t.accounts.create({
+      id: 'claude',
+      provider: 'claude',
+      label: 'Claude account',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+    t.registry.ensureConnected = async () => t.adapter as never;
+    t.adapter.streamResponse = async function* () {
+      if (t.adapter.calls.length === 1)
+        yield { type: 'error', message: 'Limit reached', failureReason: 'quota', stopped: true };
+      else yield { type: 'done' };
+    };
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { row: 0 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Fix the tests');
+    assert.equal(t.adapter.calls.length, 1);
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.recipient, /@cla .*Claude account/);
+    assert.match(draft.text, /Fix the tests/);
+    const send = () =>
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: draft.text,
+      });
+    t.setWarningChoice('Continue');
+    await send();
+    assert.equal(t.adapter.calls.length, 1);
+    assert.match(t.warnings.at(-1)!.detail!, /without a verified filesystem sandbox/);
+    t.setWarningChoice('Authorize and continue');
+    await send();
+    assert.equal(t.adapter.calls.length, 2);
+    assert.equal(t.adapter.calls[1].threadRef, undefined);
+    assert.equal((await t.sessions.get('default'))!.tasks!.at(-1)?.recipientAccountId, 'claude');
   } finally {
     await rm(t.dir, { recursive: true, force: true });
   }

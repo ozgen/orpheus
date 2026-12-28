@@ -1367,7 +1367,34 @@
           taskId: task.id,
         });
       });
-      children.push(retry);
+      if (task.failureReason)
+        children.push(
+          contextLine(
+            'Stopped',
+            task.failureReason === 'quota' ? 'Provider limit reached' : 'Provider unavailable',
+          ),
+        );
+      const link = currentState.tasks?.find((t) => t.takeover?.sourceId === task.id);
+      if (link) {
+        const label = document.createElement('span');
+        label.textContent = 'Continued by @' + link.agentAlias;
+        children.push(label);
+      } else {
+        children.push(retry);
+        if (currentState.takeoverTasks?.includes(task.id)) {
+          const take = document.createElement('button');
+          take.className = 'quiet';
+          take.textContent = 'Continue with another agent';
+          take.addEventListener('click', () =>
+            vscode.postMessage({
+              type: 'takeoverTask',
+              sessionId: currentState.sessionId,
+              taskId: task.id,
+            }),
+          );
+          children.push(take);
+        }
+      }
     }
     reconcile(row.body, children);
   }
@@ -1482,7 +1509,7 @@
       );
     for (const [position, entry] of currentState.history.entries()) {
       const task = index.byId.get(entry.taskId);
-      if (task?.delegatedBy) {
+      if (task?.delegatedBy && !task.takeover) {
         if (!index.byId.has(task.parentTaskId) && !standaloneDelegations.has(task.id)) {
           rows.push(renderDelegation(task, index, pending, used));
           standaloneDelegations.add(task.id);
@@ -1498,12 +1525,14 @@
         key,
         entry.role,
         entry.role === 'user'
-          ? entry.steered || entry.queuedTaskId
-            ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
-            : task?.skills?.length
-              ? `You · Attached to @${entry.agentAlias || task.agentAlias || agent?.alias || 'Agent'} · ` +
-                task.skills.map((skill) => '$' + skill.name).join(', ')
-              : 'You'
+          ? task?.takeover
+            ? 'Takeover · @' + task.takeover.from + ' → @' + task.agentAlias
+            : entry.steered || entry.queuedTaskId
+              ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
+              : task?.skills?.length
+                ? `You · Attached to @${entry.agentAlias || task.agentAlias || agent?.alias || 'Agent'} · ` +
+                  task.skills.map((skill) => '$' + skill.name).join(', ')
+                : 'You'
           : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
       row.node.dataset.key = key;
@@ -1528,8 +1557,10 @@
     }
     for (const task of tasks.filter(
       (entry) =>
-        !entry.delegatedBy &&
-        (entry.status === 'running' || index.children.has(entry.id)) &&
+        (!entry.delegatedBy || entry.takeover) &&
+        (entry.status === 'running' ||
+          index.children.has(entry.id) ||
+          currentState.takeoverTasks?.includes(entry.id)) &&
         !index.replies.has(entry.id),
     )) {
       const agent = index.agents.get(task.agentId);
@@ -1555,6 +1586,7 @@
     for (const task of tasks)
       if (
         task.delegatedBy &&
+        !task.takeover &&
         !index.byId.has(task.parentTaskId) &&
         !standaloneDelegations.has(task.id)
       )
@@ -1641,7 +1673,15 @@
   byId('history-back').addEventListener('click', () => vscode.postMessage({ type: 'backToChat' }));
   historySearchEl.addEventListener('input', renderHistoryList);
 
+  let draftId;
   function render() {
+    const draft = currentState.handover;
+    byId('handover').hidden = !draft || currentState.view === 'history';
+    if (draft?.id !== draftId) {
+      draftId = draft?.id;
+      byId('handover-text').value = draft?.text || '';
+      byId('handover-title').textContent = draft ? 'Continue with ' + draft.recipient : '';
+    }
     const inHistoryView = currentState.view === 'history';
     historyListEl.hidden = !inHistoryView;
     if (inHistoryView) renderHistoryList();
@@ -1970,6 +2010,7 @@
       agentAvailable(agent),
       isWorking(agent?.alias),
       executionFor(agent?.alias),
+      currentState.takeoverTasks,
       [...queueEditors.keys()],
       tasks.map((t) => [
         t.id,
@@ -2047,6 +2088,7 @@
           Edit: 'rename',
           Remove: 'delete',
           Retry: 'retry',
+          'Continue with another agent': 'resume',
           'Steer now': 'steer',
           'Run now': 'resume',
           'Move to front': 'up',
@@ -2276,10 +2318,18 @@
           });
           move.disabled = index + step < 0 || index + step >= pending.length;
         }
-      } else if (['failed', 'interrupted', 'cancelled', 'timedOut'].includes(task.status))
+      } else if (
+        ['failed', 'interrupted', 'cancelled', 'timedOut'].includes(task.status) &&
+        !currentState.tasks.some((t) => t.takeover?.sourceId === task.id)
+      ) {
         button('Retry', () =>
           vscode.postMessage({ type: 'retryTask', sessionId, taskId: task.id }),
         );
+        if (currentState.takeoverTasks?.includes(task.id))
+          button('Continue with another agent', () =>
+            vscode.postMessage({ type: 'takeoverTask', sessionId, taskId: task.id }),
+          );
+      }
       if (!['dispatching', 'running'].includes(task.status))
         button('Remove', () => action('remove', [task.id]));
       if (menuBody) row.appendChild(menuBody.parentElement);
@@ -2518,6 +2568,19 @@
     }),
   );
 
+  byId('fallback').addEventListener('click', () =>
+    vscode.postMessage({ type: 'configureFallback', sessionId: currentState.sessionId }),
+  );
+  for (const action of ['send', 'cancel'])
+    byId('handover-' + action).addEventListener('click', () => {
+      if (draftId)
+        vscode.postMessage({
+          type: 'sendHandover',
+          sessionId: currentState.sessionId,
+          id: draftId,
+          text: action === 'send' ? byId('handover-text').value : undefined,
+        });
+    });
   byId('repositories').addEventListener('click', () =>
     vscode.postMessage({ type: 'manageRepositories', sessionId: currentState.sessionId }),
   );

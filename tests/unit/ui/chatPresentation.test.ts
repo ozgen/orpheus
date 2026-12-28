@@ -162,6 +162,34 @@ test('inline approvals follow their own activity, use numbered native choices an
     });
     assert.equal(action('Ask another agent'), undefined);
     assert.equal(action('Discuss with multiple'), undefined);
+    const failed = {
+      ...state,
+      pendingApprovals: [],
+      busy: false,
+      tasks: [{ ...state.tasks[0], status: 'failed', failureReason: 'quota', responseParts: [] }],
+      takeoverTasks: ['task'],
+    };
+    receive({ data: { type: 'state', state: failed } });
+    action('Continue with another agent').dispatch('click');
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
+      type: 'takeoverTask',
+      taskId: 'task',
+      sessionId: 'session',
+    });
+    const draft = {
+      ...failed,
+      handover: { id: 'draft', sessionId: 'session', recipient: '@cla', text: 'Task details' },
+    };
+    receive({ data: { type: 'state', state: draft } });
+    doc.getElementById('handover-text').value = 'Edited by user';
+    receive({ data: { type: 'state', state: draft } });
+    doc.getElementById('handover-send').dispatch('click');
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
+      type: 'sendHandover',
+      sessionId: 'session',
+      id: 'draft',
+      text: 'Edited by user',
+    });
   } finally {
     globalThis.document = previous;
   }

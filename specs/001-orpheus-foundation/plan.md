@@ -365,3 +365,7 @@ Use the pinned elevated native sandbox for Windows drive paths. Require explicit
 Route item/tool/requestUserInput through the originating turn, independently of native approvals. Keep the question and draft answers in memory. Users may preview a question or batch and send it to eligible reviewers via existing, authorized delegation. Require a human decision for each answer. Never forward secret questions or resolve permission requests through consultation. Abort pending UI work on turn termination.
 
 Use the optional `/plan` prefix for direct Codex turns that need blocking questions. Set read-only permissions and disable approval escalation for that turn. Explicitly restore default collaboration mode on ordinary turns so planning cannot persist on a reused thread.
+
+### Task takeover (accepted design)
+
+Keep the stopped task and create a linked continuation on another account or alias. Manual takeover starts a user-reviewed prompt with explicit confirmation of the recipient's permissions. Automatic fallback is opt-in per conversation or workspace, for provider-reported quota and availability errors only. Apply delegation authorization and permission ceilings, require fresh approval for broader access, and never retry actions with an unconfirmed stop. Bind automatic routing to current identities, workspace and permissions. Do not copy native thread references, attachments, raw tool logs or hidden model state. Exclude plans, delegated work and scoped repository turns. Preserve the source queue.

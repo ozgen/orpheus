@@ -118,6 +118,8 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  takeover?: import('../orchestration/takeover.ts').TakeoverLink;
+  failureReason?: import('../orchestration/takeover.ts').FailureReason;
   scopedRepositoryTurn?: boolean;
   repositoryRevision?: string;
   recipientAccountId?: string;

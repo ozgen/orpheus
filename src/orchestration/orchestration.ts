@@ -1,3 +1,4 @@
+import { eligibleSource, expandsAccess, fallbackReason, type TakeoverRequest } from './takeover.ts';
 import { skillPrompt } from '../context/skills.ts';
 import { ResponseBuffer } from './responseBuffer.ts';
 import {
@@ -258,6 +259,58 @@ export class Orchestration {
 
   onIdle?: (sessionId: string, agentId: string) => void;
 
+  async *takeover(
+    sessionId: string,
+    target: Agent,
+    text: string,
+    request: TakeoverRequest,
+  ): AsyncGenerator<StreamEvent> {
+    const { source, link } = request;
+    const session = await this.sessions.get(sessionId);
+    const current = session?.tasks?.find((t) => t.id === source.id);
+    const agent = await this.agents.get(target.id);
+    if (
+      !text.trim() ||
+      !session ||
+      !current ||
+      !agent ||
+      agent.alias !== target.alias ||
+      agent.accountId !== target.accountId ||
+      !eligibleSource(session, current) ||
+      current.startedAt !== source.startedAt ||
+      current.finishedAt !== source.finishedAt ||
+      current.agentId === target.id ||
+      current.takeover?.visited.includes(target.id) ||
+      this.isActive(sessionId, current.agentId)
+    )
+      throw new Error('The task or recipient changed. Review the handover again.');
+    const from = await this.agents.get(current.agentId);
+    if (!from || from.accountId !== current.recipientAccountId || from.alias !== current.agentAlias)
+      throw new Error('The source agent or account changed.');
+    if (
+      link.automatic &&
+      (!current.failureReason ||
+        current.status !== 'failed' ||
+        expandsAccess(current, agent, session))
+    )
+      throw new Error('A manual handover is required for this task or permission change.');
+    await request.validate();
+    yield* this.runTurn(
+      sessionId,
+      agent,
+      text,
+      session.workspacePath ?? undefined,
+      link.automatic ? from.id : undefined,
+      undefined,
+      link.automatic ? current.permissionCeiling : undefined,
+      undefined,
+      text,
+      undefined,
+      undefined,
+      request,
+    );
+  }
+
   async *handlePrompt(
     sessionId: string,
     agentAlias: string,
@@ -317,6 +370,7 @@ export class Orchestration {
     agentId: string,
     shouldContinue: () => boolean = () => true,
     taskId?: string,
+    onClaim?: (id: string) => void,
   ): AsyncGenerator<StreamEvent> {
     if (taskId && this.active.has(`${sessionId}:${agentId}`))
       throw new Error('This agent already has an active turn');
@@ -327,6 +381,7 @@ export class Orchestration {
           throw new Error('Prompt is no longer available or the agent already has a reserved turn');
         return;
       }
+      onClaim?.(task.id);
       try {
         const agent = await this.agents.get(agentId);
         if (!agent) throw new Error('Queued agent no longer exists');
@@ -1169,6 +1224,8 @@ export class Orchestration {
     if (!session) throw new Error('Retry session no longer exists');
     const task = await this.sessions.getTask(sessionId, taskId);
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (session.tasks?.some((t) => t.takeover?.sourceId === task.id))
+      throw new Error('Retry the latest continuation instead.');
     if (
       task.status !== 'failed' &&
       task.status !== 'interrupted' &&
@@ -1240,6 +1297,7 @@ export class Orchestration {
     approvalText?: string,
     approved?: RepositoryTicket,
     questionSignal?: AbortSignal,
+    takeover?: TakeoverRequest,
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
@@ -1276,6 +1334,7 @@ export class Orchestration {
           : existingTask;
     const task: SessionTask = {
       id: existingTask?.id ?? randomUUID(),
+      takeover: takeover?.link ?? existingTask?.takeover,
       agentId: agent.id,
       agentAlias: agent.alias,
       parentTaskId: existingTask?.parentTaskId ?? parent?.task.id,
@@ -1347,6 +1406,7 @@ export class Orchestration {
         task.delegationGrantId = admission.grantId;
       }
       controller.signal.throwIfAborted();
+      await takeover?.validate();
       await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching', {
         agentId: agent.id,
         agentAlias: agent.alias,
@@ -1498,6 +1558,8 @@ export class Orchestration {
       if (ticket)
         await this.sessions.repositoryGrants.validate(ticket, session, await this.agents.list());
       controller.signal.throwIfAborted();
+      await takeover?.validate();
+      controller.signal.throwIfAborted();
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(
           existingThreadRef,
@@ -1557,6 +1619,12 @@ export class Orchestration {
             failed = true;
             cancelled = event.cancelled ?? false;
             task.error = event.message;
+            task.failureReason =
+              event.failureReason ??
+              (agent.provider === 'codex' && event.stopped
+                ? undefined
+                : fallbackReason(event.message));
+            if (event.stopped) active.stop = undefined;
           }
           yield event;
         }
@@ -1582,6 +1650,7 @@ export class Orchestration {
       if (checkpointError) {
         task.status = 'failed';
         task.error = checkpointError.message;
+        task.failureReason = undefined;
       }
       await cleanupAttachments().catch(() => {});
       ownerSignal?.removeEventListener('abort', abortFromParent);

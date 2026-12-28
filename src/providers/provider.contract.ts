@@ -107,7 +107,13 @@ export type StreamEvent =
   | { type: 'activity'; activity: ExecutionActivity }
   | { type: 'activityOutput'; itemId: string; text: string }
   | { type: 'done' }
-  | { type: 'error'; message: string; cancelled?: boolean };
+  | {
+      type: 'error';
+      message: string;
+      cancelled?: boolean;
+      failureReason?: 'quota' | 'outage';
+      stopped?: boolean;
+    };
 
 export interface QuotaWindow {
   usedPercent: number;

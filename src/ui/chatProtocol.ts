@@ -34,6 +34,8 @@ export interface AgentSummary {
 }
 
 export interface ChatRenderState {
+  handover?: import('./takeovers.ts').HandoverDraft;
+  takeoverTasks?: string[];
   claudeAvailable?: boolean;
   antigravityAvailable?: boolean;
   accounts: AccountSummary[];
@@ -91,6 +93,9 @@ export type HostMessage =
   | { type: 'attachmentRejected'; requestId?: string; name: string; reason: string };
 
 export type WebviewMessage =
+  | { type: 'configureFallback'; sessionId: string }
+  | { type: 'takeoverTask'; sessionId: string; taskId: string }
+  | { type: 'sendHandover'; sessionId: string; id: string; text?: string }
   | import('./questions.ts').QuestionAction
   | { type: 'listSkills' }
   | { type: 'previewSkill'; choice: SkillChoice }

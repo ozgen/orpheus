@@ -1673,3 +1673,21 @@ button[data-copy-state='copied'] {
 .question-error {
   color: var(--vscode-errorForeground);
 }
+
+#handover {
+  padding: 8px;
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 6px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+#handover-text {
+  width: 100%;
+  display: block;
+  height: min(28vh, 280px);
+  resize: vertical;
+  overflow: auto;
+  margin: 8px 0;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+}

@@ -33,7 +33,7 @@ for (const failed of [false, true]) {
       assert.deepEqual(
         events,
         failed
-          ? [{ type: 'error', message: 'Fixture provider error' }]
+          ? [{ type: 'error', message: 'Fixture provider error', stopped: true }]
           : [{ type: 'delta', text: 'Recovered' }, { type: 'done' }],
       );
     } finally {
@@ -1292,6 +1292,29 @@ test('interactive plan mode resets on the next ordinary turn', async () => {
     const next = await inspectSentConfig(adapter, first.threadRef, { answerQuestions });
     assert.equal((first.sent.turn.collaborationMode as { mode: string }).mode, 'plan');
     assert.equal((next.sent.turn.collaborationMode as { mode: string }).mode, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('structured Codex failure codes take precedence over error message wording', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    for (const [code, reason] of [
+      ['usageLimitExceeded', 'quota'],
+      ['rateLimitExceeded', 'quota'],
+      ['serverOverloaded', 'outage'],
+      ['sandboxError', undefined],
+      ['unauthorized', undefined],
+    ]) {
+      const { threadRef } = await adapter.submitPrompt(undefined, 'limit-fixture:' + code);
+      const events = [];
+      for await (const e of adapter.streamResponse(threadRef)) events.push(e);
+      assert.equal(events.length, 1);
+      const failed = events[0];
+      assert.ok(failed.type === 'error' && failed.stopped);
+      assert.equal(failed.failureReason, reason);
+    }
   } finally {
     adapter.dispose();
   }

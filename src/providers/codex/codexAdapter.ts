@@ -334,13 +334,28 @@ export class CodexAdapter implements ProviderAdapter {
     );
     client.on(
       'turn/completed',
-      (p: { threadId: string; turn: { status: string; error?: { message: string } | null } }) => {
+      (p: {
+        threadId: string;
+        turn: { status: string; error?: { message: string; codexErrorInfo?: unknown } | null };
+      }) => {
+        const code = p.turn.error?.codexErrorInfo;
+        const reason =
+          code === 'usageLimitExceeded' || code === 'rateLimitExceeded'
+            ? 'quota'
+            : code === 'serverOverloaded' || code === 'internalServerError'
+              ? 'outage'
+              : undefined;
         this.push(
           p.threadId,
           p.turn.status === 'interrupted'
             ? { type: 'error', message: 'Codex turn interrupted', cancelled: true }
             : p.turn.status === 'failed'
-              ? { type: 'error', message: p.turn.error?.message ?? 'Codex turn failed' }
+              ? {
+                  type: 'error',
+                  message: p.turn.error?.message ?? 'Codex turn failed',
+                  stopped: true,
+                  ...(reason ? { failureReason: reason } : {}),
+                }
               : { type: 'done' },
         );
       },

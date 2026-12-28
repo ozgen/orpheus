@@ -226,6 +226,17 @@ rl.on('line', (line) => {
         break;
       }
       const input = req.params.input as { text: string }[];
+      if (input[0].text.startsWith('limit-fixture:')) {
+        send({ id: req.id, result: { turn: { id: 'fixture-turn' } } });
+        notify('turn/completed', {
+          threadId,
+          turn: {
+            status: 'failed',
+            error: { message: 'Usage limit reached', codexErrorInfo: input[0].text.split(':')[1] },
+          },
+        });
+        break;
+      }
       if (input[0].text === 'retry-error' || input[0].text === 'terminal-error') {
         const failed = input[0].text === 'terminal-error';
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });

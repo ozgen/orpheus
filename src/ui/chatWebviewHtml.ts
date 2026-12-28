@@ -26,6 +26,7 @@ export function renderChatHtml({
   <header><span class="brand"><img src="${logoUri}" alt="" />Orpheus</span><span id="status" role="status">Not connected</span></header>
   <div id="workspace-bar">
     <span id="workspace-label"></span>
+    <button id="fallback" class="quiet" title="Configure agent takeover after quota limits or outages">Fallback</button>
     <button id="repositories" class="quiet" title="Attach local Git repositories and assign agent permissions">Repos</button>
  <button id="change-workspace"  class="quiet" title="Change workspace for this conversation">Change</button>
   </div>
@@ -47,6 +48,12 @@ export function renderChatHtml({
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>
+      <section id="handover" hidden aria-label="Review task handover">
+        <strong id="handover-title"></strong>
+        <textarea id="handover-text" aria-label="Edit the handover before sending"></textarea>
+        <button id="handover-send">Review and send</button>
+        <button class="quiet" id="handover-cancel">Cancel</button>
+      </section>
       <div id="plan-panel" hidden></div>
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">

@@ -58,6 +58,20 @@ Use **Repos → Return to single workspace** to disconnect the set and restore o
 
 Only attach trusted code. The restrictions govern Codex sandbox filesystem operations. External MCP servers have independent permissions. Repository settings do not redact shared chat content, attachments or agent messages. See [provider capabilities](docs/provider-capabilities.md).
 
+## Continue a stopped task with another agent
+
+In a trusted single workspace, select **Continue with another agent** on a failed, timed-out or interrupted direct task. Pick a recipient, edit the handover and choose **Review and send**. Verify the account and permissions. If Codex stops after reaching its limit, for example, you can start a new task with `@cla` in the Claude development host. Native Claude has broader access than a sandboxed Codex turn and requires explicit confirmation. The original task stays visible and its paused queue stays with the original agent.
+
+The editable handover includes the prompt, steering messages, partial response, provider-reported changes, failed activity titles and selected skill instructions. It lists current Git filenames when available. They may include unrelated edits. The recipient uses its own thread and checks the working tree. Attachments, private reasoning and raw tool logs are excluded. Review text before sharing across accounts.
+
+Use **Fallback** beside **Repos** to select a mode.
+
+- **Manual takeover** is the default. Use **Retry** instead to wait for the original provider and try again later.
+- **Automatic for this conversation** or **Always for this workspace** lets you select an ordered chain, such as `@coder → @cla → @rev`. Confirm the recipients and data sharing. Aliases on the same account may share a limit.
+- **Disable for this conversation** overrides workspace automation. **Clear workspace and current conversation rules** restores the default here and removes the workspace rule.
+
+Automatic fallback handles recognized quota or service availability failures on submitted turns in the active conversation. It shares task text, follow-ups, partial output, reported changes, failed activity names and skill names. It excludes the manual Git inventory and skill bodies. Each recipient is tried at most once. Normal delegation checks apply. Broader permissions open an editable draft for manual approval. Cancellation, permission denials, uncertain interruption, background conversations, multi-repository tasks, agent delegations and plan steps do not trigger automatic fallback.
+
 ## Consult another agent before answering
 
 For a read-only planning turn that waits for your answers, try `@coder /plan Use request_user_input to ask me whether a zone should require a context or use the default. Give two options and wait for my decision. Do not edit files.`

@@ -236,6 +236,20 @@ export class SessionStore {
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const tasks = (session.tasks ??= []);
+      if (task.takeover && !task.previousAttempts?.length) {
+        const source = tasks.find((t) => t.id === task.takeover!.sourceId);
+        if (
+          !source ||
+          source.dismissed ||
+          !['failed', 'interrupted', 'timedOut'].includes(source.status) ||
+          source.workspacePath !== session.workspacePath ||
+          source.repositoryRevision !== session.repositoryRevision ||
+          tasks.some((t) => t.takeover?.sourceId === source.id)
+        )
+          throw new Error('The handover is stale or already running.');
+      }
+      if (tasks.some((t) => t.takeover?.sourceId === task.id))
+        throw new Error('This task already has a continuation.');
       if (
         tasks.some((t) => t.id === task.id && t.repositoryRevision !== session.repositoryRevision)
       )
@@ -399,6 +413,8 @@ export class SessionStore {
         if (action === 'remove') task.dismissed = true;
         if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
         if (action === 'retry') {
+          if (session.tasks?.some((t) => t.takeover?.sourceId === task.id))
+            throw new Error('Retry the latest continuation instead.');
           if (task.scopedRepositoryTurn)
             throw new Error('Resubmit the prompt to renew repository access.');
           if (task.repositoryRevision !== session.repositoryRevision)

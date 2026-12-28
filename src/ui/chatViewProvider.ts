@@ -1,3 +1,5 @@
+import { Takeovers } from './takeovers.ts';
+import { eligibleSource } from '../orchestration/takeover.ts';
 import { Questions } from './questions.ts';
 import type { UserQuestion } from '../providers/codex/userInput.ts';
 import {
@@ -127,6 +129,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly onAgentChange: () => Promise<void>;
 
   private sessionId: string;
+  private readonly takeovers: Takeovers;
   private readonly questions = new Questions();
   private busy = false;
   private pendingSubmissions = 0;
@@ -171,7 +174,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly antigravityAdapters?: AntigravityAdapterRegistry,
     private readonly attachmentStorage?: AttachmentStorage,
     private readonly fileGrants?: ClaudeFileGrants,
+    secrets?: import('../accounts/secretStore.types.ts').SecretStore,
   ) {
+    this.takeovers = new Takeovers(
+      agents,
+      accounts,
+      sessions,
+      orchestration,
+      secrets,
+      (id) => !!this.view && id === this.sessionId && !this.cancellationRequested,
+      () => this.postState(),
+    );
     this.onAgentChange = onAgentChange;
     this.ready = ready;
     this.workspaceState = workspaceState;
@@ -510,6 +523,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         )
           throw new Error('The agent to stop changed');
         await this.cancel(message.agentAlias);
+        return;
+      case 'configureFallback':
+        if (message.sessionId !== this.sessionId || !vscode.workspace.isTrusted) return;
+        await this.ensureSession();
+        await this.resolveWorkspace(message.sessionId);
+        await this.takeovers.configure(message.sessionId);
+        return;
+      case 'takeoverTask':
+        await this.takeovers.start(message.sessionId, message.taskId);
+        return;
+      case 'sendHandover':
+        await this.takeovers.submit(message.sessionId, message.id, message.text);
         return;
       case 'retryTask':
         if (typeof message.sessionId === 'string' && typeof message.taskId === 'string')
@@ -912,6 +937,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       activeAlias: composerAgent?.alias,
       history: session?.history ?? [],
       tasks: session?.tasks,
+      handover: this.takeovers.view(this.sessionId),
+      takeoverTasks: session?.tasks?.filter((t) => eligibleSource(session, t)).map((t) => t.id),
       plans: session?.plans,
       queuePaused: session?.queuePaused,
       defaultSubmitMode:
@@ -1227,6 +1254,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     taskId?: string,
   ): Promise<string | undefined> {
     let errorMessage: string | undefined;
+    let claimed: string | undefined;
     try {
       let announced: string | undefined;
       for await (const event of this.orchestration.drainQueue(
@@ -1234,6 +1262,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         agentId,
         () => !!this.view,
         taskId,
+        (id) => {
+          claimed = id;
+        },
       )) {
         if (event.type === 'error') errorMessage = event.message;
         const id = this.orchestration.activeTaskId(sessionId, agentId);
@@ -1245,6 +1276,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
     }
+    if (claimed && errorMessage && (await this.takeovers.start(sessionId, claimed, true))) return;
     return errorMessage;
   }
 
@@ -1623,6 +1655,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       for await (const event of this.orchestration.retry(sessionId, taskId)) {
         if (event.type === 'error') executionError = event.message;
       }
+      if (executionError && (await this.takeovers.start(sessionId, taskId, true)))
+        executionError = undefined;
     } catch (err) {
       this.busy = false;
       executionError = (err as Error).message;

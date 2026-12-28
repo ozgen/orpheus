@@ -674,6 +674,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     antigravityAdapters,
     attachmentStorage,
     fileGrants,
+    secrets,
   );
 
   const buildSignInDeps = () => ({
