@@ -179,11 +179,17 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 **Planned:** parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
 
-## Install and run (development preview)
+## Install and run the private preview
 
 Only one extension host can use the same Orpheus storage directory at a time. If another window owns it, close that window and choose **Retry**. See [DEVELOPMENT.md](DEVELOPMENT.md) for verification limits. Provider-specific restrictions below remain in force.
 
-Not yet published to the Marketplace; run from source. Requires VS Code **1.106+**. Use **Node 24** for development (the approved baseline).
+Use VS Code **1.106+**. Select the VSIX for your operating system and CPU. Close any running Orpheus development host first. In a regular VS Code window, open **Extensions → … → Install from VSIX…**, choose the package and reload when prompted. Verify the installed version under **Extensions → Orpheus**. Use a trusted scratch repository for the first test.
+
+For Claude, install the original Claude Code CLI separately. Choose **Orpheus: Sign In → Claude (native CLI)** and complete authentication in the native tool if needed. Check readiness in **Orpheus: Management → Accounts**. Native tools may have access beyond the workspace. Review each permission request and its scope.
+
+### Run from source
+
+Use **Node 24** for development.
 
 1. `npm ci`, then press **F5** ("Run Orpheus Extension").
 2. Run **Orpheus: Open Chat** from the Command Palette (Secondary Side Bar by default).

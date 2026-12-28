@@ -2,6 +2,10 @@
 
 Orpheus now allows one active extension host per shared global-storage directory. Other windows show an inactive view and a warning with Retry, which reloads that window. Close the owning window before retrying. Ownership lasts until the extension-host process exits; old boot-epoch records remain ignored without deletion.
 
+## Private preview verification
+
+Build from a clean lockfile install. Use the Release workflow in **validate-only** mode to check the native packages without publishing. For manual acceptance use a regular VS Code window with F5 stopped. Verify the installed version, existing agents and account status. In a scratch chat, switch agents with an unsent draft and check that Independent mode excludes other agents’ messages. Repeat in Shared mode with a unique marker. Test cancellation, restart, denied file access, and an unavailable provider before granting wider access. A successful package check alone does not establish live provider acceptance.
+
 ## Claude tools in the installed preview and F5
 
 In a trusted scratch workspace, use a fresh Claude conversation. Request a short local Markdown file with the Write tool. Review the path and content in the approval card. Deny first and check the file is absent. Repeat and allow once, then verify the exact file. Stop a third request while its card is open and verify the card disappears. Check that the streamed answer appears once even when thinking or tools precede text.

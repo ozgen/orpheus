@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.0 — Private preview — 2026-12-28
+
 ### Added
 
 - Type `$` to find personal engineering skills, review the instructions and include them in a chat turn with any available agent.
