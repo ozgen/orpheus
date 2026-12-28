@@ -65,6 +65,14 @@ export class Takeovers {
     if (!this.active(id) || !vscode.workspace.isTrusted)
       throw new Error('Return to the trusted conversation and review the handover.');
   }
+  private async boundAgents() {
+    const accounts = await this.accounts.list();
+    return (await this.agents.list()).filter((agent) =>
+      accounts.some(
+        (account) => account.id === agent.accountId && account.provider === agent.provider,
+      ),
+    );
+  }
   private async route(agent: Agent, session: Session) {
     const account = await this.accounts.get(agent.accountId);
     if (!account || account.provider !== agent.provider) throw new Error('Agent account changed.');
@@ -128,7 +136,7 @@ export class Takeovers {
     const chain: Route[] = [];
     if (choice.mode === 'automatic') {
       const available = await Promise.all(
-        (await this.agents.list()).map((a) => this.route(a, session)),
+        (await this.boundAgents()).map((a) => this.route(a, session)),
       );
       if (available.length < 2) throw new Error('Configure at least two agents first.');
       while (chain.length < available.length) {
@@ -221,7 +229,7 @@ export class Takeovers {
         throw new Error('Fallback account or permissions changed. Configure Fallback again.');
       if (expandsAccess(source, target, session)) automatic = false;
     } else {
-      const candidates = (await this.agents.list()).filter(
+      const candidates = (await this.boundAgents()).filter(
         (a) => !visited.includes(a.id) && !this.runner.isActive(id, a.id),
       );
       if (!candidates.length) throw new Error('No unused agent is available for this task.');
@@ -288,25 +296,29 @@ export class Takeovers {
           )
             return;
           if (this.draft?.view.id !== token) return;
-          this.draft = undefined;
         }
         await validate();
         let failure: string | undefined;
-        for await (const event of this.runner.takeover(id, target, body, {
-          source,
-          link: {
-            sourceId: source.id,
-            from: from.alias,
-            visited: [...visited, target.id],
-            automatic,
-          },
-          validate,
-        })) {
-          if (event.type === 'error') failure = event.message;
+        try {
+          for await (const event of this.runner.takeover(id, target, body, {
+            source,
+            link: {
+              sourceId: source.id,
+              from: from.alias,
+              visited: [...visited, target.id],
+              automatic,
+            },
+            validate,
+          })) {
+            if (event.type === 'error') failure = event.message;
+          }
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
         }
         const next = (await this.sessions.get(id))?.tasks?.find(
           (t) => t.takeover?.sourceId === source.id,
         );
+        if (next && this.draft?.view.id === token) this.draft = undefined;
         if (
           next?.status === 'failed' &&
           next.failureReason &&

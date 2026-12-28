@@ -18,15 +18,16 @@ export interface TakeoverRequest {
 }
 export type FailureReason = 'quota' | 'outage';
 export function fallbackReason(message: string): FailureReason | undefined {
+  const detail = message.trim().replace(/^Codex app-server error -?\d+: /, '');
   if (
     /^(?:you(?:'ve| have) (?:hit|reached) (?:your )?(?:usage |rate )?limit|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded)|quota (?:exceeded|exhausted)|insufficient_quota|(?:http |api error: )?429\b)/i.test(
-      message.trim(),
+      detail,
     )
   )
     return 'quota';
   if (
     /^(?:(?:http |api error: )?50[234]\b|service (?:temporarily )?unavailable|server overloaded|provider unavailable)/i.test(
-      message.trim(),
+      detail,
     )
   )
     return 'outage';

@@ -3369,3 +3369,70 @@ test('Codex quota before first output requires explicit consent for native Claud
     await rm(t.dir, { recursive: true, force: true });
   }
 });
+
+test('fallback handles rejected turn start and skips unrelated missing accounts', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.accounts.create({
+      id: 'obsolete',
+      provider: 'codex',
+      label: 'Old',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'old', alias: 'old', provider: 'codex', accountId: 'obsolete' });
+    await t.accounts.remove('obsolete');
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    let attempts = 0;
+    const submit = t.adapter.submitPrompt;
+    t.adapter.submitPrompt = async (...args) => {
+      if (attempts++ === 0)
+        throw new Error('Codex app-server error -32603: HTTP 429 Too Many Requests');
+      return submit(...args);
+    };
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'done' };
+    };
+    await t.host.submitPrompt('coder', 'Recover before the first token');
+    const tasks = (await t.sessions.get('default'))!.tasks!;
+    assert.equal(attempts, 2);
+    assert.equal(tasks[0].failureReason, 'quota');
+    assert.equal(tasks[1].agentId, 'backup');
+    assert.equal(tasks[1].status, 'completed');
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('authorization failures never trigger fallback and stale drafts cannot be sent', async () => {
+  const t = await takeoverFixture();
+  try {
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'error', message: 'Permission denied', stopped: true };
+    };
+    await t.host.submitPrompt('coder', 'Check the workspace');
+    assert.equal(t.adapter.calls.length, 1);
+    t.picks.push({ prefix: '@backup ' });
+    const taskId = (await t.sessions.get('default'))!.tasks![0].id;
+    await t.host.handleMessage({ type: 'takeoverTask', sessionId: 'default', taskId });
+    const draft = t.states.at(-1)!.handover!;
+    await t.sessions.setAgentPermissions('default', 'backup', { permissionMode: 'workspaceWrite' });
+    t.setWarningChoice('Continue');
+    await assert.rejects(
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: draft.text,
+      }),
+      /changed/,
+    );
+    assert.equal(t.adapter.calls.length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});

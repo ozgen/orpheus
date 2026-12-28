@@ -1377,6 +1377,7 @@ export class Orchestration {
         controller.abort(checkpointError);
       },
     );
+    let submitting = false;
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
@@ -1560,6 +1561,7 @@ export class Orchestration {
       controller.signal.throwIfAborted();
       await takeover?.validate();
       controller.signal.throwIfAborted();
+      submitting = true;
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(
           existingThreadRef,
@@ -1597,6 +1599,7 @@ export class Orchestration {
         ),
         controller.signal,
       );
+      submitting = false;
       task.threadRef = threadRef;
       await this.sessions.setThreadRef(sessionId, agent.id, threadRef);
       active.stop = async () => {
@@ -1638,6 +1641,7 @@ export class Orchestration {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') controller.abort(error);
       task.error = error instanceof Error ? error.message : String(error);
+      if (submitting && !controller.signal.aborted) task.failureReason = fallbackReason(task.error);
       task.status = controller.signal.aborted
         ? executionTimedOut
           ? 'timedOut'

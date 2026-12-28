@@ -1655,12 +1655,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       for await (const event of this.orchestration.retry(sessionId, taskId)) {
         if (event.type === 'error') executionError = event.message;
       }
+    } catch (err) {
+      executionError = (err as Error).message;
+    }
+    try {
       if (executionError && (await this.takeovers.start(sessionId, taskId, true)))
         executionError = undefined;
     } catch (err) {
-      this.busy = false;
       executionError = (err as Error).message;
-      return;
     } finally {
       this.busy = false;
       this.activeAlias = undefined;
