@@ -629,6 +629,25 @@ summary:hover {
 #context-usage {
   max-width: 50%;
 }
+#jump-request {
+  display: block;
+  width: 100%;
+  color: var(--vscode-textLink-foreground);
+  padding: 5px;
+}
+.approval {
+  scroll-margin-top: 6px;
+}
+.approval:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.approval .approval-option {
+  min-height: 28px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  font-size: inherit;
+}
 #jump-latest {
   position: absolute;
   bottom: calc(100% + 6px);

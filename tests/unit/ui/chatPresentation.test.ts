@@ -87,6 +87,14 @@ test('inline approvals follow their own activity, use numbered native choices an
     const history = doc.getElementById('history');
     const approvals = descendants(history, (node) => node.className === 'approval');
     assert.equal(approvals.length, 2);
+    const jump = doc.getElementById('jump-request');
+    assert.equal(jump.hidden, false);
+    assert.match(jump.textContent, /2 pending/);
+    const beforeJump = messages.length;
+    jump.dispatch('click');
+    jump.dispatch('click');
+    assert.equal(messages.length, beforeJump);
+    assert.ok(approvals.every((a) => Reflect.get(a, 'tabIndex') === -1));
     for (const approval of approvals) {
       const siblings = approval.parentElement!.children;
       assert.equal(siblings[siblings.indexOf(approval) - 1].className, 'execution-activity');
@@ -149,7 +157,10 @@ test('inline approvals follow their own activity, use numbered native choices an
         history,
         (node) => node.tagName === 'button' && node.textContent.startsWith(prefix),
       )[0];
-    assert.ok(action('Discuss with multiple'));
+    const discuss = action('Discuss with multiple');
+    receive({ data: { type: 'state', state: { ...state, questions: [question] } } });
+    assert.ok(discuss);
+    assert.equal(action('Discuss with multiple'), discuss);
     action('Accept recommendation').dispatch('click');
     assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
       type: 'questionAction',

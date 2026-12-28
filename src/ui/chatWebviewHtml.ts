@@ -54,6 +54,7 @@ export function renderChatHtml({
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>
+      <button id="jump-request" class="quiet" hidden></button>
       <button id="jump-latest" hidden>Latest ↓</button>
       <section id="handover" hidden aria-label="Review task handover">
         <strong id="handover-title"></strong>

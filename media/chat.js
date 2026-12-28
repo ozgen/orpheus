@@ -699,7 +699,21 @@
     panel.hidden = false;
   }
 
+  const jumpRequest = byId('jump-request');
+  let requests = [];
+  let lastRequest;
+  jumpRequest.addEventListener('click', () => {
+    if (!requests.length) return;
+    lastRequest = requests[(requests.indexOf(lastRequest) + 1) % requests.length];
+    lastRequest.tabIndex = -1;
+    lastRequest.scrollIntoView?.({ block: 'start' });
+    lastRequest.focus?.({ preventScroll: true });
+  });
+  const questions = new Map();
   function renderQuestion(entry) {
+    const signature = JSON.stringify(entry);
+    const cached = questions.get(entry.id);
+    if (cached?.signature === signature) return cached.card;
     const card = document.createElement('section');
     card.className = 'approval question-card';
     card.setAttribute('role', 'group');
@@ -718,6 +732,7 @@
       control.disabled = !!entry.working;
       controls.push(control);
       control.addEventListener('click', () => {
+        questions.delete(entry.id);
         for (const other of controls) other.disabled = true;
         vscode.postMessage({ type: 'questionAction', id: entry.id, action, index });
       });
@@ -761,6 +776,7 @@
       button('Discuss with multiple agents', 'discuss');
     }
     button('Skip question', 'skip');
+    questions.set(entry.id, { signature, card });
     return card;
   }
   function renderApproval(approval) {
@@ -1836,6 +1852,8 @@
       rowCache.clear();
       partCache.clear();
       approvalCache.clear();
+      questions.clear();
+      lastRequest = undefined;
       expanded.clear();
       activityGroups.clear();
       renderedSession = currentState.sessionId;
@@ -1989,11 +2007,26 @@
       );
       rows.push(row.node);
     }
-    for (const question of currentState.questions || []) rows.push(renderQuestion(question));
+    const questionCards = (currentState.questions || []).map(renderQuestion);
+    rows.push(...questionCards);
+    for (const [id, entry] of questions)
+      if (!questionCards.includes(entry.card)) questions.delete(id);
     for (const approval of pending)
       if (!used.has(approval.requestId)) rows.push(renderApproval(approval));
     renderReplyChoices(liveChoiceRow || choiceRow);
     reconcile(historyEl, rows);
+    requests = [
+      ...questionCards,
+      ...pending.map((a) => approvalCache.get(a.requestId)).filter(Boolean),
+    ];
+    if (!requests.includes(lastRequest)) lastRequest = undefined;
+    jumpRequest.hidden = !requests.length;
+    jumpRequest.textContent =
+      requests.length > 1
+        ? 'Next request · ' + requests.length + ' pending'
+        : questionCards.length
+          ? 'Go to question'
+          : 'Go to approval';
     for (const id of approvalCache.keys())
       if (!pending.some((entry) => entry.requestId === id)) approvalCache.delete(id);
     followLatest(nearBottom);
