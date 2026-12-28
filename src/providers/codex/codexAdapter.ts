@@ -817,6 +817,13 @@ export class CodexAdapter implements ProviderAdapter {
         permissions: permissionProfile,
         cwd,
       };
+      if (options?.planQuestions && (!this.experimentalApi || !model || !options.answerQuestions))
+        throw new Error('This Codex runtime cannot start interactive planning.');
+      if (this.experimentalApi && model && options?.answerQuestions)
+        turnParams.collaborationMode = {
+          mode: options.planQuestions ? 'plan' : 'default',
+          settings: { model, reasoning_effort: effort ?? null, developer_instructions: null },
+        };
       // Omitting additionalContext retains its current map; send changes as application context.
       const teammatesContext = options?.teammatesContext;
       if (

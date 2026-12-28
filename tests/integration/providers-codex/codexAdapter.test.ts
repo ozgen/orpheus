@@ -1280,3 +1280,19 @@ for (const expired of [true, false])
       adapter.dispose();
     }
   });
+
+test('interactive plan mode resets on the next ordinary turn', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const answerQuestions = async () => ({});
+    const first = await inspectSentConfig(adapter, undefined, {
+      planQuestions: true,
+      answerQuestions,
+    });
+    const next = await inspectSentConfig(adapter, first.threadRef, { answerQuestions });
+    assert.equal((first.sent.turn.collaborationMode as { mode: string }).mode, 'plan');
+    assert.equal((next.sent.turn.collaborationMode as { mode: string }).mode, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});

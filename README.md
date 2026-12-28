@@ -60,13 +60,13 @@ Only attach trusted code. The restrictions govern Codex sandbox filesystem opera
 
 ## Consult another agent before answering
 
-In Orpheus, try `@coder Use request_user_input to ask me whether a zone should require a context or use the default. Give two options and wait for my decision. Do not edit files.`
+For a read-only planning turn that waits for your answers, try `@coder /plan Use request_user_input to ask me whether a zone should require a context or use the default. Give two options and wait for my decision. Do not edit files.`
 
 When Codex sends a structured question, select an answer, write your own, skip it or choose **Ask another agent** or **Discuss with multiple agents**. Select eligible reviewers and optionally add context. Check the recipients, permissions and content before sharing. Choose **Review all listed questions** to get advice on the remaining non-secret questions in one round.
 
 Reviewers use their existing threads and normal delegation checks. Reviews may use provider quota and appear in conversation history. Codex reviewers are restricted to read-only mode with sandbox networking disabled. Other providers retain their authorized delegation permissions. You can discuss further or accept an explicit recommendation. Only your selections go back as answers. Secret questions and permission approvals cannot be sent for review.
 
-This works for questions raised inside Orpheus. A nonblocking request can expire while the agent continues. For ordinary replies use the discussion flow below.
+This works for questions raised inside Orpheus. An ordinary prompt restores default mode. A nonblocking request can expire while the agent continues. For ordinary replies use the discussion flow below.
 
 ## Discuss a reply with another agent
 

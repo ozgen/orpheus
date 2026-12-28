@@ -1390,6 +1390,12 @@ export class Orchestration {
       const permissions = task.permissionCeiling
         ? narrowPermissions(basePermissions, task.permissionCeiling)
         : basePermissions;
+      const planQuestions =
+        agent.provider === 'codex' && !task.delegatedBy && /^\/plan\s+\S/.test(text);
+      if (planQuestions) {
+        permissions.permissionMode = 'readOnly';
+        permissions.approvalPolicy = 'never';
+      }
       if (questionSignal && agent.provider === 'codex') permissions.approvalPolicy = 'never';
       const repositories = session.repositories
         ? repositoryScope(session.repositories, agent, 'workspaceWrite')
@@ -1493,35 +1499,40 @@ export class Orchestration {
         await this.sessions.repositoryGrants.validate(ticket, session, await this.agents.list());
       controller.signal.throwIfAborted();
       const { threadRef } = await untilAborted(
-        adapter.submitPrompt(existingThreadRef, skillPrompt(text, task.skills), {
-          ...agent,
-          ...permissions,
-          answerQuestions:
-            agent.provider === 'codex' ? this.hooks.questions?.(sessionId, agent) : undefined,
-          repositories,
-          excludedRepositoryPaths:
-            repositories && process.platform === 'win32'
-              ? session
-                  .repositories!.map((r) => r.path)
-                  .filter((path) => !repositories.some((r) => r.path === path))
-              : undefined,
-          sessionId,
-          cwd: effectiveCwd,
-          workspaceFree: !cwd,
-          conversationDirectory,
-          instructions,
-          teammatesContext: introduction,
-          attachments,
-          signal: controller.signal,
-          onThreadReady: async (ref) => {
-            controller.signal.throwIfAborted();
-            active.stop = async () => {
-              await adapter.cancel?.(ref);
-            };
-            task.threadRef = ref;
-            await this.sessions.setThreadRef(sessionId, agent.id, ref);
+        adapter.submitPrompt(
+          existingThreadRef,
+          skillPrompt(planQuestions ? text.replace(/^\/plan\s+/, '') : text, task.skills),
+          {
+            ...agent,
+            ...permissions,
+            planQuestions,
+            answerQuestions:
+              agent.provider === 'codex' ? this.hooks.questions?.(sessionId, agent) : undefined,
+            repositories,
+            excludedRepositoryPaths:
+              repositories && process.platform === 'win32'
+                ? session
+                    .repositories!.map((r) => r.path)
+                    .filter((path) => !repositories.some((r) => r.path === path))
+                : undefined,
+            sessionId,
+            cwd: effectiveCwd,
+            workspaceFree: !cwd,
+            conversationDirectory,
+            instructions,
+            teammatesContext: introduction,
+            attachments,
+            signal: controller.signal,
+            onThreadReady: async (ref) => {
+              controller.signal.throwIfAborted();
+              active.stop = async () => {
+                await adapter.cancel?.(ref);
+              };
+              task.threadRef = ref;
+              await this.sessions.setThreadRef(sessionId, agent.id, ref);
+            },
           },
-        }),
+        ),
         controller.signal,
       );
       task.threadRef = threadRef;

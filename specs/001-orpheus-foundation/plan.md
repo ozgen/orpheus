@@ -363,3 +363,5 @@ Use the pinned elevated native sandbox for Windows drive paths. Require explicit
 ### Pending Codex questions (accepted design)
 
 Route item/tool/requestUserInput through the originating turn, independently of native approvals. Keep the question and draft answers in memory. Users may preview a question or batch and send it to eligible reviewers via existing, authorized delegation. Require a human decision for each answer. Never forward secret questions or resolve permission requests through consultation. Abort pending UI work on turn termination.
+
+Use the optional `/plan` prefix for direct Codex turns that need blocking questions. Set read-only permissions and disable approval escalation for that turn. Explicitly restore default collaboration mode on ordinary turns so planning cannot persist on a reused thread.

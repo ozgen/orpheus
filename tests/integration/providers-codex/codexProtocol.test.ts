@@ -644,9 +644,13 @@ test('pinned native runtime delivers attachments inline and returns structured u
     const result = await adapter.submitPrompt(undefined, 'fixture prompt', {
       cwd: conversation,
       permissionMode: 'readOnly',
-      answerQuestions: async (questions) => ({
-        [questions[0].id]: { answers: ['fixture selected context'] },
-      }),
+      planQuestions: true,
+      answerQuestions: async (questions, _signal, blocking) => {
+        assert.equal(blocking, true);
+        return {
+          [questions[0].id]: { answers: ['fixture selected context'] },
+        };
+      },
       attachments: [
         { path: imagePath, originalName: 'swatch.png', mimeType: 'image/png', kind: 'image' },
         { path: textPath, originalName: 'notes.txt', mimeType: 'text/plain', kind: 'text' },

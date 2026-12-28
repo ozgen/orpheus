@@ -3152,7 +3152,9 @@ test('pending question consults reviewers without answering, excludes secrets an
       yield { type: 'delta', text: 'Choice 2\nAvoid ambiguity.' };
       yield { type: 'done' };
     };
-    const submit = t.host.submitPrompt('coder', 'Ask me about contexts');
+    await t.sessions.create('default');
+    await t.sessions.setAgentPermissions('default', 'coder', { permissionMode: 'workspaceWrite' });
+    const submit = t.host.submitPrompt('coder', '/plan Ask me about contexts');
     const current = () => t.states.at(-1)?.questions?.[0];
     const wait = async (index: number) => {
       for (let i = 0; i < 300 && current()?.index !== index; i++)
@@ -3161,6 +3163,10 @@ test('pending question consults reviewers without answering, excludes secrets an
       return current()!.id;
     };
     const id = await wait(0);
+    assert.equal(t.adapter.calls[0].options?.planQuestions, true);
+    assert.equal(t.adapter.calls[0].options?.permissionMode, 'readOnly');
+    assert.equal(t.adapter.calls[0].options?.approvalPolicy, 'never');
+    assert.equal(t.adapter.calls[0].prompt, 'Ask me about contexts');
     t.picks.push({ all: true });
     t.setWarningChoice('Review all listed questions');
     await t.host.handleMessage({ type: 'questionAction', id, action: 'discuss' });
