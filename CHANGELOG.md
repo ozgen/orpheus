@@ -4,6 +4,26 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+### Highlights for the first public release
+
+- Use Codex, GitHub Copilot, Claude Code and Gemini (Antigravity) from one VS Code chat. Gemini is limited to conversation.
+- Keep agent threads independent, share recent conversation text or select individual messages. Ask another agent to review a reply and return its feedback to the author.
+- Delegate tasks to compatible agents and review plans before starting them. Dependent tasks receive the results of earlier steps.
+- Give Codex agents separate access to local Git repositories without opening each repository in VS Code.
+- Select personal skills with `$`, attach supported files and answer multiple-choice questions in the chat.
+- Continue an interrupted task with another agent after reviewing the handover. Intentionally stopped tasks stay cancelled.
+
+### Before installing
+
+- Use VS Code 1.106 or later in a trusted local workspace. Only one window can own the same Orpheus storage directory at a time.
+- Claude Code and Antigravity require separate installations. Claude runs under its native permissions without an Orpheus filesystem or network sandbox.
+- Review shared text before sending it to another provider. Account quotas and billing apply to delegated work and reviews.
+- Automatic fallback on a real quota limit remains unverified. Manual takeover is the default.
+
+### Documentation
+
+- Added a first-run guide and a two-agent review example. Corrected the installed Claude support status and documented provider limitations.
+
 ## 0.1.2 — Private preview — 2026-12-28
 
 ### Fixed

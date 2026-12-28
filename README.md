@@ -9,13 +9,34 @@
 
 > **Your agents. Your accounts. Your rules.**
 
-Orpheus is a free, open-source, local-first VS Code extension that turns your **own, already-authorized** AI coding agent accounts into one elastic, agent-led engineering team inside a single editor. It holds no model and no inference endpoint; every response comes from a provider you're already signed in to, and Orpheus only coordinates which agent does what, when, and under what permissions. See [docs/product-vision.md](docs/product-vision.md) for the full vision.
+Orpheus brings Codex, GitHub Copilot, Claude Code and Gemini (Antigravity) into one VS Code chat. Ask one agent to design a feature, send its proposal to another for review, then return the critique to the original agent for a decision.
 
-## Why Orpheus
+Each agent keeps its own thread. You choose which messages to share, which local repositories Codex can use and when a collaboration plan starts.
 
-- **One chat surface for every provider you already pay for**, instead of separate extensions and panels.
-- **Elastic collaboration, not a fixed pipeline.** Any eligible agent can propose a plan for a complex objective; you review, edit, approve, or reject it before anything runs.
-- **Delegation never escalates permissions.** A handoff is always re-evaluated against the receiving agent's own policy, and every delegated or plan-driven task shows up in the conversation like any other turn.
+Orpheus is free and open source. It coordinates agents locally. Prompts and shared content go to the providers you select, whose account limits and charges still apply.
+
+[Get started](#get-started) · [Compare providers](#supported-providers) · [Share context](#discuss-a-reply-with-another-agent) · [Work across repositories](#work-across-local-repositories) · [Changelog](CHANGELOG.md)
+
+## Get started
+
+Use **VS Code 1.106 or later** with a trusted local folder. You need one supported provider account to chat. You can configure multiple agents on the same account.
+
+1. Open **Extensions** and search for `@id:orpheus-project.orpheus`, then choose **Install**. If you have a platform-specific package, choose **… → Install from VSIX…** and select the file for your operating system and CPU. Reload if prompted.
+2. Open the Command Palette and run **Orpheus: Sign In**. Choose a provider and follow its sign-in flow. Claude and Gemini require their own locally installed tools.
+3. Run **Orpheus: Configure Agent**. Give the agent an alias such as `coder`. Add a second alias such as `reviewer` to try the example below.
+4. Run **Orpheus: Open Chat**. Check the workspace, selected agent and permissions above and below the composer.
+
+### Try a two-agent review
+
+Send this to your first agent.
+
+> @coder Design a URL shortener with expiration, custom aliases and click counts. Keep it simple. Do not use tools or change files.
+
+On the completed answer, choose **Ask another agent**, select `@reviewer` and inspect the quoted text. Send this question.
+
+> Which component could we remove from the first release? Explain the trade-off without using tools or editing files.
+
+Choose **Return to @coder for a decision** to send back the review. The original agent can now respond to the specific objection. In the default **Independent** mode, switching agents alone does not share the proposal.
 
 ## Demo
 
@@ -23,9 +44,13 @@ Watch Orpheus in the VS Code Extension Development Host. The walkthrough covers 
 
 ![Orpheus demo showing how to configure agents, assign repository access and preview a review request](media/demo.gif)
 
-## Example
+## Delegate a task or run a plan
 
-`@architect` (Codex) is asked to add a feature. It discovers `@coder` (Codex) and `@reviewer` (Codex) are available and proposes a two-task plan: implement, then review. You edit and approve it; nothing runs yet. Clicking **Start execution** dispatches the implementation to `@coder`, then feeds its result into the review task for `@reviewer`, one task at a time, with pause/cancel available throughout.
+For a single handoff, run **Orpheus: Delegate Task** or ask an eligible agent to delegate. For work with dependencies, try this prompt with two configured teammates.
+
+> Propose a plan for @coder to implement the change and @reviewer to review the result. Wait for my approval.
+
+Review the tasks, recipients and dependencies. **Approve** saves the plan. **Start execution** runs tasks one at a time and passes prerequisite results to dependent tasks. Each handoff still goes through the delegation checks. You can pause, resume or cancel the plan.
 
 ## Work across local repositories
 
@@ -137,14 +162,16 @@ Send shares the selected Markdown bodies with the chosen provider as prompt inst
 
 ## Supported providers
 
-| Provider             | Status                                                                 |
-| -------------------- | ---------------------------------------------------------------------- |
-| OpenAI Codex         | Implemented (Native Codex; SIWC temporarily disabled for new accounts) |
-| GitHub Copilot       | Implemented (device-code sign-in, bundled CLI runtime)                 |
-| Anthropic Claude     | Implemented (native CLI, dev host only)                                |
-| Gemini (Antigravity) | Implemented (native ACP, restricted conversation-only chat)            |
+| Provider             | Setup                                                                                     | What to expect                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI Codex         | Choose **ChatGPT (Codex)** and sign in through Native Codex. The runtime is bundled.      | Agent chat, planning questions, delegation and access to additional local repositories.                                                         |
+| GitHub Copilot       | Use device-code sign-in. The CLI is bundled.                                              | Agent chat and MCP collaboration with compatible teammates.                                                                                     |
+| Anthropic Claude     | Install Claude Code separately and choose **Claude (native CLI)** in a trusted workspace. | Works in the installed extension. Check **Management → Accounts** for readiness. File approvals do not provide a filesystem or network sandbox. |
+| Gemini (Antigravity) | Install the supported Antigravity CLI and sign in with Google.                            | Restricted conversation only. No file tools, attachments or delegation.                                                                         |
 
-Each account uses its provider's supported authentication flow. For Codex, select **Add account → ChatGPT (Codex)** — Native Codex (Codex-managed browser login) is the only method offered; the picker is skipped since it's currently the only option. Native login remains subject to your organization's Codex access controls; it does not override them. Sign in with ChatGPT (SIWC) is temporarily disabled for new accounts (a product decision, reactivatable); an existing SIWC account is shown as requiring migration and is never silently converted or dropped — reauthenticating it performs a fresh Native Codex sign-in and moves that same account to native in place, preserving its id, label, agent assignments and conversation history, though its existing provider-side threads cannot be resumed afterward (a fresh thread starts on the next message). Orpheus-managed credentials use VS Code's `SecretStorage`. Claude and Gemini (Antigravity) use your separately installed native CLI and its credential storage; Orpheus does not extract native credentials. No separate Gemini API integration or API key is required. See [Claude native authentication](specs/001-orpheus-foundation/research.md#claude-native-f5) and the [Antigravity integration scope](specs/001-orpheus-foundation/research.md#antigravity-integration-plan).
+Orpheus stores managed credentials in VS Code SecretStorage. Claude Code and Antigravity use their own credential stores. Your organization’s provider access controls still apply.
+
+**Migrating an older Codex account** — If an account is marked for migration, reauthenticate it to use Native Codex. Your agent assignments and local chat history remain available. The next message starts a fresh provider thread.
 
 Gemini initially supports one native Google account with multiple independent agents and ACP sessions. Configure `orpheus.antigravityExecutablePath` if automatic detection cannot find `agy`/`agy.exe`. The verified profile uses CLI **1.5.32** or **1.6.2** and native **Starter Quota** on macOS. Windows/Ubuntu live verification remains outstanding. File, terminal, web, MCP and delegation tools, model tuning, steering and compaction remain disabled for this profile. Native capacity retries appear as progress activity. Existing Google authentication is retained when an Orpheus account is removed.
 
@@ -167,25 +194,17 @@ The **Use experimental MCP instead of dynamic tools for Codex accounts** setting
 
 Enabling MCP does not make every configured agent discoverable or authorize every handoff. **Allow agents to delegate tasks** permits delegation evaluation; caller identity, directed authorization and permission compatibility still apply.
 
-Currently, `list_teammates` returns delegation-compatible candidates, excluding the caller. In the five-agent F5 example, `@rev` discovers only `@coder` and `@test`: Codex supports its read-only/no-network delegation ceiling, while Claude does not; Gemini delegation is disabled. Authentication or direct-chat readiness alone does not establish delegation compatibility. A returned candidate can still require approval, and a disconnected account is not automatically unavailable.
-
-**You do not need to recreate agents or repeat tool calls.** Existing agent records are reused. The current tool omits blocked candidates and does not return availability or exclusion fields. Generated teammate context now uses the same eligibility check as MCP.
-
-**Planned, not implemented:** separate authorized discovery of configured peers, with cached availability and delegation-blocking reasons. Visibility must not grant execution, and unauthorized agent information must remain undisclosed. The [F5 diagnostic report](specs/001-orpheus-foundation/research.md#antigravity-f5-diagnostics) records the current filters, directional examples and proposed discovery boundary.
+`list_teammates` lists compatible recipients and excludes the caller. A teammate can be available for direct chat yet unable to enforce the sender’s restrictions. For example, a read-only Codex task cannot be delegated to unrestricted Claude. Listed teammates may still require approval.
 
 ## Current limitations
 
-**Restricted:** Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude has no quota discovery or live account-verified model catalog. File approvals control supported tools — its CLI has no sandbox Orpheus can verify, so only one, fully-unrestricted ceiling is ever used.
+- Only one extension host can use the same Orpheus storage directory at a time. Close the window that owns it and choose **Retry** in the other window.
+- Plans run sequentially. There is no parallel dispatch or automatic replanning.
+- Codex-to-Copilot delegation requires a receiver-verified full-access profile with networking enabled and a never-ask policy. Keep your existing restrictions if that scope is too broad.
+- Claude has no quota discovery or live account-verified model catalog. Native tools may have access beyond the workspace.
+- Manual takeover has been tested after a window reload. Automatic fallback on a live provider quota limit still needs verification.
 
-**Planned:** parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
-
-## Install and run the private preview
-
-Only one extension host can use the same Orpheus storage directory at a time. If another window owns it, close that window and choose **Retry**. See [DEVELOPMENT.md](DEVELOPMENT.md) for verification limits. Provider-specific restrictions below remain in force.
-
-Use VS Code **1.106+**. Select the VSIX for your operating system and CPU. Close any running Orpheus development host first. In a regular VS Code window, open **Extensions → … → Install from VSIX…**, choose the package and reload when prompted. Verify the installed version under **Extensions → Orpheus**. Use a trusted scratch repository for the first test.
-
-For Claude, install the original Claude Code CLI separately. Choose **Orpheus: Sign In → Claude (native CLI)** and complete authentication in the native tool if needed. Check readiness in **Orpheus: Management → Accounts**. Native tools may have access beyond the workspace. Review each permission request and its scope.
+## Development
 
 ### Run from source
 
@@ -214,4 +233,6 @@ GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via n
 - [foundation specification](specs/001-orpheus-foundation/spec.md): feature spec, plan, and tasks (GitHub Spec Kit shape)
 - [DEVELOPMENT.md](DEVELOPMENT.md): current status and open verification items (current implementation and verification status)
 
-Preview changes: [CHANGELOG.md](CHANGELOG.md). Report bugs through [GitHub Issues](https://github.com/ozgen/orpheus/issues).
+## Feedback
+
+[Report a bug](https://github.com/ozgen/orpheus/issues) with your Orpheus version, VS Code version, operating system, provider and steps to reproduce it. Remove credentials, private prompts and repository details before sharing logs or screenshots.
