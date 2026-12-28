@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.3 — 2026-12-28
+
 ### Highlights for the first public release
 
 - Use Codex, GitHub Copilot, Claude Code and Gemini (Antigravity) from one VS Code chat. Gemini is limited to conversation.
