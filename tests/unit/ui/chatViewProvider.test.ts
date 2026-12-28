@@ -3035,6 +3035,15 @@ test('prompt root matching ignores links, shell expressions and relative paths',
   try {
     assert.deepEqual(promptRoots('https://example.com' + t.repo + ' ./repo $(pwd) unrelated'), []);
     assert.equal(promptRoots(t.repo + ' and `' + t.repo + '`').length, 1);
+    if (process.platform === 'win32') {
+      const second = join(t.dir, 'frontend client');
+      await mkdir(join(second, '.git'), { recursive: true });
+      await assert.rejects(
+        t.host.submitPrompt('coder', 'Update "' + second + '"'),
+        /macOS or Linux/,
+      );
+      assert.equal(t.adapter.calls.length, 0);
+    }
   } finally {
     await rm(t.dir, { recursive: true, force: true });
   }

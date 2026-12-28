@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { SecretStore } from '../accounts/secretStore.types.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { Session } from '../sessions/sessions.types.ts';
@@ -41,13 +41,18 @@ export function matchesGrant(g: RepositoryGrant, r: RequestAccess) {
 // turn a path inside a repository into a grant for its parent.
 export function promptRoots(text: string) {
   const paths = new Set<string>();
-  const tokens = /(?:^|[\s(])(?:["'`]((?:~?\/)[^"'`\r\n]+)["'`]|(~?\/[^\s"'\x60,;)]*))/gu;
+  const tokens =
+    /(?:^|[\s(])(?:["'`]((?:~?\/|[a-zA-Z]:[\\/])[^"'`\r\n]+)["'`]|((?:~?\/|[a-zA-Z]:[\\/])[^\s"'\x60,;)]*))/gu;
   for (const match of text.matchAll(tokens)) {
     const value = match[1] ?? match[2].replace(/[.!?]+$/, '');
-    if (value.startsWith('//') || value.split('/').includes('..') || /[\u0000-\u001f]/.test(value))
+    if (
+      value.startsWith('//') ||
+      value.split(/[\\/]/).includes('..') ||
+      /[\u0000-\u001f]/.test(value)
+    )
       continue;
     const path = value.startsWith('~/') ? join(homedir(), value.slice(2)) : value;
-    if (existsSync(join(path, '.git'))) paths.add(repositoryRoot(path));
+    if (isAbsolute(path) && existsSync(join(path, '.git'))) paths.add(repositoryRoot(path));
   }
   return [...paths];
 }
