@@ -56,7 +56,7 @@
 
   function resizePrompt() {
     promptEl.style.height = 'auto';
-    promptEl.style.height = Math.min(240, Math.max(84, promptEl.scrollHeight || 84)) + 'px';
+    promptEl.style.height = Math.min(240, Math.max(44, promptEl.scrollHeight || 44)) + 'px';
   }
   resizePrompt();
   let pendingPrompt;
@@ -165,6 +165,82 @@
     const label = currentState.accounts.find((account) => account.id === agent.accountId)?.label;
     return ['@' + agent.alias, provider, label].filter(Boolean).join(' · ');
   }
+  // Keep the native selector as the source of truth and fallback on older webviews.
+  const agentPicker = byId('agent-picker');
+  const agentMenu = byId('agent-menu');
+  const filter = byId('agent-filter');
+  const results = byId('agent-results');
+  const hasPopover = typeof agentMenu.showPopover === 'function';
+  if (hasPopover) {
+    agentPicker.hidden = false;
+    agentSelect.hidden = true;
+  }
+  function renderMatches() {
+    const query = filter.value.trim().toLowerCase();
+    results.replaceChildren();
+    for (const agent of currentState.agents) {
+      const label = agentLabel(agent);
+      if (!label.toLowerCase().includes(query)) continue;
+      const item = document.createElement('button');
+      item.className = 'quiet';
+      item.dataset.provider = agent.provider;
+      item.setAttribute('aria-pressed', String(agent.alias === agentSelect.value));
+      const name = document.createElement('strong');
+      name.textContent = '@' + agent.alias;
+      const info = document.createElement('span');
+      info.textContent =
+        label.slice(name.textContent.length + 3) +
+        ' · ' +
+        (!agentAvailable(agent)
+          ? 'Unavailable'
+          : isWorking(agent.alias)
+            ? 'Working'
+            : currentState.queuePaused?.[agent.id]
+              ? 'Paused'
+              : 'Available');
+      item.append(name, info);
+      item.addEventListener('click', () => {
+        if (
+          !currentState.agents.some(
+            (a) => a.id === agent.id && a.alias === agent.alias && a.accountId === agent.accountId,
+          )
+        )
+          return renderMatches();
+        agentSelect.value = agent.alias;
+        changeAgent();
+        agentMenu.hidePopover?.();
+        promptEl.focus?.();
+      });
+      results.appendChild(item);
+    }
+    if (!results.children.length) results.textContent = 'No matching agents';
+  }
+  agentMenu.addEventListener('toggle', (event) => {
+    if (event.newState !== 'open') return;
+    filter.value = '';
+    renderMatches();
+    filter.focus();
+  });
+  filter.addEventListener('input', renderMatches);
+  agentMenu.addEventListener('keydown', (event) => {
+    const items = [filter, ...results.children];
+    const index = items.indexOf(event.target);
+    if (event.key === 'Enter' && index === 0 && items.length > 1) {
+      event.preventDefault();
+      items[1].click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    }
+  });
+  byId('workspace-actions').addEventListener('click', () =>
+    byId('workspace-actions').hidePopover?.(),
+  );
+  let dismissedNotice;
+  byId('dismiss-notice').addEventListener('click', () => {
+    dismissedNotice = byId('error').textContent;
+    byId('error').hidden = true;
+  });
   let agentRosterSignature;
   function renderAgents() {
     if (document.activeElement === agentSelect) return;
@@ -257,8 +333,23 @@
       currentState.warning,
       agent?.executionBlockedReason,
     ].filter(Boolean);
-    byId('error').textContent = messages.join(' ');
-    byId('error').hidden = messages.length === 0;
+    const notice = messages.join(' ');
+    if (notice !== dismissedNotice) dismissedNotice = undefined;
+    byId('error').textContent = notice;
+    byId('error').hidden = !notice || dismissedNotice === notice;
+    byId('status').dataset.state =
+      agent && !agentAvailable(agent) ? 'offline' : account?.connected ? 'connected' : 'idle';
+    agentPicker.textContent = agent ? '@' + agent.alias : 'Choose agent';
+    agentPicker.title = agent ? agentLabel(agent) : 'Choose agent';
+    agentPicker.setAttribute('aria-label', 'Choose agent · ' + agentPicker.title);
+    agentPicker.dataset.provider = agent?.provider || '';
+    agentPicker.disabled = !agent;
+    if (
+      hasPopover &&
+      agentMenu.matches(':popover-open') &&
+      !agentMenu.contains(document.activeElement)
+    )
+      renderMatches();
     const signature = JSON.stringify([
       currentState.sessionId,
       agent,
@@ -1401,7 +1492,7 @@
     byId('discussion').hidden = true;
     byId('discussion-preview').open = false;
     byId('discussion-quote').value = '';
-    promptEl.placeholder = 'Ask your agent anything…';
+    promptEl.placeholder = 'Ask anything, @ for agents, $ for skills';
     renderExecutionControls();
   }
   function showDiscussion() {
@@ -1991,7 +2082,7 @@
     renderExecutionControls();
     renderAttachments();
     agentSelect.disabled = !currentState.agents.length;
-    byId('workspace-label').textContent = currentState.workspaceLabel || '';
+    byId('workspace-label').textContent = currentState.workspaceLabel || 'Choose workspace';
     byId('repositories').textContent = currentState.repositoryCount
       ? 'Repos (' + currentState.repositoryCount + ')'
       : 'Repos';
@@ -2244,7 +2335,8 @@
     save();
     updateMentions();
   });
-  agentSelect.addEventListener('change', () => {
+  agentSelect.addEventListener('change', changeAgent);
+  function changeAgent() {
     renderContext();
     if (discussion) {
       const target = currentState.agents.find((a) => a.alias === agentSelect.value);
@@ -2262,7 +2354,7 @@
     renderSelection();
     renderExecutionControls();
     renderQueue();
-  });
+  }
 
   let queueExpanded = false;
   byId('queue-toggle').addEventListener('click', () => {

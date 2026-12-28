@@ -23,14 +23,20 @@ export function renderChatHtml({
   <title>Orpheus Chat</title>
 </head>
 <body>
-  <header><span class="brand"><img src="${logoUri}" alt="" />Orpheus</span><span id="status" role="status">Not connected</span></header>
-  <div id="workspace-bar">
-    <span id="workspace-label"></span>
-    <button id="fallback" class="quiet" title="Configure agent takeover after quota limits or outages">Fallback</button>
-    <button id="repositories" class="quiet" title="Attach local Git repositories and assign agent permissions">Repos</button>
- <button id="change-workspace"  class="quiet" title="Change workspace for this conversation">Change</button>
+  <header id="workspace-bar">
+    <img src="${logoUri}" alt="" width="18" height="18" />
+    <button id="change-workspace" class="quiet" title="Change workspace for this conversation"><span id="workspace-label"></span><span aria-hidden="true">⌄</span></button>
+    <span id="status" role="status">Not connected</span>
+    <button id="workspace-more" class="quiet" aria-label="Workspace actions" title="Repositories and fallback" popovertarget="workspace-actions">•••</button>
+    <div id="workspace-actions" popover>
+      <button id="repositories" class="quiet" title="Attach local Git repositories and assign agent permissions">Repos</button>
+      <button id="fallback" class="quiet" title="Configure agent takeover after quota limits or outages">Fallback</button>
+    </div>
+  </header>
+  <div class="notice">
+    <div id="error" role="alert" hidden></div>
+    <button class="quiet" id="dismiss-notice" aria-label="Dismiss notification" title="Dismiss">×</button>
   </div>
-  <div id="error" role="alert" hidden></div>
 
   <section id="history-list" hidden>
     <div id="history-toolbar">
@@ -42,8 +48,8 @@ export function renderChatHtml({
 
   <main id="history" aria-label="Conversation"></main>
   <section id="welcome">
-    <h2>Your agents.<br>Your accounts. Your rules.</h2>
-    <p>Start a conversation with your engineering team.</p>
+    <h2>What would you like to work on?</h2>
+    <p>Choose an agent below to start a conversation.</p>
     <button id="sign-in">Sign in</button>
     <button id="configure-agent">Configure agent</button>
   </section>
@@ -85,9 +91,14 @@ export function renderChatHtml({
         <div id="discussion-note"></div>
       </section>
 
-      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…  $ for skills"></textarea>
+      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask anything, @ for agents, $ for skills"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>
+        <button id="agent-picker" hidden class="quiet" popovertarget="agent-menu" aria-label="Choose agent"></button>
+        <div id="agent-menu" popover>
+          <input type="search" id="agent-filter" placeholder="Find an agent or account" aria-label="Find an agent or account" />
+          <div id="agent-results"></div>
+        </div>
         <button id="attach" class="quiet" title="Attach files or images" aria-label="Attach files or images">
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 4.5 5.5 10a2 2 0 1 0 2.8 2.8L13.8 7.3a3.5 3.5 0 1 0-5-5L3.3 7.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
         </button>

@@ -1150,3 +1150,32 @@ test('context selector shows the recipient, sends only chosen ids, and resets af
     globalThis.document = previous;
   }
 });
+
+test('agent search switches the selected recipient without sending a draft and notices can be dismissed', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = { ...delegatedState(), warning: 'Service is unavailable' };
+    ui.state(state);
+    const field = ui.doc.getElementById;
+    field('dismiss-notice').dispatch('click');
+    ui.state(state);
+    assert.equal(field('error').hidden, true);
+    ui.state({ ...state, warning: 'A different warning' });
+    assert.equal(field('error').hidden, false);
+    field('prompt').value = 'Keep my draft';
+    field('agent-filter').value = 'REV';
+    field('agent-filter').dispatch('input');
+    const results = field('agent-results');
+    assert.equal(results.children.length, 1);
+    assert.match(results.textContent, /@reviewer/);
+    results.children[0].dispatch('click');
+    assert.equal(field('agent-select').value, 'reviewer');
+    assert.equal(field('agent-picker').textContent, '@reviewer');
+    assert.equal(field('prompt').value, 'Keep my draft');
+    assert.ok(!ui.messages.some((m) => m.type === 'submitPrompt'));
+  } finally {
+    globalThis.document = previous;
+  }
+});
