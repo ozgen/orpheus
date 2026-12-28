@@ -1784,3 +1784,54 @@ button[data-copy-state='copied'] {
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
   border-radius: 6px;
 }
+
+#conversation-context {
+  display: flex;
+  align-items: center;
+  gap: 3px 6px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+#context-mode {
+  max-width: 100%;
+  padding: 3px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+}
+#context-preview {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#context-summary {
+  color: var(--vscode-textLink-foreground);
+  padding: 3px 0;
+}
+#context-list {
+  overflow: auto;
+  max-height: min(24vh, 15rem);
+  overscroll-behavior: contain;
+}
+#context-list > * {
+  display: block;
+  border-top: 1px solid var(--vscode-panel-border);
+  padding: 6px 2px;
+  color: var(--vscode-foreground);
+}
+#context-list label {
+  cursor: pointer;
+}
+#context-list label:has(:checked) {
+  background: var(--vscode-list-inactiveSelectionBackground);
+}
+#context-list span {
+  display: block;
+  white-space: pre-wrap;
+  user-select: text;
+}
+#context-list input {
+  vertical-align: middle;
+  margin: 0 6px 0 0;
+}

@@ -1090,3 +1090,63 @@ test('live Markdown choices preserve selections as more questions arrive and res
     globalThis.document = previous;
   }
 });
+
+test('context selector shows the recipient, sends only chosen ids, and resets after acceptance or agent switches', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = {
+      ...delegatedState(),
+      recentCount: 6,
+      contextLimit: 24000,
+      contextMessages: Array.from({ length: 8 }, (_, i) => ({
+        id: String(i),
+        author: '@cla',
+        text: 'URL design ' + i,
+      })),
+    };
+    const field = ui.doc.getElementById;
+    ui.state(state);
+    assert.equal(field('context-preview').hidden, true);
+    field('context-mode').value = 'selected';
+    field('context-mode').dispatch('change');
+    assert.equal(ui.messages.at(-1)?.type, 'setContextMode');
+    ui.state({ ...state, contextMode: 'selected' });
+    field('prompt').value = 'Review the design';
+    const boxes = () => descendants(field('context-list'), (n) => n.type === 'checkbox');
+    const select = () => {
+      const box = boxes()[7];
+      box.checked = true;
+      box.dispatch('change');
+    };
+    select();
+    assert.match(field('context-summary').textContent, /1 message → @coder/);
+    field('agent-select').value = 'reviewer';
+    field('agent-select').dispatch('change');
+    assert.equal(boxes()[7].checked, false);
+    field('send').dispatch('click');
+    assert.match(field('error').textContent, /Select a message/);
+    select();
+    field('send').dispatch('click');
+    const request = ui.messages.at(-1)!;
+    assert.equal(
+      JSON.stringify(request.contextSelection),
+      JSON.stringify({ mode: 'selected', accountId: 'account', ids: ['7'] }),
+    );
+    ui.deliver({ type: 'promptAccepted', requestId: request.requestId });
+    assert.equal(boxes()[7].checked, false);
+    ui.state({ ...state, contextMode: 'shared' });
+    assert.equal(field('context-list').children.length, 6);
+    field('prompt').value = '@coder Review the design';
+    field('prompt').dispatch('input');
+    assert.match(field('context-summary').textContent, /6 messages → @coder/);
+    field('send').dispatch('click');
+    assert.equal(
+      JSON.stringify(ui.messages.at(-1)?.contextSelection),
+      JSON.stringify({ mode: 'shared', accountId: 'account', ids: ['2', '3', '4', '5', '6', '7'] }),
+    );
+  } finally {
+    globalThis.document = previous;
+  }
+});

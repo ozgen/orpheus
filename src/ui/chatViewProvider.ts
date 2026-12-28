@@ -12,6 +12,12 @@ import { nativeExecutionConfiguration } from '../providers/claude/nativeExecutio
 import type { ClaudeToolRequest } from '../providers/claude/claudePermissions.ts';
 import { discoverSkills, resolveSkills } from '../context/skills.ts';
 import { QueueScheduler } from '../orchestration/queueScheduler.ts';
+import {
+  contextMessages,
+  resolveConversation,
+  recentCount,
+  contextLimit,
+} from '../context/conversation.ts';
 import { discussionPrompt } from '../context/discussion.ts';
 import {
   copilotPermissionModes,
@@ -524,6 +530,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           throw new Error('The agent to stop changed');
         await this.cancel(message.agentAlias);
         return;
+      case 'setContextMode':
+        if (message.sessionId !== this.sessionId || !vscode.workspace.isTrusted)
+          throw new Error('Select a trusted conversation.');
+        await this.ensureSession(message.sessionId);
+        await this.sessions.setContextMode(message.sessionId, message.mode);
+        await this.postState();
+        return;
       case 'configureFallback':
         if (message.sessionId !== this.sessionId || !vscode.workspace.isTrusted) return;
         await this.ensureSession();
@@ -936,6 +949,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       activeAgentId: composerAgent?.id,
       activeAlias: composerAgent?.alias,
       history: session?.history ?? [],
+      contextMode: session?.contextMode ?? 'independent',
+      contextMessages:
+        session?.contextMode === 'shared'
+          ? contextMessages(session).slice(-recentCount)
+          : session?.contextMode === 'selected'
+            ? contextMessages(session)
+            : [],
+      recentCount,
+      contextLimit,
       tasks: session?.tasks,
       handover: this.takeovers.view(this.sessionId),
       takeoverTasks: session?.tasks?.filter((t) => eligibleSource(session, t)).map((t) => t.id),
@@ -1022,7 +1044,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const state = message.state;
       if (state.sessionId)
         state.tasks = state.tasks?.map((task) => {
-          const live = this.orchestration.liveTask(state.sessionId!, task);
+          const running = this.orchestration.liveTask(state.sessionId!, task);
+          const live = running.conversation
+            ? { ...running, conversation: { mode: running.conversation.mode, messages: [] } }
+            : running;
           // Keep the instruction snapshot in local storage, out of routine webview updates.
           return live.skills?.length
             ? { ...live, skills: live.skills.map(({ name }) => ({ name, instructions: '' })) }
@@ -1532,6 +1557,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const context = await this.sessions.get(sessionId);
       if (!vscode.workspace.isTrusted || this.sessionId !== sessionId)
         throw new Error('Conversation changed. Review and resubmit.');
+      if (
+        message?.contextSelection &&
+        (reply || !message.sessionId || !message.agentId || message.mode !== 'queue' || !context)
+      )
+        throw new Error('Send shared context as a separate turn.');
+      const conversation =
+        context && !reply
+          ? resolveConversation(context, message?.contextSelection, agent.accountId)
+          : undefined;
       if (context?.repositories && !ticket) {
         validateRepositories(context.repositories, context.workspacePath);
         repositoryScope(context.repositories, agent, 'readOnly');
@@ -1564,6 +1598,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           returnThreadRef,
           skills,
           ticket,
+          conversation,
         );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });

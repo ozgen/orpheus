@@ -309,6 +309,7 @@ export class SessionStore {
         throw new Error('Prompt or active task is no longer eligible for steering');
       if (task.scopedRepositoryTurn)
         throw new Error('Repository permissions require a separate turn.');
+      if (task.conversation) throw new Error('Shared messages require a separate turn.');
       if (task.skills?.length) throw new Error('Skills require a separate turn');
       if (task.reviewFor || task.returnThreadRef)
         throw new Error('A discussion needs a separate turn. Leave this prompt queued.');
@@ -351,6 +352,14 @@ export class SessionStore {
         task.error =
           'Steering outcome unknown; the provider may have accepted it. Retry only after checking the active response.';
       }
+    });
+  }
+
+  async setContextMode(sessionId: string, mode: NonNullable<Session['contextMode']>) {
+    if (!['independent', 'shared', 'selected'].includes(mode))
+      throw new Error('Invalid context mode');
+    await this.mutate(sessionId, (session) => {
+      session.contextMode = mode;
     });
   }
 

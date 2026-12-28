@@ -29,6 +29,7 @@ export interface SessionHistoryEntry {
 }
 
 export interface Session {
+  contextMode?: import('../context/conversation.ts').ContextMode;
   repositories?: import('../permissions/repositories.ts').Repository[];
   repositoryRevision?: string;
   agentPermissions?: Record<string, AgentPermissionOverride>;
@@ -118,6 +119,7 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  conversation?: import('../context/conversation.ts').ConversationSnapshot;
   takeover?: import('../orchestration/takeover.ts').TakeoverLink;
   failureReason?: import('../orchestration/takeover.ts').FailureReason;
   scopedRepositoryTurn?: boolean;

@@ -58,6 +58,20 @@ export function renderChatHtml({
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>
+      <div id="conversation-context">
+        <label for="context-mode">Context</label>
+        <select id="context-mode" aria-label="Conversation context" title="Choose which chat messages to include with your prompt">
+          <option value="independent">Independent</option>
+          <option value="shared">Shared conversation</option>
+          <option value="selected">Selected context</option>
+        </select>
+        <span id="context-explicit" hidden>Quote only</span>
+        <details id="context-preview" hidden>
+          <summary id="context-summary"></summary>
+          <div id="context-info"></div>
+          <div id="context-list"></div>
+        </details>
+      </div>
       <div id="selected-skills" hidden></div>
       <div id="attachments" hidden></div>
       <section id="discussion" hidden aria-label="Review a reply with another agent">

@@ -3436,3 +3436,70 @@ test('authorization failures never trigger fallback and stale drafts cannot be s
     await rm(t.dir, { recursive: true, force: true });
   }
 });
+
+test('conversation context reaches the intended provider while stored prompts remain unexpanded', async () => {
+  const { dir, host, sessions, states, adapter } = await setup(false);
+  try {
+    await host.submitPrompt('coder', 'Earlier payment question');
+    await sessions.finishTask('default', {
+      id: 'proposal',
+      agentId: 'cla',
+      agentAlias: 'cla',
+      status: 'completed',
+      startedAt: 'start',
+      finishedAt: 'finish',
+      description: 'Design a URL shortener',
+      partialResult: 'progress and URL design',
+      responseParts: [
+        { type: 'text', id: 'progress', text: 'private progress' },
+        {
+          type: 'text',
+          id: 'final',
+          text: 'URL shortener with expiration and aliases',
+          finalAnswer: true,
+        },
+      ],
+    });
+    const set = (mode: 'shared' | 'selected' | 'independent') =>
+      host.handleMessage({ type: 'setContextMode', sessionId: 'default', mode });
+    await set('selected');
+    const proposal = states.at(-1)!.contextMessages!.at(-1)!;
+    assert.equal(proposal.author, '@cla');
+    assert.equal(proposal.text, 'URL shortener with expiration and aliases');
+    const submit = (mode: 'shared' | 'selected', ids: string[], accountId = 'account') =>
+      host.handleMessage({
+        type: 'submitPrompt',
+        sessionId: 'default',
+        agentId: 'coder',
+        agentAlias: 'coder',
+        mode: 'queue',
+        text: 'Review the proposed architecture',
+        contextSelection: { mode, accountId, ids },
+      });
+    await assert.rejects(submit('selected', [proposal.id], 'other'), /recipient changed/);
+    await assert.rejects(submit('selected', []), /Select at least/);
+    await submit('selected', [proposal.id]);
+    assert.match(adapter.calls.at(-1)!.prompt, /@cla\n> URL shortener/);
+    assert.doesNotMatch(adapter.calls.at(-1)!.prompt, /payment|private progress/);
+    const stored = await new SessionStore(new FileStorage(dir)).get('default');
+    assert.equal(stored?.contextMode, 'selected');
+    assert.equal(stored?.history.at(-2)?.content, 'Review the proposed architecture');
+    assert.equal(stored?.tasks?.at(-1)?.conversation?.messages.length, 1);
+    await set('shared');
+    const ids = states
+      .at(-1)!
+      .contextMessages!.slice(-6)
+      .map((m) => m.id);
+    await assert.rejects(submit('shared', ids.slice(1)), /context or recipient changed/);
+    await submit('shared', ids);
+    assert.match(adapter.calls.at(-1)!.prompt, /Earlier payment question[\s\S]*URL shortener/);
+    await assert.rejects(submit('shared', ids), /context or recipient changed/);
+    await set('independent');
+    await assert.rejects(submit('selected', [proposal.id]), /context or recipient changed/);
+    await host.submitPrompt('coder', 'Independent request');
+    assert.equal(adapter.calls.at(-1)!.prompt, 'Independent request');
+    assert.equal(adapter.calls.at(-1)!.threadRef, adapter.calls[1].threadRef);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -100,7 +100,11 @@
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported = !selectedSkills.length && !discussion && supportsSteering(agent);
+    const steeringSupported =
+      !selectedSkills.length &&
+      !discussion &&
+      sharingMode() === 'independent' &&
+      supportsSteering(agent);
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
@@ -566,6 +570,7 @@
         const reply = answers.map((answer, i) => questions[i].title + '\n' + answer).join('\n\n');
         promptEl.value = promptEl.value ? promptEl.value + '\n\n' + reply : reply;
         resizePrompt();
+        renderContext();
         save();
         choiceState.dismissed = true;
         panel.hidden = true;
@@ -1298,8 +1303,101 @@
     return row;
   }
   let discussion;
+  const contextMode = byId('context-mode');
+  const contextPreview = byId('context-preview');
+  let contextScope;
+  let previewSignature;
+  const picked = new Set();
+  function sharingMode() {
+    return discussion ? 'independent' : currentState.contextMode || 'independent';
+  }
+  function contextRecipient() {
+    const alias = promptEl.value.trim().match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    return currentState.agents.find((a) => a.alias === alias);
+  }
+  function contextItems() {
+    const items = currentState.contextMessages || [];
+    return sharingMode() === 'shared' ? items.slice(-currentState.recentCount) : items;
+  }
+  function includedMessages() {
+    return contextItems().filter((m) => sharingMode() === 'shared' || picked.has(m.id));
+  }
+  function updateContextLabel() {
+    const items = includedMessages();
+    const agent = contextRecipient();
+    const count = items.reduce((sum, m) => sum + m.text.length, 0);
+    const target = agent ? agentLabel(agent) : 'Choose agent';
+    byId('context-summary').textContent =
+      (items.length
+        ? items.length + ' message' + (items.length === 1 ? '' : 's')
+        : sharingMode() === 'selected' && contextItems().length
+          ? 'Select messages'
+          : 'No messages') +
+      ' → ' +
+      target;
+    byId('context-info').textContent =
+      count > currentState.contextLimit
+        ? 'Over 24,000 characters. Select fewer messages.'
+        : (sharingMode() === 'shared'
+            ? 'Last ' + currentState.recentCount + ' eligible messages. '
+            : 'Choose messages for this send. ') +
+          (sharingMode() === 'shared'
+            ? 'These messages go to this account.'
+            : 'Only checked messages go to this account.');
+  }
+  function renderContext() {
+    const mode = sharingMode();
+    contextMode.value = currentState.contextMode || 'independent';
+    contextMode.disabled = !!discussion || !!pendingPrompt;
+    contextPreview.hidden = mode === 'independent';
+    byId('context-explicit').hidden = !discussion;
+    const agent = contextRecipient();
+    const scope = JSON.stringify([currentState.sessionId, mode, agent?.id, agent?.accountId]);
+    if (contextScope !== scope) {
+      picked.clear();
+      contextScope = scope;
+      contextPreview.open = mode === 'selected' && contextItems().length > 0;
+      previewSignature = undefined;
+    }
+    if (mode === 'independent') return;
+    const items = contextItems();
+    const signature = JSON.stringify(items.map((m) => m.id));
+    if (signature !== previewSignature) {
+      previewSignature = signature;
+      const list = byId('context-list');
+      list.replaceChildren();
+      for (const m of items) {
+        const line = document.createElement(mode === 'selected' ? 'label' : 'div');
+        if (mode === 'selected') {
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = picked.has(m.id);
+          box.addEventListener('change', () => {
+            if (box.checked) picked.add(m.id);
+            else picked.delete(m.id);
+            updateContextLabel();
+          });
+          line.appendChild(box);
+        }
+        const author = document.createElement('strong');
+        author.textContent = m.author;
+        const text = document.createElement('span');
+        text.textContent = m.text;
+        line.append(author, text);
+        list.appendChild(line);
+      }
+    }
+    updateContextLabel();
+  }
+  contextMode.addEventListener('change', () => {
+    const mode = contextMode.value;
+    contextMode.value = currentState.contextMode || 'independent';
+    vscode.postMessage({ type: 'setContextMode', sessionId: currentState.sessionId, mode });
+  });
+
   function clearDiscussion() {
     discussion = undefined;
+    renderContext();
     byId('discussion').hidden = true;
     byId('discussion-preview').open = false;
     byId('discussion-quote').value = '';
@@ -1307,6 +1405,7 @@
     renderExecutionControls();
   }
   function showDiscussion() {
+    renderContext();
     if (!discussion) return;
     if (discussion.sessionId !== currentState.sessionId) {
       clearDiscussion();
@@ -1692,6 +1791,9 @@
       );
       row.node.dataset.key = key;
       row.taskId = entry.taskId;
+      if (entry.role === 'user' && task?.conversation && !entry.steered)
+        row.label.textContent +=
+          task.conversation.mode === 'shared' ? ' · Shared conversation' : ' · Selected context';
       if (entry.role === 'user') {
         if (row.content !== entry.content) {
           row.body.textContent = entry.content;
@@ -2028,7 +2130,23 @@
       }
       mode = 'queue';
     }
-    if (selectedSkills.length) mode = 'queue';
+    const share = sharingMode() !== 'independent' && text !== '/compact';
+    if (share) {
+      renderContext();
+      const items = includedMessages();
+      if (
+        (sharingMode() === 'selected' && contextItems().length && !items.length) ||
+        items.reduce((n, m) => n + m.text.length, 0) > currentState.contextLimit
+      ) {
+        contextPreview.open = true;
+        byId('error').textContent = items.length
+          ? 'Select fewer messages to stay within 24,000 characters.'
+          : 'Select a message or switch to Independent.';
+        byId('error').hidden = false;
+        return;
+      }
+    }
+    if (selectedSkills.length || share) mode = 'queue';
     if (mode === 'steer' && !supportsSteering(intendedAgent)) {
       byId('error').textContent =
         agentLabel(intendedAgent) + ' steering is not verified. Queue a follow-up instead.';
@@ -2062,6 +2180,8 @@
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
       discussion,
+      contextScope,
+      contextIds: JSON.stringify([...picked]),
       quote: discussion ? byId('discussion-quote').value : undefined,
     };
     vscode.postMessage({
@@ -2069,6 +2189,15 @@
       requestId,
       sessionId: currentState.sessionId,
       agentId: intendedAgent.id,
+      ...(share
+        ? {
+            contextSelection: {
+              mode: sharingMode(),
+              accountId: intendedAgent.accountId,
+              ids: includedMessages().map((m) => m.id),
+            },
+          }
+        : {}),
       ...(selectedSkills.length
         ? { skills: selectedSkills, skillAccountId: intendedAgent.accountId }
         : {}),
@@ -2102,6 +2231,7 @@
   window.addEventListener('resize', resizePrompt);
 
   promptEl.addEventListener('input', () => {
+    renderContext();
     resizePrompt();
     const remaining = selectedSkills.filter((skill) =>
       promptEl.value.split(/\s+/).includes('$' + skill.name),
@@ -2115,6 +2245,7 @@
     updateMentions();
   });
   agentSelect.addEventListener('change', () => {
+    renderContext();
     if (discussion) {
       const target = currentState.agents.find((a) => a.alias === agentSelect.value);
       discussion = {
@@ -2196,7 +2327,7 @@
         t.error,
         !!t.attachments?.length,
         !!t.skills?.length,
-        !!(t.reviewFor || t.returnThreadRef),
+        !!(t.reviewFor || t.returnThreadRef || t.conversation),
       ]),
     ]);
     if (signature === queueSignature) return;
@@ -2254,6 +2385,11 @@
           : task.status === 'queued'
             ? ''
             : task.status + ' · ') +
+        (task.conversation
+          ? task.conversation.mode === 'shared'
+            ? 'Shared conversation · '
+            : 'Selected context · '
+          : '') +
         task.description;
       preview.title = task.error ? task.description + '\n' + task.error : task.description;
       row.appendChild(preview);
@@ -2400,8 +2536,11 @@
         );
         if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
         if (task.skills?.length) steer.title = 'Skills require a separate turn';
-        const separateTurn = !!(task.reviewFor || task.returnThreadRef);
-        if (separateTurn) steer.title = 'Discussion requires a separate turn';
+        const separateTurn = !!(task.reviewFor || task.returnThreadRef || task.conversation);
+        if (separateTurn)
+          steer.title = task.conversation
+            ? 'Shared context requires a separate turn'
+            : 'Discussion requires a separate turn';
         steer.disabled =
           separateTurn ||
           !!task.skills?.length ||
@@ -2540,6 +2679,7 @@
           .replace(new RegExp('(^|\\s)\\$' + skill.name + '(?=\\s|$)', 'g'), '$1')
           .trimStart();
         hideMentions();
+        renderContext();
         renderSkills();
         renderExecutionControls();
         resizePrompt();
@@ -2651,6 +2791,7 @@
       renderExecutionControls();
     }
     promptEl.value = before + token + ' ' + after;
+    renderContext();
     const newCaret = before.length + token.length + 1;
     resizePrompt();
     promptEl.setSelectionRange(newCaret, newCaret);
@@ -2825,9 +2966,14 @@
           promptEl.value === pendingPrompt.text &&
           pendingPrompt.skills === JSON.stringify(selectedSkills) &&
           pendingPrompt.discussion === discussion &&
+          pendingPrompt.contextScope === contextScope &&
+          pendingPrompt.contextIds === JSON.stringify([...picked]) &&
           (!discussion || byId('discussion-quote').value === pendingPrompt.quote)
         ) {
           promptEl.value = '';
+          picked.clear();
+          previewSignature = undefined;
+          contextPreview.open = false;
           selectedSkills = [];
           renderSkills();
           renderExecutionControls();
@@ -2835,6 +2981,7 @@
           if (discussion) clearDiscussion();
         }
         pendingPrompt = undefined;
+        renderContext();
         save();
         resizePrompt();
       }

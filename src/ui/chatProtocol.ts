@@ -34,6 +34,10 @@ export interface AgentSummary {
 }
 
 export interface ChatRenderState {
+  contextMode?: import('../context/conversation.ts').ContextMode;
+  contextMessages?: import('../context/conversation.ts').ContextMessage[];
+  recentCount?: number;
+  contextLimit?: number;
   handover?: import('./takeovers.ts').HandoverDraft;
   takeoverTasks?: string[];
   claudeAvailable?: boolean;
@@ -97,6 +101,11 @@ export type WebviewMessage =
   | { type: 'takeoverTask'; sessionId: string; taskId: string }
   | { type: 'sendHandover'; sessionId: string; id: string; text?: string }
   | import('./questions.ts').QuestionAction
+  | {
+      type: 'setContextMode';
+      sessionId: string;
+      mode: import('../context/conversation.ts').ContextMode;
+    }
   | { type: 'listSkills' }
   | { type: 'previewSkill'; choice: SkillChoice }
   | { type: 'ready' }
@@ -129,6 +138,7 @@ export type WebviewMessage =
       skills?: SkillChoice[];
       skillAccountId?: string;
       discussion?: DiscussionQuote;
+      contextSelection?: import('../context/conversation.ts').ContextSelection;
     }
   | {
       type: 'queueAction';

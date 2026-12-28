@@ -94,6 +94,20 @@ Check the workspace above the chat before sending. With one folder open, Orpheus
 
 Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread and context usage in each conversation, even when aliases share an account. Switching back resumes that agent’s thread. The chat view shows messages from multiple agents, and their workspace permissions may allow access to the same files.
 
+Choose **Context** in the composer. The mode is saved for this conversation.
+
+| Mode                  | What the next direct prompt includes                                                                           |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Independent (default) | Your prompt and any explicit attachments or skills. Each agent resumes its own thread.                         |
+| Shared conversation   | Also includes up to six recent messages from completed direct turns, including your prompts and agent replies. |
+| Selected context      | Check individual messages to include for this send. Selections clear after sending or changing recipients.     |
+
+Expand the message count to check the text, target agent and account before sending. Shared text goes to that provider and may remain in its thread. Switching back to Independent stops adding excerpts. Start a new conversation for a fresh thread. Only visible message text is included, excluding activity logs, attachment contents, skill instructions and delegated or takeover turns. With no eligible messages you can send the first prompt normally. Above 24,000 characters, choose fewer messages. These prompts run as separate turns with the context captured at submission.
+
+For example, after `@cla` proposes a URL shortener, choose **Selected context**, select `@coder`, check Claude’s proposal and ask “Review the proposed architecture for unnecessary complexity.” In **Shared conversation**, recent replies are included automatically when you send.
+
+**Ask another agent** uses only its explicit quote instead of adding these excerpts.
+
 1. Ask one agent for a proposal. On its completed reply, choose **Ask another agent**.
 2. Check the recipient and account above the composer. Change the agent selector to choose a different recipient.
 3. Expand **Review quoted reply** and remove anything you do not want to share. Type your own question, for example “I agree with point one. Check whether point two works offline.”

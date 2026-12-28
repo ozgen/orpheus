@@ -1,4 +1,5 @@
 import { eligibleSource, expandsAccess, fallbackReason, type TakeoverRequest } from './takeover.ts';
+import { conversationPrompt } from '../context/conversation.ts';
 import { skillPrompt } from '../context/skills.ts';
 import { ResponseBuffer } from './responseBuffer.ts';
 import {
@@ -332,6 +333,7 @@ export class Orchestration {
     returnThreadRef?: string,
     skills?: SessionTask['skills'],
     ticket?: RepositoryTicket,
+    conversation?: SessionTask['conversation'],
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
@@ -347,6 +349,7 @@ export class Orchestration {
       reviewFor,
       returnThreadRef,
       skills,
+      conversation,
       scopedRepositoryTurn: ticket ? true : undefined,
       status: 'queued',
       startedAt: new Date().toISOString(),
@@ -1345,6 +1348,7 @@ export class Orchestration {
       reviewFor: existingTask?.reviewFor,
       returnThreadRef: existingTask?.returnThreadRef,
       skills: existingTask?.skills,
+      conversation: existingTask?.conversation,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1565,7 +1569,13 @@ export class Orchestration {
       const { threadRef } = await untilAborted(
         adapter.submitPrompt(
           existingThreadRef,
-          skillPrompt(planQuestions ? text.replace(/^\/plan\s+/, '') : text, task.skills),
+          skillPrompt(
+            conversationPrompt(
+              planQuestions ? text.replace(/^\/plan\s+/, '') : text,
+              task.conversation,
+            ),
+            task.skills,
+          ),
           {
             ...agent,
             ...permissions,
