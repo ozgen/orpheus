@@ -349,3 +349,7 @@ Coordination feasibility results are preserved in [research](research.md). No da
 
 - Implement session persistence, native picker, per-agent access, provider enforcement, delegation checks and overlapping writer protection.
 - Verify with temporary repositories, offline provider fixtures and CI.
+
+## Prompted access checks
+
+- Exercise denial, one-turn expiry, conversation reuse, permanent revocation, agent binding and delegated scope. Verify manual selection remains available.

@@ -34,6 +34,12 @@ import * as vscode from 'vscode';
 import { existsSync, statSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parse, isAbsolute } from 'node:path';
+import {
+  buildRequest,
+  matchesGrant,
+  promptRoots,
+  type RepositoryTicket,
+} from '../permissions/repositoryGrants.ts';
 import { pickRepositories } from './repositoryPicker.ts';
 import {
   containsRoot,
@@ -481,6 +487,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             text,
             message.attachments,
           );
+          if (message.action === 'remove')
+            this.orchestration.forgetRepositoryRequests(message.ids ?? []);
         }
         await this.postState();
         return;
@@ -827,7 +835,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 )
                 .join(' · ');
             } catch (error) {
-              executionBlockedReason = (error as Error).message;
+              if (a.provider === 'codex' && process.platform !== 'win32')
+                repositoryAccess =
+                  'No access yet. Include a local repository path to request access.';
+              else executionBlockedReason = (error as Error).message;
             }
           }
           let checkingAccount: boolean | undefined;
@@ -1229,6 +1240,139 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return errorMessage;
   }
 
+  private async approvePromptRepositories(
+    sessionId: string,
+    agent: Agent,
+    text: string,
+    steer: boolean,
+    recipient?: string,
+  ): Promise<RepositoryTicket | undefined> {
+    const paths = promptRoots(text);
+    if (!paths.length) return;
+    const workspace = await this.resolveWorkspace(sessionId);
+    if ('error' in workspace) throw new Error(workspace.error);
+    const session = await this.sessions.get(sessionId);
+    if (!session) throw new Error('Conversation no longer exists.');
+    const ticket = buildRequest(session, await this.agents.list(), agent, text, paths, recipient);
+    if (!ticket) return;
+    if (steer || this.busy || this.queues.size)
+      throw new Error(
+        'Wait for active work to finish before adding repository access. Your draft is retained.',
+      );
+    for (const requested of ticket.requested) {
+      const participant = await this.agents.get(requested.agentId);
+      if (!participant) throw new Error('Agent changed. Review and resubmit.');
+      if (
+        requested.mode === 'workspaceWrite' &&
+        effectiveAgentPermissions(participant, session.agentPermissions?.[participant.id])
+          .permissionMode === 'readOnly'
+      ) {
+        const action = await vscode.window.showWarningMessage(
+          'The shield for @' + participant.alias + ' currently limits edits.',
+          {
+            modal: true,
+            detail:
+              'To update ' +
+              requested.path +
+              ', select Permission mode → Workspace write. This changes the conversation shield. Repository approval follows separately.',
+          },
+          'Review permissions',
+          'Deny',
+        );
+        if (
+          action !== 'Review permissions' ||
+          !vscode.workspace.isTrusted ||
+          sessionId !== this.sessionId
+        )
+          throw new Error('Repository access denied. Your prompt was not sent.');
+        await this.configurePermissions(participant.alias);
+        const current = await this.sessions.get(sessionId);
+        if (
+          !current ||
+          effectiveAgentPermissions(participant, current.agentPermissions?.[participant.id])
+            .permissionMode === 'readOnly'
+        )
+          throw new Error('Workspace write is required for edits. Your draft is retained.');
+        return this.approvePromptRepositories(sessionId, agent, text, steer, recipient);
+      }
+    }
+    const grants = this.sessions.repositoryGrants;
+    const stored = await grants.list();
+    const missing = ticket.requested.filter((r) => {
+      // Honor explicit limits in the manual picker even when a broader saved grant exists.
+      const existing = session.repositories?.find((repo) => repo.path === r.path);
+      const match = stored.find(
+        (g) =>
+          matchesGrant(g, r) && (!existing || (ticket.revision && g.revision === ticket.revision)),
+      );
+      if (match) ticket.saved.push(match);
+      return !match;
+    });
+    const details = ticket.requested
+      .map(
+        (r) =>
+          '@' +
+          r.alias +
+          ' · ' +
+          (r.mode === 'workspaceWrite' ? 'Read and write' : 'Read only') +
+          ' · ' +
+          r.path,
+      )
+      .join('\n');
+    const choice = missing.length
+      ? await vscode.window.showWarningMessage(
+          'Repository access requested by @' + agent.alias,
+          {
+            modal: true,
+            detail:
+              details +
+              '\n\n' +
+              text.slice(0, 350) +
+              '\n\nOnly approve trusted repositories. Once covers this turn and its permitted handoffs. Conversation attaches the repositories and resets agent threads. Always remembers these agents and roots for explicit requests. Delegation approval remains separate.',
+          },
+          'Allow once',
+          'Allow for this conversation',
+          'Always allow',
+          'Deny',
+        )
+      : 'Reuse';
+    if (
+      !choice ||
+      !['Allow once', 'Allow for this conversation', 'Always allow', 'Reuse'].includes(choice)
+    )
+      throw new Error('Repository access denied. Your prompt was not sent.');
+    if (
+      !vscode.workspace.isTrusted ||
+      sessionId !== this.sessionId ||
+      this.busy ||
+      this.queues.size
+    )
+      throw new Error('Conversation changed. Review and resubmit.');
+    const fresh = await this.sessions.get(sessionId);
+    if (!fresh) throw new Error('Conversation no longer exists.');
+    await grants.validate(ticket, fresh, await this.agents.list());
+    if (choice === 'Allow for this conversation') {
+      await this.sessions.setRepositories(
+        sessionId,
+        session.workspacePath!,
+        ticket.revision,
+        ticket.repositories,
+      );
+      return;
+    }
+    if (choice === 'Always allow') {
+      await grants.remember(missing, ticket.revision);
+      const saved = await grants.list();
+      ticket.saved = ticket.requested.map((r) => {
+        const match = saved.find((g) => matchesGrant(g, r));
+        if (!match) throw new Error('Repository permission changed. Resubmit the prompt.');
+        return match;
+      });
+      await this.onAgentChange();
+    }
+    return ticket;
+  }
+
   private async submitPrompt(
     agentAlias: string,
     text: string,
@@ -1260,11 +1404,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ? await this.agents.get(message.agentId)
         : await this.agents.resolve(agentAlias);
       if (!agent || agent.alias !== agentAlias) throw new Error('Agent changed; draft retained');
-      const context = await this.sessions.get(sessionId);
-      if (context?.repositories) {
-        validateRepositories(context.repositories, context.workspacePath);
-        repositoryScope(context.repositories, agent, 'readOnly');
-      }
+      const typedPrompt = text;
       if (
         message?.skills &&
         (!message.agentId ||
@@ -1341,6 +1481,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (agent.provider === 'antigravity' && message?.mode === 'steer')
         throw new Error(ANTIGRAVITY_STEERING_UNAVAILABLE_REASON);
+      const ticket = await this.approvePromptRepositories(
+        sessionId,
+        agent,
+        typedPrompt,
+        message?.mode === 'steer',
+      );
+      if (ticket) ticket.prompt = text;
+      const context = await this.sessions.get(sessionId);
+      if (!vscode.workspace.isTrusted || this.sessionId !== sessionId)
+        throw new Error('Conversation changed. Review and resubmit.');
+      if (context?.repositories && !ticket) {
+        validateRepositories(context.repositories, context.workspacePath);
+        repositoryScope(context.repositories, agent, 'readOnly');
+      }
       this.registryFor(agent.provider);
       if (agent.provider === 'claude') await this.claudeAdapters.ensureConnected(agent.accountId);
       if (agent.provider === 'antigravity')
@@ -1368,6 +1522,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           reviewFor,
           returnThreadRef,
           skills,
+          ticket,
         );
       }
       if (message?.requestId) this.post({ type: 'promptAccepted', requestId: message.requestId });
@@ -2215,6 +2370,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.postError('Trust this workspace before running Codex');
       return { error: 'Trust this workspace before running Codex' };
     }
+    let approved: RepositoryTicket | undefined;
+    if (promptRoots(taskDescription).length) {
+      try {
+        await this.ensureSession(sessionId);
+        approved = await this.approvePromptRepositories(
+          sessionId,
+          await this.agents.resolve(fromAlias),
+          taskDescription,
+          false,
+          toAlias,
+        );
+        if (this.busy || !vscode.workspace.isTrusted || sessionId !== this.sessionId)
+          throw new Error('Review the current conversation and retry.');
+      } catch (error) {
+        return { error: (error as Error).message };
+      }
+    }
     this.busy = true;
     this.cancellationRequested = false;
     this.executionSessionId = sessionId;
@@ -2235,6 +2407,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         toAlias,
         taskDescription,
         cwd,
+        undefined,
+        undefined,
+        approved,
       )) {
         if (event.type === 'error') executionError = event.message;
       }

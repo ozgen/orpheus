@@ -95,6 +95,7 @@ export interface ManagementRenderState {
   settingsValues?: OrpheusSettingsValues;
   accountMechanisms?: AccountMechanismStatus[];
   delegationGrants?: DelegationGrant[];
+  repositoryGrants?: import('../../permissions/repositoryGrants.ts').RepositoryGrant[];
   fileGrants?: FileGrant[];
   nativeExecutionGrants?: NativeExecutionGrant[];
 }
@@ -115,6 +116,7 @@ export type ManagementWebviewMessage =
       bidirectional: boolean;
     }
   | { type: 'revokeDelegation'; id: string }
+  | { type: 'revokeRepositoryGrant'; id: string }
   | { type: 'revokeClaudeFileGrant'; id: string }
   | { type: 'revokeNativeExecutionGrant'; id: string }
   | { type: 'refreshQuota'; accountId?: string }

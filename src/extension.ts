@@ -1,3 +1,4 @@
+import { RepositoryGrants } from './permissions/repositoryGrants.ts';
 import { ClaudeFileGrants } from './providers/claude/claudeFileGrants.ts';
 import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
@@ -104,7 +105,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
   const credentials = new CodexCredentialStore(secrets);
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
-  const sessions = new SessionStore(storage);
+  const repositoryGrants = new RepositoryGrants(secrets);
+  const sessions = new SessionStore(storage, repositoryGrants);
   const attachmentStorage = new AttachmentStorage(
     vscode.Uri.joinPath(context.globalStorageUri, 'attachments').fsPath,
   );
@@ -114,6 +116,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
   agents.beforeSecurityChange = async (agentId, reason) => {
     const release = await authorization.beginChange({ agentId }, reason);
     try {
+      await repositoryGrants.remove((g) => g.agentId === agentId);
       if ((await agents.get(agentId))?.provider === 'claude')
         await fileGrants.invalidateAgent(agentId);
       return release;
@@ -125,6 +128,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
   accounts.beforeSecurityChange = async (accountId, reason) => {
     const release = await authorization.beginChange({ accountId }, reason);
     try {
+      await repositoryGrants.remove((g) => g.accountId === accountId);
       if ((await accounts.get(accountId))?.provider === 'claude')
         await fileGrants.invalidate(accountId);
       await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
@@ -869,6 +873,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     authorization,
     nativeExecutionAuthorization,
     fileGrants,
+    repositoryGrants,
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),

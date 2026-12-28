@@ -304,3 +304,9 @@ inference remain pending live-provider validation.
 Codex on macOS and Linux uses named profiles with minimal system reads, per-root read/write rules, protected credential paths, and read-only Git and agent configuration directories. The agent shield caps write access. Full access never overrides repository boundaries. Approval escalation is disabled. A delegated recipient must fit within the sender's repository permissions. The runtime starts in the first assigned root.
 
 Claude, Copilot, Gemini and Windows Codex cannot currently enforce this default-deny filesystem policy through the Orpheus adapters. They remain available in single-workspace conversations. Native sandbox permissions do not constrain independent MCP servers or prevent information sharing via prompts and results.
+
+### Repository approvals in chat
+
+Only a literal absolute or home-relative path to an existing Git root in user-authored text triggers detection. Orpheus does not search by project name, parse shell commands, or derive permissions from skills, quoted replies or model output. Use explicit English verbs such as “review” or “update” and name the receiving alias when asking to delegate. The panel lists the actual requested permissions. Use the manual picker for mixed per-folder rights. New repository access requires a separate turn.
+
+Persistent approvals use VS Code SecretStorage and bind the local directory identity, canonical path, agent and account. A changed manual configuration takes precedence. Revocation affects upcoming dispatches. Stop an active task to interrupt work already running. A one-turn approval cannot be restored after host restart or reused for a retry.

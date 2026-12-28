@@ -1,3 +1,4 @@
+import { RepositoryGrants } from '../permissions/repositoryGrants.ts';
 import { randomUUID } from 'node:crypto';
 import { type Repository, validateRepositories } from '../permissions/repositories.ts';
 import { hasSkillToken } from '../context/skills.ts';
@@ -38,7 +39,9 @@ export class SessionStore {
   private readonly storage: Storage;
   private readonly mutations = new Map<string, Promise<void>>();
 
-  constructor(storage: Storage) {
+  readonly repositoryGrants: RepositoryGrants;
+  constructor(storage: Storage, repositoryGrants = new RepositoryGrants()) {
+    this.repositoryGrants = repositoryGrants;
     this.storage = storage;
   }
 
@@ -144,6 +147,14 @@ export class SessionStore {
 
   async finishTask(sessionId: string, task: SessionTask): Promise<void> {
     await this.mutate(sessionId, (session) => {
+      if (
+        task.scopedRepositoryTurn &&
+        task.threadRef &&
+        session.providerThreadRefs[task.agentId] === task.threadRef
+      ) {
+        delete session.providerThreadRefs[task.agentId];
+        if (session.contextUsage) delete session.contextUsage[task.agentId];
+      }
       session.tasks ??= [];
       const index = session.tasks.findIndex((entry) => entry.id === task.id);
       if (index < 0) session.tasks.push(task);
@@ -282,6 +293,8 @@ export class SessionStore {
         task.steering
       )
         throw new Error('Prompt or active task is no longer eligible for steering');
+      if (task.scopedRepositoryTurn)
+        throw new Error('Repository permissions require a separate turn.');
       if (task.skills?.length) throw new Error('Skills require a separate turn');
       if (task.reviewFor || task.returnThreadRef)
         throw new Error('A discussion needs a separate turn. Leave this prompt queued.');
@@ -373,6 +386,8 @@ export class SessionStore {
         const task = selected[0];
         if (!task || ids.length !== 1) throw new Error('Unknown queued prompt');
         if (action === 'edit') {
+          if (task.scopedRepositoryTurn)
+            throw new Error('Remove and resubmit to change a repository-approved prompt.');
           if (task.status !== 'queued' || !text?.trim())
             throw new Error('Only pending prompts can be edited');
           if (text !== task.description) delete task.reviewFor;
@@ -384,6 +399,8 @@ export class SessionStore {
         if (action === 'remove') task.dismissed = true;
         if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
         if (action === 'retry') {
+          if (task.scopedRepositoryTurn)
+            throw new Error('Resubmit the prompt to renew repository access.');
           if (task.repositoryRevision !== session.repositoryRevision)
             throw new Error('Repository permissions changed. Resubmit your prompt.');
           task.previousAttempts = [
@@ -410,6 +427,10 @@ export class SessionStore {
     for (const session of await this.list()) {
       await this.mutate(session.id, (current) => {
         for (const task of current.tasks ?? []) {
+          if (task.scopedRepositoryTurn && ['running', 'dispatching'].includes(task.status)) {
+            delete current.providerThreadRefs[task.agentId];
+            if (current.contextUsage) delete current.contextUsage[task.agentId];
+          }
           const abandoned =
             task.steering?.state === 'pending' || ['running', 'dispatching'].includes(task.status);
           if (task.steering?.state === 'pending') {

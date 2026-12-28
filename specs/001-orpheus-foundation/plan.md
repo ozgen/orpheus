@@ -351,3 +351,7 @@ Keep Claude in default native mode. Answer individual stdio requests using an ex
 ## Local repository sets
 
 Use a native folder picker and confirmed session snapshot. Validate canonical roots, invalidate threads and grants on reconfiguration, and lock all writable roots together. Use named Codex filesystem profiles for mixed access. Reject unsupported runtimes and out-of-scope escalation. Keep the existing agent permission ceiling.
+
+## Accepted decision for prompted access
+
+Match literal Git roots in user text only. Use conversation assignments for conversation approval. Bind one-turn access to a queued task and its delegated work in memory. Keep persistent grants in SecretStorage, activated only for explicitly referenced roots. Check grants again before dispatch. Isolate scoped provider threads and retain native sandbox enforcement.

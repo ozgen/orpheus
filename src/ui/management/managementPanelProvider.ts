@@ -29,6 +29,7 @@ import type { AdapterRegistry, ModelInfo } from '../../providers/provider.contra
 import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
+  repositoryGrants?: import('../../permissions/repositoryGrants.ts').RepositoryGrants;
   authorization?: DelegationAuthorization;
   fileGrants?: ClaudeFileGrants;
   nativeExecutionAuthorization?: NativeExecutionAuthorization;
@@ -228,6 +229,13 @@ export class ManagementPanelProvider {
         )
           return;
         await this.deps.authorization.revoke(message.id);
+        await this.afterChange();
+        return;
+      }
+      case 'revokeRepositoryGrant': {
+        if (!vscode.workspace.isTrusted || !this.deps.repositoryGrants)
+          throw new Error('Workspace trust required');
+        await this.deps.repositoryGrants.remove((g) => g.id === message.id);
         await this.afterChange();
         return;
       }
@@ -769,6 +777,7 @@ export class ManagementPanelProvider {
       settingsValues,
       accountMechanisms,
       delegationGrants: await this.deps.authorization?.list(),
+      repositoryGrants: await this.deps.repositoryGrants?.list(),
       fileGrants: await this.deps.fileGrants?.list().catch(() => []),
       nativeExecutionGrants: await this.deps.nativeExecutionAuthorization?.list(),
     };

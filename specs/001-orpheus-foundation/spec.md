@@ -203,3 +203,7 @@ For direct Claude turns, offer one use, this conversation, this workspace or den
 ## Local repository sets
 
 A trusted user can attach disjoint local Git roots to one conversation without adding VS Code folders. One prompt can change multiple assigned repositories. Access is explicit per agent and account, with no access by default for additions. Delegation cannot expand access. Single-folder conversations remain compatible.
+
+## Prompted repository access
+
+A typed absolute or home-relative Git root in a Codex prompt can request access for the sender and a named delegate. Show the canonical path, principals, operation and prompt before approval. Offer once, this conversation, always or deny. Keep manual controls, agent ceilings and separate handoff checks. Allow revocation in Management.

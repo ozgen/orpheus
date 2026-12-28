@@ -1,3 +1,4 @@
+import { RepositoryGrants, promptRoots } from '../../../src/permissions/repositoryGrants.ts';
 import { ClaudeFileGrants } from '../../../src/providers/claude/claudeFileGrants.ts';
 import {
   ClaudeAdapterRegistry,
@@ -46,7 +47,19 @@ async function setup(
   const storage = new FileStorage(dir);
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
-  const sessions = new SessionStore(storage);
+  const grants = new Map<string, string>();
+  const sessions = new SessionStore(
+    storage,
+    new RepositoryGrants({
+      get: async (k) => grants.get(k),
+      store: async (k, v) => {
+        grants.set(k, v);
+      },
+      delete: async (k) => {
+        grants.delete(k);
+      },
+    }),
+  );
   await accounts.create({
     id: 'account',
     label: 'Account',
@@ -2965,6 +2978,129 @@ test(
       t.picks.push({ action: 'reset' });
       await manage();
       assert.equal((await t.sessions.get('default'))?.repositories, undefined);
+    } finally {
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'prompted repository approvals deny, expire, remember and revoke without broadening the next turn',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const t = await setup(false);
+    try {
+      const path = join(t.dir, 'web client');
+      await mkdir(join(path, '.git'), { recursive: true });
+      const request = 'Update "' + path + '"';
+      const send = () => t.host.submitPrompt('coder', request);
+      t.setWarningChoice('Deny');
+      await assert.rejects(send(), /denied/);
+      assert.equal(t.adapter.calls.length, 0);
+      await t.sessions.setAgentPermissions('default', 'coder', {
+        permissionMode: 'workspaceWrite',
+      });
+      await assert.rejects(send(), /denied/);
+      assert.equal(t.adapter.calls.length, 0);
+      t.setWarningChoice('Allow once');
+      await send();
+      assert.equal(t.adapter.calls[0]?.options?.repositories?.[1].mode, 'workspaceWrite');
+      assert.equal(await t.sessions.getThreadRef('default', 'coder'), undefined);
+      assert.equal((await t.sessions.get('default'))?.repositories, undefined);
+      await t.host.submitPrompt('coder', 'hello');
+      assert.equal(t.adapter.calls[1]?.options?.repositories, undefined);
+      t.setWarningChoice('Always allow');
+      await send();
+      const count = t.warnings.length;
+      t.setWarningChoice('Deny');
+      await send();
+      assert.equal(t.warnings.length, count);
+      const [grant] = await t.sessions.repositoryGrants.list();
+      assert.equal(grant.agentId, 'coder');
+      await t.sessions.repositoryGrants.remove((g) => g.id === grant.id);
+      await assert.rejects(send(), /denied/);
+      t.setWarningChoice('Allow for this conversation');
+      await send();
+      assert.equal((await t.sessions.get('default'))?.repositories?.length, 2);
+      await t.host.submitPrompt('coder', 'now review the changes');
+      assert.equal(t.adapter.calls.at(-1)?.options?.repositories?.length, 2);
+    } finally {
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test('prompt root matching ignores links, shell expressions and relative paths', async () => {
+  const t = await setup(false);
+  try {
+    assert.deepEqual(promptRoots('https://example.com' + t.repo + ' ./repo $(pwd) unrelated'), []);
+    assert.equal(promptRoots(t.repo + ' and `' + t.repo + '`').length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  'delegated path requests approve both agents while preserving the independent delegation gate',
+  { skip: process.platform === 'win32' },
+  async () => {
+    let handoffs = 0;
+    const t = await setup(false, undefined, async () => {
+      handoffs++;
+      return true;
+    });
+    try {
+      const path = join(t.dir, 'frontend');
+      await mkdir(join(path, '.git'), { recursive: true });
+      await t.agents.create({
+        id: 'web',
+        alias: 'frontend',
+        provider: 'codex',
+        accountId: 'account',
+      });
+      await t.sessions.create('default');
+      for (const id of ['coder', 'web'])
+        await t.sessions.setAgentPermissions('default', id, { permissionMode: 'workspaceWrite' });
+      t.setWarningChoice('Allow once');
+      await t.host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'frontend' });
+      const result = await t.provider.requestDelegation('coder', 'frontend', 'Update ' + path);
+      assert.equal(result.error, undefined);
+      assert.match(t.warnings[0].detail!, /@coder.*Read and write/);
+      assert.match(t.warnings[0].detail!, /@frontend.*Read and write/);
+      assert.equal(handoffs, 1);
+      assert.equal(t.adapter.calls[0].options?.repositories?.[1].mode, 'workspaceWrite');
+      assert.equal(await t.sessions.getThreadRef('default', 'web'), undefined);
+      t.setWarningChoice('Deny');
+      await assert.rejects(
+        t.host.submitPrompt('coder', 'delegate to @frontend to update ' + path),
+        /denied/,
+      );
+      assert.match(t.warnings.at(-1)?.detail ?? '', /@frontend/);
+      assert.equal(t.adapter.calls.length, 1);
+    } finally {
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'revocation after queuing prevents provider submission',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const t = await setup(false);
+    try {
+      const path = join(t.dir, 'external');
+      await mkdir(join(path, '.git'), { recursive: true });
+      await t.sessions.create('default');
+      await t.sessions.setQueuePaused('default', 'coder', true);
+      t.setWarningChoice('Always allow');
+      await t.host.submitPrompt('coder', 'Review ' + path);
+      const [grant] = await t.sessions.repositoryGrants.list();
+      assert.equal(grant.mode, 'readOnly');
+      await t.sessions.repositoryGrants.remove((g) => g.id === grant.id);
+      await t.sessions.setQueuePaused('default', 'coder', false);
+      await assert.rejects(t.orchestration.drainQueue('default', 'coder').next(), /access changed/);
+      assert.equal(t.adapter.calls.length, 0);
     } finally {
       await rm(t.dir, { recursive: true, force: true });
     }

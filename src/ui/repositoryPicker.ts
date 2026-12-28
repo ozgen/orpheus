@@ -1,3 +1,4 @@
+import { initialRepositories } from '../permissions/repositoryGrants.ts';
 import * as vscode from 'vscode';
 import { basename } from 'node:path';
 import type { Agent } from '../agents/agents.types.ts';
@@ -17,19 +18,7 @@ export async function pickRepositories(session: Session, agents: Agent[]) {
     throw new Error('Multiple repositories require a Codex agent on macOS or Linux.');
   const ceiling = (a: Agent) =>
     effectiveAgentPermissions(a, session.agentPermissions?.[a.id]).permissionMode;
-  const draft: Repository[] = session.repositories?.map((r) => ({
-    ...r,
-    access: [...r.access],
-  })) ?? [
-    {
-      path: repositoryRoot(primary),
-      access: eligible.map((a) => ({
-        agentId: a.id,
-        accountId: a.accountId,
-        mode: ceiling(a) === 'readOnly' ? 'readOnly' : 'workspaceWrite',
-      })),
-    },
-  ];
+  const draft = initialRepositories(session, eligible);
   const mode = (repo: Repository, a: Agent) =>
     repo.access.find((g) => g.agentId === a.id && g.accountId === a.accountId)?.mode;
   const describe = (repo: Repository, a: Agent) =>

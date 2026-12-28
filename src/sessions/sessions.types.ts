@@ -118,6 +118,7 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  scopedRepositoryTurn?: boolean;
   repositoryRevision?: string;
   recipientAccountId?: string;
   reviewFor?: { agentId: string; accountId: string; threadRef: string };

@@ -29,6 +29,23 @@ Watch Orpheus in the VS Code Extension Development Host. The walkthrough covers 
 
 ## Work across local repositories
 
+### Request access in a prompt
+
+In a trusted Git workspace on macOS or Linux, give a Codex agent the full local path of another Git root. Quote paths containing spaces. For example, try `@coder Read the backend API and delegate to @frontend to update "~/Projects/web client" and its tests.` Both aliases must be configured Codex agents.
+
+Orpheus checks the paths you type before sending. Review each agent, path and access level. For edits, a read-only shield prompts you to review **Permission mode → Workspace write** separately. This changes the conversation shield until you reset it.
+
+| Choice                      | Effect                                                                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Allow once                  | Use the requested roots for this turn and its authorized handoffs.                                                                                       |
+| Allow for this conversation | Attach the roots to this conversation. Manage them under **Repos**.                                                                                      |
+| Always allow                | Remember access for these agents, accounts and directories on future explicit requests. Revoke under **Management → Accounts → Repository permissions**. |
+| Deny or dismiss             | Keep the draft and send nothing.                                                                                                                         |
+
+One-time and remembered requests use fresh agent threads. The transcript stays visible. Repeat the path in follow-ups or choose conversation access for continuing work. Repository approval does not authorize delegation itself. The sender must be allowed to perform the work it delegates.
+
+### Configure access manually
+
 On macOS or Linux, choose a primary Git root with **Change**. In a trusted conversation, select **Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
 
 1. Select each repository and Codex alias row to set **No access**, **Read only** or **Read and write**. Added folders start with no access. The primary starts with the agent's current access.

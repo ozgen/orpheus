@@ -505,6 +505,34 @@
                     : ' · SIWC'
                 : ' · Unsupported provider';
       meta.append(title, subtitle);
+      const grants = (currentState.repositoryGrants ?? []).filter(
+        (g) => g.accountId === account.id,
+      );
+      if (grants.length) {
+        const heading = document.createElement('strong');
+        heading.textContent = 'Repository permissions';
+        meta.append(heading);
+        for (const grant of grants) {
+          const row = document.createElement('span');
+          row.className = 'info-line';
+          row.textContent =
+            '@' +
+            grant.alias +
+            ' · ' +
+            (grant.mode === 'workspaceWrite' ? 'Read and write' : 'Read only') +
+            ' · ' +
+            grant.path +
+            ' ';
+          const revoke = document.createElement('button');
+          revoke.className = 'secondary';
+          revoke.textContent = 'Revoke';
+          revoke.addEventListener('click', () =>
+            vscode.postMessage({ type: 'revokeRepositoryGrant', id: grant.id }),
+          );
+          row.append(revoke);
+          meta.append(row);
+        }
+      }
       if (account.provider === 'claude') {
         const status = account.claude;
         const lines = [
