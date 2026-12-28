@@ -363,6 +363,15 @@ jobs:
                   "extension/media/chat.css", "extension/media/management.js",
                   "extension/media/management.css", "extension/THIRD_PARTY_LICENSES.md",
               }
+              required.add("extension/" + pkg["icon"])
+              for section in ("viewsContainers", "views"):
+                  for group in pkg["contributes"][section].values():
+                      for item in group:
+                          if isinstance(item.get("icon"), str) and item["icon"].startswith("media/"):
+                              required.add("extension/" + item["icon"])
+              for command in pkg["contributes"]["commands"]:
+                  if isinstance(command.get("icon"), str) and command["icon"].startswith("media/"):
+                      required.add("extension/" + command["icon"])
               missing = required.difference(names)
               if missing:
                   sys.exit(f"Missing extension resources: {sorted(missing)}")
