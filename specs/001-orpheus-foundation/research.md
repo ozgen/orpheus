@@ -2144,3 +2144,48 @@ in an exploratory fixture. The reported F5 behavior is not reproduced; no new
 automatic-grant cache or permission relaxation was added. Diagnostic output now
 records only request kind, decision, returned scope and thread ID so a fresh
 development-host reproduction can identify the failing boundary.
+
+### On-demand native runtimes (proposed, 2026-12-28)
+
+Test direct provider downloads outside the shipped extension before changing distribution.
+Pin the six desktop targets and verify SHA-512 before extraction. Use fresh private storage,
+absolute executable paths and signed-out protocol probes. Keep native sign-in separate.
+A working download alone cannot establish account compatibility or redistribution rights.
+Production migration depends on authentication, licensing review and cross-platform evidence.
+
+**Local evidence (darwin-arm64)**. Node downloaded Codex 0.177.4 (141431477 bytes),
+Copilot 1.0.127 (165218437 bytes) and Claude Code 2.1.355 (160521649 bytes).
+All SHA-512 digests matched. F5 verified those local archives, extracted the packages
+and passed Codex initialize/account-read, Copilot SDK ping/auth-status and Claude
+control initialization/auth-status in fresh homes. Direct F5 registry requests stalled
+before the first archive and were cancelled. No root cause established.
+
+Separate native checks recognized existing accounts. Live replies were blocked by
+Codex initialization and Copilot ownership errors (EPERM) and a Claude DNS failure.
+Fresh login, authenticated replies and the other five hosts remain unverified.
+
+**Decision deferred.** Keep production packaging unchanged. Preserve
+[Codex license and notices](https://github.com/openai/codex),
+[Copilot CLI licensing conditions](https://github.com/github/copilot-cli/blob/main/LICENSE.md)
+and [Claude Code product and authentication conditions](https://code.claude.com/docs/en/legal-and-compliance).
+Claude sign-in must stay in the unmodified provider binary. Do not collect or relay
+provider session tokens. Recheck account isolation and native login before rollout.
+
+**Follow-up — migration accepted, publication deferred.** The Apple Silicon F5 child
+worker downloaded the three pinned archives and obtained one OK reply per provider
+using existing accounts. Closing stdin fixed the Codex exec timeout. This supersedes
+the initial failure for those accounts only. No fresh interactive sign-in was tested.
+
+### T3 Code as an optional agent source — deferred
+
+[T3 outside agents](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md)
+can inspect provider instances and models over OAuth MCP. The
+[capability schema](https://github.com/pingdotgg/t3code/blob/main/packages/contracts/src/orchestratorMcp.ts)
+describes provider IDs, model IDs and permissions. These are execution choices, not a
+portable list of agent instructions. [Provider-native subagents](https://github.com/pingdotgg/t3code/blob/main/docs/user/subagents.md)
+are read-only. Reusing an existing T3 thread would also import context the user did not select.
+
+A future connector could bind an Orpheus alias to a chosen environment, provider and model.
+It would need a new T3 thread per conversation and alias, scoped OAuth, and verified supervision
+before sending context. Test isolation, cancellation and revocation against an authorized
+T3 environment before enabling it. Keep native sign-in and delegation independent.

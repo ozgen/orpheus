@@ -1,9 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createRequire } from 'node:module';
-import path from 'node:path';
+import { resolveCopilotCliBinaryPathForCurrentPlatform } from './copilotRuntime.ts';
 
-// Shared by native device login and SDK inference; account paths are applied afterward.
 const AMBIENT_TOKEN_ENV_VARS = [
   'COPILOT_GITHUB_TOKEN',
   'GH_TOKEN',
@@ -25,15 +23,6 @@ export function copilotEnvironment(
   return env;
 }
 
-function moduleRequire(): NodeRequire {
-  if (typeof require === 'function') return require;
-  return createRequire(path.join(process.cwd(), 'package.json'));
-}
-
-export function resolveCopilotCliLoaderPath(): string {
-  return moduleRequire().resolve('@github/copilot/npm-loader.js');
-}
-
 const DEVICE_CODE_LINE = /visit (\S+) and enter code (\S+)/;
 const SIGNED_IN_LINE = /Signed in successfully as (\S+)\.?/;
 
@@ -41,34 +30,28 @@ export interface CopilotSignInResult {
   username: string;
 }
 
-// Drives the official `copilot login --device-code` subprocess — the same flow a user
-// would run themselves, not a custom OAuth client (no SIWC-equivalent protocol exists
-// for Copilot). `copilotHome` must be a freshly isolated directory: this never touches
-// an existing `~/.copilot` or any other account's home.
+// Device login must use a fresh, isolated account home.
 export async function performCopilotDeviceLogin(
   copilotHome: string,
   onDeviceCode: (url: string, code: string) => void,
   signal?: AbortSignal,
+  executable = resolveCopilotCliBinaryPathForCurrentPlatform(),
 ): Promise<CopilotSignInResult> {
   signal?.throwIfAborted();
   const env = { ...copilotEnvironment(), COPILOT_HOME: copilotHome };
-  const child = spawn(process.execPath, [resolveCopilotCliLoaderPath(), 'login', '--device-code'], {
+  const child = spawn(executable, ['login', '--device-code'], {
+    windowsHide: true,
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
-  const outputLines: string[] = [];
   let username: string | undefined;
   const rl = createInterface({ input: child.stdout, terminal: false });
   rl.on('line', (line) => {
-    outputLines.push(line);
     const deviceCodeMatch = DEVICE_CODE_LINE.exec(line);
     if (deviceCodeMatch) onDeviceCode(deviceCodeMatch[1], deviceCodeMatch[2]);
     const signedInMatch = SIGNED_IN_LINE.exec(line);
     if (signedInMatch) username = signedInMatch[1];
   });
-  const stderrChunks: Buffer[] = [];
-  child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-
   const onAbort = (): void => {
     child.kill();
   };
@@ -79,14 +62,11 @@ export async function performCopilotDeviceLogin(
       child.on('close', (code) => resolve(code));
     });
     signal?.throwIfAborted();
-    if (exitCode !== 0 || !username) {
-      const detail = [...outputLines, Buffer.concat(stderrChunks).toString('utf8')]
-        .filter(Boolean)
-        .join('\n');
+    // Provider output can contain the single-use device code.
+    if (exitCode !== 0 || !username)
       throw new Error(
-        `Copilot sign-in failed (exit ${exitCode ?? 'signal'}): ${detail || 'no output'}`,
+        `Copilot sign-in failed (exit ${exitCode ?? 'signal'}). Retry device sign-in.`,
       );
-    }
     return { username };
   } finally {
     signal?.removeEventListener('abort', onAbort);

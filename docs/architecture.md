@@ -185,13 +185,17 @@ Still genuinely unresolved:
 
 ## Codex integration mechanism: Option A implemented
 
-Codex's own VS Code extension is not open source and exposes no documented extension-to-extension API (confirmed and sharpened, not reversed, when later re-checked specifically for the user's already-installed, already-authenticated extension (no exported `activate()` API, no `vscode://` URI handler, no documented way to detect/reuse its app-server process or session). Full option comparison in `docs/technical-feasibility.md` §"Codex integration mechanism" (five options, A to E). **Option A was selected and built**: `@openai/codex` (npm, pinned) for platform-specific binary distribution only) its own `optionalDependencies` mechanism installs the right native binary per platform, exactly like `esbuild`/`@vscode/vsce` already do in this project (with Orpheus's own code (`src/providers/codex/`) talking directly to `codex app-server` over its documented NDJSON JSON-RPC protocol, bypassing both a manually-installed global CLI and the separate `@openai/codex-sdk` package (verified, via its actual shipped `.d.ts`, to be a materially thinner wrapper) no interactive approval callback, no account-level quota read, no compaction control, no model/reasoning discovery, no first-class SIWC auth).
+Orpheus talks directly to `codex app-server` over piped JSON-RPC. This preserves interactive approvals, quota and model discovery, and compaction. It does not depend on the Codex extension, a global CLI, or a custom agent loop. See the [integration options](technical-feasibility.md).
 
-- `binaryResolver.ts` mirrors `@openai/codex`'s own shim logic (platform/arch → target triple → `require.resolve` the matching `@openai/codex-<platform>` package → its `vendor/<triple>/bin/codex`) but spawns that binary directly with piped stdio, since the shim itself only supports `stdio: "inherit"`.
-- `jsonRpcClient.ts` / `codexAdapter.ts` implement the capability-discovery contract; `initialize`/`account/read`/`account/rateLimits/read`/`model/list` response shapes are **live-verified** against the real installed binary (read-only handshake probes, never `thread/start`+`turn/start`, which would invoke the agent); the rest are documented-prose-derived and exercised only against a fake fixture server so far.
-- `codexAuth.ts` implements the SIWC OAuth/PKCE sign-in flow; not yet exercised: that requires the user's own interactive browser step.
-- **Ruled out regardless of option**: Orpheus building its own sandboxing/shell-execution framework, or a custom agentic loop against the raw Responses API (Option E): neither was built.
-- Packaging verified (`npm run package`, `.vsix` contents inspected directly): the native binary and its executable bit are present at the resolved path, installation-path-agnostic. Package size is large (~139 MB, driven by bundled voice/ripgrep/code-mode-host assets in `@openai/codex-darwin-arm64` beyond the `codex` binary): flagged for a future look, not addressed here.
+The original read-only probes verified `initialize`, `account/read`, `account/rateLimits/read` and `model/list`. Native Codex handles sign-in. Legacy SIWC code remains disabled.
+
+### Desktop runtime delivery
+
+The universal VSIX contains a Node worker and a pinned manifest. At first use Orpheus selects the host platform and asks before downloading the provider archive from npm. The worker checks SHA-512 before extraction and moves the complete package into versioned global storage. A failed download never replaces a working version.
+
+Accounts share executables, not credentials. The worker checks the extracted files against a local checksum before reuse. This detects accidental damage. A process with write access to both the files and checksum can change both. The initial download is anchored to the digest in the extension.
+
+Development tests still use npm platform packages. The [release workflow](../.github/workflows/release.yml) installs the same VSIX on six native runners. See [verification limits](../DEVELOPMENT.md#runtime-download-experiment).
 
 ## Design-for-testability note
 

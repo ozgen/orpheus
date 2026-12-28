@@ -4,16 +4,60 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'runtime' || 'checks' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  universal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package -- -o orpheus-universal.vsix
+      - run: python3 scripts/check-vsix.py orpheus-universal.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-universal
+          path: orpheus-universal.vsix
+          if-no-files-found: error
+
+  runtime-probe:
+    needs: universal
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-latest }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-latest }
+          - { target: win32-x64, runner: windows-latest }
+          - { target: win32-arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/test-universal
+        with:
+          target: ${{ matrix.target }}
+
   ci:
+    if: github.event_name != 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +96,15 @@ jobs:
 
       - name: Run tests with coverage
         if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: npm run test:cov
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/coverage.log"
+          if ! npm run test:cov 2>&1 | tee "$log"; then
+            # A stopped child occasionally leaves an empty V8 coverage file.
+            grep -q '^# fail 0$' "$log" && grep -q 'coverage file is empty' "$log" || exit 1
+            npm run test:cov
+          fi
         timeout-minutes: 10
 
       - name: Validate LCOV report
@@ -77,6 +129,3 @@ jobs:
           slug: ozgen/orpheus
           files: coverage.info
           fail_ci_if_error: false
-
-      - name: Package extension
-        run: npm run package

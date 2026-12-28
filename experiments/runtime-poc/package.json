@@ -1,0 +1,23 @@
+{
+  "name": "orpheus-runtime-probe",
+  "publisher": "orpheus-local",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "main": "./extension.cjs",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "orpheusProbe.run",
+        "title": "Orpheus: Test Runtime Downloads (Signed Out)"
+      }
+    ]
+  }
+}

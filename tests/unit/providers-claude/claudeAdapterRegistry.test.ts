@@ -381,3 +381,26 @@ test('a real submitted turn passes the exact accountId, sessionId and cwd to con
     await t.cleanup();
   }
 });
+
+test('Claude checks a saved account without offering a download until the user signs in', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'claude missing '));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const accounts = new AccountStore(new FileStorage(join(dir, 'data')));
+  const calls: boolean[] = [];
+  const registry = new ClaudeAdapterRegistry({
+    hostEnabled: true,
+    accounts,
+    runtimeRoot: join(dir, 'native'),
+    selectExecutable: async (interactive = true) => {
+      calls.push(interactive);
+      throw Error('missing runtime');
+    },
+    interactiveLogin: async () => assert.fail('login requires a verified executable'),
+  });
+  const account = await createClaudeAccount({ accounts, claudeAdapters: registry }, 'Claude');
+  const status = await registry.refreshAccount(account.id);
+  assert.equal(status.runtime, 'unavailable');
+  await assert.rejects(registry.signIn(account.id), /missing runtime/);
+  assert.deepEqual(calls, [true, false, true]);
+  assert.equal((await accounts.get(account.id))?.label, 'Claude');
+});

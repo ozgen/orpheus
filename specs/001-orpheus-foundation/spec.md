@@ -207,3 +207,10 @@ A trusted user can attach disjoint local Git roots to one conversation without a
 ## Prompted repository access
 
 A typed absolute or home-relative Git root in a Codex prompt can request access for the sender and a named delegate. Show the canonical path, principals, operation and prompt before approval. Offer once, this conversation, always or deny. Keep manual controls, agent ceilings and separate handoff checks. Allow revocation in Management.
+
+## Runtime delivery
+
+A trusted desktop user can add Codex, Copilot or Claude without a global CLI install.
+First use identifies the provider and asks before downloading. Declining, cancellation,
+unsupported hosts and failed verification must leave accounts and other providers intact.
+A verified installation is reusable offline. Native sign-in still belongs to each provider.

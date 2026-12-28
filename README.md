@@ -21,10 +21,23 @@ Orpheus is free and open source. It coordinates agents locally. Prompts and shar
 
 Use **VS Code 1.106 or later** with a trusted local folder. You need one supported provider account to chat. You can configure multiple agents on the same account.
 
-1. Open **Extensions** and search for `@id:orpheus-project.orpheus`, then choose **Install**. If you have a platform-specific package, choose **… → Install from VSIX…** and select the file for your operating system and CPU. Reload if prompted.
-2. Open the Command Palette and run **Orpheus: Sign In**. Choose a provider and follow its sign-in flow. Claude and Gemini require their own locally installed tools.
+1. In **Extensions**, choose **… → Install from VSIX…** and select `orpheus-universal.vsix`. The same file works on macOS, Windows and glibc Linux, on x64 and arm64. Reload if prompted.
+2. Run **Orpheus: Sign In**. Choose a provider and approve its download if prompted. Follow the provider's sign-in steps. For Claude, open **Management → Accounts → Authenticate** after creating the account.
 3. Run **Orpheus: Configure Agent**. Give the agent an alias such as `coder`. Add a second alias such as `reviewer` to try the example below.
 4. Run **Orpheus: Open Chat**. Check the workspace, selected agent and permissions above and below the composer.
+
+### What gets installed?
+
+The extension itself is about **2.1 MiB**. It runs inside your existing VS Code. It asks before downloading a missing runtime from the npm registry. You can cancel and retry. Each provider uses its own sign-in flow. Agents on the same host reuse a verified runtime without sharing account directories.
+
+| Component      | Approximate download on Apple Silicon | When needed                              |
+| -------------- | ------------------------------------: | ---------------------------------------- |
+| Orpheus VSIX   |                               2.1 MiB | Once                                     |
+| Codex          |                               135 MiB | First use                                |
+| GitHub Copilot |                               158 MiB | First use                                |
+| Claude Code    |                               153 MiB | When no local Claude executable is found |
+
+Downloads vary by platform and version. Extraction needs extra disk space. Orpheus verifies the pinned SHA-512 digest, extracts with system tar and removes the archive. A new runtime version needs a new download. Managed downloads need direct HTTPS access to `registry.npmjs.org`. An invalid explicit Claude path stops setup until corrected. Gemini still requires a separate Antigravity installation.
 
 ### Try a two-agent review
 
@@ -49,6 +62,8 @@ Watch Orpheus in the VS Code Extension Development Host. The walkthrough covers 
 For a single handoff, run **Orpheus: Delegate Task** or ask an eligible agent to delegate. For work with dependencies, try this prompt with two configured teammates.
 
 > Propose a plan for @coder to implement the change and @reviewer to review the result. Wait for my approval.
+
+Use **Management → Delegation** to grant or revoke access for a conversation or workspace. Select multiple recipients to edit grants together.
 
 Review the tasks, recipients and dependencies. **Approve** saves the plan. **Start execution** runs tasks one at a time and passes prerequisite results to dependent tasks. Each handoff still goes through the delegation checks. You can pause, resume or cancel the plan.
 
@@ -162,12 +177,12 @@ Send shares the selected Markdown bodies with the chosen provider as prompt inst
 
 ## Supported providers
 
-| Provider             | Setup                                                                                     | What to expect                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenAI Codex         | Choose **ChatGPT (Codex)** and sign in through Native Codex. The runtime is bundled.      | Agent chat, planning questions, delegation and access to additional local repositories.                                                         |
-| GitHub Copilot       | Use device-code sign-in. The CLI is bundled.                                              | Agent chat and MCP collaboration with compatible teammates.                                                                                     |
-| Anthropic Claude     | Install Claude Code separately and choose **Claude (native CLI)** in a trusted workspace. | Works in the installed extension. Check **Management → Accounts** for readiness. File approvals do not provide a filesystem or network sandbox. |
-| Gemini (Antigravity) | Install the supported Antigravity CLI and sign in with Google.                            | Restricted conversation only. No file tools, attachments or delegation.                                                                         |
+| Provider             | Setup                                                                                                      | What to expect                                                                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI Codex         | Choose **ChatGPT (Codex)** and sign in through Native Codex. Approve the first download.                   | Agent chat, planning questions, delegation and access to additional local repositories.                                                         |
+| GitHub Copilot       | Use device-code sign-in. Login and chat use the same CLI. An explicit `COPILOT_CLI_PATH` takes precedence. | Agent chat and MCP collaboration with compatible teammates.                                                                                     |
+| Anthropic Claude     | Choose **Claude (native CLI)** in a trusted workspace.                                                     | Works in the installed extension. Check **Management → Accounts** for readiness. File approvals do not provide a filesystem or network sandbox. |
+| Gemini (Antigravity) | Install the supported Antigravity CLI and sign in with Google.                                             | Restricted conversation only. No file tools, attachments or delegation.                                                                         |
 
 Orpheus stores managed credentials in VS Code SecretStorage. Claude Code and Antigravity use their own credential stores. Your organization’s provider access controls still apply.
 
@@ -175,18 +190,13 @@ Orpheus stores managed credentials in VS Code SecretStorage. Claude Code and Ant
 
 Gemini initially supports one native Google account with multiple independent agents and ACP sessions. Configure `orpheus.antigravityExecutablePath` if automatic detection cannot find `agy`/`agy.exe`. The verified profile uses CLI **1.5.32** or **1.6.2** and native **Starter Quota** on macOS. Windows/Ubuntu live verification remains outstanding. File, terminal, web, MCP and delegation tools, model tuning, steering and compaction remain disabled for this profile. Native capacity retries appear as progress activity. Existing Google authentication is retained when an Orpheus account is removed.
 
-## Capabilities
+## Chat and attachments
 
-- Chat with a configured agent: streaming, cancellation, and persistence across restarts.
-- Multiple agent aliases on one account, each with independent instructions and threads.
-- Delegation-compatible teammate discovery and manual delegation, where the receiver can enforce the inherited permissions.
-- Configurable delegation authorization: directed grants per conversation or workspace, batch selection, revocation; no more re-approving every repeat handoff.
-- Agent-led collaboration planning: any eligible agent can propose a multi-task plan for you to edit, approve, or reject. Approval never starts execution by itself.
-- Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
-- Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
-- Per-agent Speed selection for Codex (Standard/Fast), mapped to the app-server's `serviceTier`; Fast is offered only when the selected model's live catalog reports support for it, and defaults to Standard.
-- Claude (user-installed native CLI) supports model and reasoning selection from a static CLI catalog. Native execution consent is separate from individual tool approvals. Claude runs under its own policy and billing with no Orpheus filesystem or network sandbox.
-- Attach files, images and PDFs to a prompt via the composer's attach button, drag-and-drop, or clipboard paste. Images use each provider's own native mechanism; text content is inlined directly for Codex and Claude, and delivered via Copilot's own native path-backed attachment. PDFs use Copilot's native document delivery where confirmed, and fall back to local, text-layer-only extraction (no OCR) for providers without a native PDF mechanism. Attachments survive prompt queuing, editing, reordering, retry and session recovery; unsupported types/sizes, scanned/encrypted/corrupt PDFs are always reported, never silently dropped. Gemini (Antigravity) support is pending verification against its pinned CLI.
+Each alias has its own instructions and thread. Orpheus saves chat history and queued prompts across restarts. Context usage belongs to the active thread. Quota belongs to the account. Steering and compaction depend on the provider.
+
+Codex defaults to Standard speed. Fast appears when the live model catalog supports it. Claude uses a static model list. Granting native execution consent leaves file approvals in place.
+
+Attach files with the paperclip, drag and drop, or paste. Attachments survive queue edits, retries and recovery. Codex, Claude and Copilot handle images natively. Codex and Claude receive text inline. Copilot reads text and PDFs from files. For providers without PDF support, Orpheus extracts the text layer locally. It reports unsupported files, oversized inputs and scanned, encrypted or corrupt PDFs. Gemini attachments remain unverified.
 
 ## MCP, discovery and delegation
 
@@ -204,9 +214,7 @@ Enabling MCP does not make every configured agent discoverable or authorize ever
 - Claude has no quota discovery or live account-verified model catalog. Native tools may have access beyond the workspace.
 - Manual takeover has been tested after a window reload. Automatic fallback on a live provider quota limit still needs verification.
 
-## Development
-
-### Run from source
+## Run from source
 
 Use **Node 24** for development.
 
@@ -217,15 +225,15 @@ Use **Node 24** for development.
 
 Before contributing, run `npm run typecheck`, `npm run lint`, `npm run format:check`, and `npm test` (no live provider account needed).
 
-## Security and limitations
+## Security
 
 - VS Code Workspace Trust is required; Orpheus does not run in untrusted or virtual workspaces.
 - Delegation grants and Orpheus-managed credentials use `SecretStorage`; native runtimes manage their own credential storage. This does not isolate them from another process running as the same OS user.
-- Codex's and Copilot's native runtimes are bundled (the official `@github/copilot` CLI, spawned out-of-process over its own supported stdio JSON-RPC transport). The Copilot SDK's platform-specific packages, which embed a proprietary Microsoft OneAuth component with no redistribution rights, are deliberately excluded and never bundled (see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)). Claude and Antigravity launch your own installed executables.
+- The universal VSIX excludes native provider binaries and the platform-specific Copilot SDK packages containing OneAuth. Copilot uses the official CLI over stdio.
 
 ## License
 
-GNU GPLv3; see [LICENSE](LICENSE). The Apache-2.0 Codex runtime is bundled via npm; no global CLI install is required. The GitHub Copilot CLI is bundled under its own license's redistribution grant; the Copilot SDK itself is MIT, but its platform-specific packages (embedding a proprietary, non-redistributable Microsoft OneAuth component) are never bundled. See the limitation above. The official ACP SDK is Apache-2.0; Antigravity is not bundled. Full dependency licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Orpheus uses [GNU GPLv3](LICENSE). Provider tools remain subject to their own licenses. See [Third-party licenses](THIRD_PARTY_LICENSES.md).
 
 ## Learn more
 

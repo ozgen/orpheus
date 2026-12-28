@@ -100,15 +100,10 @@ export interface CodexModel {
   defaultReasoningEffort: string;
   supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
   serviceTiers?: { id: string; name: string; description: string }[];
-  // Confirmed via a live probe against the pinned app-server (2026-12-22): a model reporting
-  // "image" here genuinely receives and uses a localImage UserInput item, not just accepts it.
   inputModalities?: string[];
 }
 
-// Matched against the real tier the vendored Codex catalog reports for "Fast"
-// ({id: "priority", name: "Fast"}, verified via the vendored binary). Checking
-// both guards against trusting either an opaque-by-spec id or a display-only
-// name alone.
+// Validate both the opaque tier ID and its display name before offering Fast.
 function isFastServiceTier(tier: { id: string; name: string }): boolean {
   return tier.id === 'priority' && tier.name?.trim().toLowerCase() === 'fast';
 }
@@ -149,8 +144,11 @@ function sandboxPolicy(
   return { type: 'readOnly', networkAccess };
 }
 
-const defaultProcessSpec = (native = false): CodexProcessSpec => ({
-  command: resolveCodexBinaryPathForCurrentPlatform(),
+const defaultProcessSpec = (
+  native = false,
+  command = resolveCodexBinaryPathForCurrentPlatform(),
+): CodexProcessSpec => ({
+  command,
   args: [
     'app-server',
     '-c',
@@ -184,11 +182,7 @@ export class CodexAdapter implements ProviderAdapter {
     readQuota: true,
     resolvePermissionRequest: true,
     listModels: true,
-    // Confirmed by a live probe (2026-12-22): localImage/mention UserInput items against the
-    // pinned 0.177.4 app-server; see docs/provider-capabilities.md. pdf is deliberately
-    // omitted: the pinned app-server's UserInput union (text/image/localImage/audio/
-    // localAudio/skill/mention) has no document content type at all, so Orchestration falls
-    // back to local text-layer extraction (never OCR) for a PDF sent to this adapter.
+    // The app-server has no PDF input type. Orchestration extracts the text.
     attachments: { images: true, text: true },
   };
   requestTimeoutMs = 0;
@@ -210,7 +204,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private client: JsonRpcClient | undefined;
   private readonly requiresIsolatedHome: boolean;
-  private readonly resolveProcessSpec: () => CodexProcessSpec;
+  private readonly resolveProcessSpec: () => CodexProcessSpec | Promise<CodexProcessSpec>;
   private readonly approve: (request: CodexApproval) => Promise<boolean | string>;
   private readonly onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>;
   private readonly streams = new Map<string, TurnStream>();
@@ -240,9 +234,11 @@ export class CodexAdapter implements ProviderAdapter {
     log: (message: string) => void = () => {},
     mcpDelegationActive: () => boolean = () => false,
     confirmFullAccess?: () => Promise<boolean>,
+    resolveRuntime?: () => Promise<string>,
   ) {
     this.requiresIsolatedHome = resolveProcessSpec === undefined;
-    this.resolveProcessSpec = resolveProcessSpec ?? (() => defaultProcessSpec(this.native));
+    this.resolveProcessSpec =
+      resolveProcessSpec ?? (async () => defaultProcessSpec(this.native, await resolveRuntime?.()));
     this.approve = approve;
     this.onToolCall = onToolCall;
     this.log = log;
@@ -259,7 +255,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (!this.native && !accessToken)
       throw new Error('An explicit ChatGPT access token is required');
     this.protectedPaths = handle.protectedPaths ?? (this.native ? [codexHome!] : []);
-    const { command, args } = this.resolveProcessSpec();
+    const { command, args } = await this.resolveProcessSpec();
     const client = new JsonRpcClient();
     const env = codexEnvironment();
     if (codexHome) env.CODEX_HOME = codexHome;
@@ -371,10 +367,7 @@ export class CodexAdapter implements ProviderAdapter {
       this.quota = updated;
       for (const listener of this.quotaListeners) listener(this.quota);
     });
-    // Fires regardless of an active stream: ordinary turns, /compact, and any
-    // notification outside one all reach listeners. "last" is the active context
-    // size (what the next request would send); "total" is cumulative and never
-    // shrinks, so it cannot represent current occupancy.
+    // Use last for active context. The cumulative total cannot reflect compaction.
     client.on(
       'thread/tokenUsage/updated',
       (p: {

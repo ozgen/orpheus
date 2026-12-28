@@ -1,4 +1,4 @@
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CopilotAdapter } from './copilotAdapter.ts';
 import type { CopilotAccountHandle } from './copilotAdapter.ts';
@@ -10,9 +10,7 @@ export type CopilotAdapterFactory = (accountId: string) => CopilotAdapter;
 
 const defaultFactory: CopilotAdapterFactory = () => new CopilotAdapter();
 
-// One isolated runtime home + one subprocess per account; never the SDK's own
-// account.setActive multiplexing (that primitive's concurrent-access semantics are
-// documented as undefined, and Orpheus owns isolation itself instead of relying on it).
+// The SDK cannot safely switch active accounts concurrently.
 export class CopilotAdapterRegistry {
   private readonly runtimeRoot: string;
   private readonly makeAdapter: CopilotAdapterFactory;
@@ -23,12 +21,16 @@ export class CopilotAdapterRegistry {
   private readonly quotaReads = new Map<string, Promise<void>>();
   private readonly onQuotaChange: () => void;
 
+  private readonly resolveRuntime?: () => Promise<string>;
+
   constructor(
     runtimeRoot: string,
     makeAdapter: CopilotAdapterFactory = defaultFactory,
     log: (message: string) => void = () => {},
     onQuotaChange: () => void = () => {},
+    resolveRuntime?: () => Promise<string>,
   ) {
+    this.resolveRuntime = resolveRuntime;
     this.runtimeRoot = runtimeRoot;
     this.makeAdapter = makeAdapter;
     this.log = log;
@@ -80,18 +82,22 @@ export class CopilotAdapterRegistry {
     return adapter;
   }
 
-  // Fresh account only: this account's home must not already exist. Deletes it on
-  // any failure (wrong/incomplete sign-in) rather than leaving a partial credential.
+  // Only fresh homes can be deleted on sign-in failure.
   async signIn(
     accountId: string,
     onDeviceCode: (url: string, code: string) => void,
     signal?: AbortSignal,
   ): Promise<{ username: string }> {
     const home = this.homeFor(accountId);
-    await mkdir(home, { recursive: true, mode: 0o700 });
-    await chmod(home, 0o700);
+    await mkdir(this.runtimeRoot, { recursive: true, mode: 0o700 });
+    await mkdir(home, { mode: 0o700 });
     try {
-      return await performCopilotDeviceLogin(home, onDeviceCode, signal);
+      return await performCopilotDeviceLogin(
+        home,
+        onDeviceCode,
+        signal,
+        await this.resolveRuntime?.(),
+      );
     } catch (error) {
       await rm(home, { recursive: true, force: true });
       throw error;

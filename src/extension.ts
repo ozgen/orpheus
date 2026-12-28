@@ -1,3 +1,4 @@
+import { runtimeResolver } from './runtime/runtime.ts';
 import { RepositoryGrants } from './permissions/repositoryGrants.ts';
 import { ClaudeFileGrants } from './providers/claude/claudeFileGrants.ts';
 import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
@@ -34,6 +35,7 @@ import {
   claudeExecutionAvailable,
 } from './providers/claude/claudeAccess.ts';
 import {
+  ClaudeNotInstalled,
   resolveClaudeExecutable,
   readClaudeVersion,
   claudeEnvironment,
@@ -180,6 +182,9 @@ function activateOwned(context: vscode.ExtensionContext): void {
       .map((a) => ({ alias: a.alias, displayName: a.displayName, role: a.role }));
   };
 
+  const runtime = runtimeResolver(context);
+  const codexRuntime = () => runtime('codex');
+  const copilotRuntime = async () => process.env.COPILOT_CLI_PATH || runtime('copilot');
   const bridgeScriptPath = vscode.Uri.joinPath(context.extensionUri, 'dist', 'mcpBridge.js').fsPath;
 
   const codexAdapters: CodexAdapterRegistry = new CodexAdapterRegistry(
@@ -205,6 +210,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
             )) === 'Continue with full access'
           );
         },
+        codexRuntime,
       );
       const config = vscode.workspace.getConfiguration('orpheus');
       adapter.connectionTimeoutMs = config.get<number>('connectionTimeoutSeconds', 0) * 1000;
@@ -292,6 +298,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
             stop: () => host.stop(),
           };
         },
+        copilotRuntime,
       ),
     (message) => output.appendLine(message),
     () => {
@@ -301,6 +308,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         );
       });
     },
+    copilotRuntime,
   );
 
   const claudeHostEnabled =
@@ -309,13 +317,16 @@ function activateOwned(context: vscode.ExtensionContext): void {
     context.extensionMode !== undefined &&
     (context.extensionMode === vscode.ExtensionMode.Development ||
       context.extensionMode === vscode.ExtensionMode.Production);
-  const detectClaude = () =>
+  const detectClaude = (interactive = true) =>
     resolveClaudeExecutable({
       executable: vscode.workspace
         .getConfiguration('orpheus')
         .inspect<string>('claudeExecutablePath')
         ?.globalValue?.trim(),
       log: (message) => output.appendLine(message),
+    }).catch((error) => {
+      if (!(error instanceof ClaudeNotInstalled)) throw error;
+      return runtime('claude', interactive);
     });
   const claudeAdapters = new ClaudeAdapterRegistry({
     hostEnabled: claudeHostEnabled,
@@ -681,6 +692,16 @@ function activateOwned(context: vscode.ExtensionContext): void {
   );
 
   const buildSignInDeps = () => ({
+    makeProbeAdapter: () =>
+      new CodexAdapter(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        codexRuntime,
+      ),
     openExternal: async (url: string): Promise<void> => {
       if (!(await vscode.env.openExternal(vscode.Uri.parse(url))))
         throw new Error('Could not open the sign-in browser');

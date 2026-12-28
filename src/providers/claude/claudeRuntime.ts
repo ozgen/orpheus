@@ -6,6 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ClaudeAccountHandle, ClaudeRuntimeLauncher } from './claudeAdapter.ts';
 
+export class ClaudeNotInstalled extends Error {}
 export async function resolveClaudeExecutable(
   options: {
     executable?: string;
@@ -53,7 +54,8 @@ export async function resolveClaudeExecutable(
   }
   if (failures.length)
     throw new Error(`Could not access Claude Code executable (${failures.join('; ')})`);
-  throw new Error(
+  const Failure = configured ? Error : ClaudeNotInstalled;
+  throw new Failure(
     configured
       ? 'Configured Claude Code executable is not a valid executable file. Check orpheus.claudeExecutablePath; no fallback was used.'
       : 'Claude Code was not found in the extension host PATH or standard installation locations, including ~/.local/bin/claude. If already installed, set orpheus.claudeExecutablePath to its native executable. Otherwise install Claude Code separately. Windows .cmd wrappers are unsupported.',
@@ -80,12 +82,8 @@ export async function readClaudeVersion(
   return output;
 }
 
-// Env vars the Claude CLI itself ranks above directory-backed subscription login, in
-// precedence order (see https://code.claude.com/docs/en/authentication#authentication-precedence).
-// ANTHROPIC_API_KEY in particular is always used over subscription login in print mode (-p),
-// which this adapter always uses. Stripped on every spawn so a connected account can only ever
-// use its own isolated CLAUDE_CONFIG_DIR subscription login, never an ambient credential or
-// billing backend inherited from the host environment.
+// Prevent inherited credentials from overriding the account in print mode.
+// https://code.claude.com/docs/en/authentication#authentication-precedence
 export const AMBIENT_CREDENTIAL_ENV_VARS = [
   'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_VERTEX',

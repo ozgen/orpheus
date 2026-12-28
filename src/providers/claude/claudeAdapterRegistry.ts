@@ -36,8 +36,7 @@ export interface ClaudeAccountStatus {
   delegationReason: string;
 }
 
-// loginExpiresAt is a documented upper bound, not a guarantee the CLI has actually stopped
-// honoring the credential — surface it as a warning rather than blocking a working connection.
+// Warn on expiry. The CLI may still accept the credential.
 function isLoginExpired(loginExpiresAt?: string): boolean {
   if (!loginExpiresAt) return false;
   const expiry = Date.parse(loginExpiresAt);
@@ -49,7 +48,7 @@ interface ClaudeRegistryOptions {
   runtimeRoot: string;
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
-  selectExecutable?(): Promise<string>;
+  selectExecutable?(interactive?: boolean): Promise<string>;
   approveTool?(accountId: string, request: ClaudeToolRequest): Promise<boolean>;
   confirmNativeExecution?(
     accountId: string,
@@ -102,8 +101,6 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
       claudeExecutionAvailable(hostEnabled) &&
       state?.runtime === 'available' &&
       (state.authentication === 'authenticated' || state.authentication === 'expired');
-    // Name the actual remaining restriction rather than a generic reason: once authorized and
-    // in a supported host, what's left is just runtime/authentication catching up.
     const inferenceReason = inferenceReady
       ? undefined
       : !hostEnabled
@@ -163,10 +160,11 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
   private async validateRuntime(
     accountId: string,
     stored?: { executable?: string },
+    interactive = true,
   ): Promise<ClaudeAccountHandle> {
     const options = this.accountOptions();
     try {
-      const executable = await (options.selectExecutable?.() ??
+      const executable = await (options.selectExecutable?.(interactive) ??
         resolveClaudeExecutable({ executable: stored?.executable }));
       const version = await readClaudeVersion(executable);
       this.accountStates.set(accountId, {
@@ -242,7 +240,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
     let runtimeValidated = false;
     try {
       const stored = await this.accountHandle(accountId);
-      const handle = await this.validateRuntime(accountId, stored);
+      const handle = await this.validateRuntime(accountId, stored, false);
       runtimeValidated = true;
       await this.checkAuthentication(accountId, handle);
     } catch (error) {
@@ -313,10 +311,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
         { executable, configDirectory: handle.configDirectory },
         launch,
       );
-      // Only refuse on an actual recorded change of method (e.g. the CLI silently switched
-      // payer on login expiry) — an empty/unchecked cache (first check this session, or after
-      // an extension-host restart) has nothing to drift from and must not block a genuinely
-      // authenticated account.
+      // An unchecked account after restart has no previous billing method to compare.
       const recordedMethod = this.accountStates.get(accountId)?.authMethod;
       if (recordedMethod !== undefined && recordedMethod !== status.authMethod)
         throw new Error(

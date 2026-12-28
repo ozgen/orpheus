@@ -1,0 +1,104 @@
+{
+  "darwin-arm64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-darwin-arm64.tgz",
+      "integrity": "sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-darwin-arm64/-/copilot-darwin-arm64-1.0.127.tgz",
+      "integrity": "sha512-ABySqoC1HRduzzaY411oCVr1Xbl601VBuTAnenMiVfHqeh6ekupnmqamblrNDfj7nnqqEsS7wQpx+wCV9eSS2A=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.355.tgz",
+      "integrity": "sha512-ISdNLMtRsLcnl7UAvXSjQNzMf7Zbl6U6bHNPFeGc36FY73GjFMuddNB25Nwm5YNOb7rkttO/3jzqhFRGRRw8Ag=="
+    }
+  },
+  "darwin-x64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-darwin-x64.tgz",
+      "integrity": "sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-darwin-x64/-/copilot-darwin-x64-1.0.127.tgz",
+      "integrity": "sha512-1N4Nm3SFAgBxDufGknmkMKdp0lsciCtulFLrfF3h8/TSiavzjSwIta13cafgNTndaZUXCITTshIv+8F0VQ6hwg=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.355.tgz",
+      "integrity": "sha512-jZlRYODpaazONy7SpzXKUgBiLgJcXHzoyf696PS2Lkmw16mOaVNdOqI5kFrUT/4Fh/g+kf91l7GKHHog+5e+HA=="
+    }
+  },
+  "linux-arm64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-arm64.tgz",
+      "integrity": "sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-linux-arm64/-/copilot-linux-arm64-1.0.127.tgz",
+      "integrity": "sha512-HA69eK5xR9Zxupl2MvvjfIxt7ioYMgOSx+LGARHgZHjmVrxhL0A5JD3xkS+dHcsqTToM4BesNwsIpy2gQAnzYQ=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.355.tgz",
+      "integrity": "sha512-gNPofWp8akdE9/EkbIW+KE+Ib1lLcmmFZ0DatuU1LU4JxlPlVY8omN4Oxq/JfhqzUgCao64spdrxzQCP3jqxag=="
+    }
+  },
+  "linux-x64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-x64.tgz",
+      "integrity": "sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.127.tgz",
+      "integrity": "sha512-tIVn57nZ4k86heU3rcAVV6aB0ze8cPKzhgdBnmQy0VpFQkKxpSoyih/xA2krK7y8c65n3C9i2U8lGVZw1VAuhA=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz",
+      "integrity": "sha512-CSrXimA9mQr3AwlocgHq2Z0lIgEx23ISql434RXyrbVCVShcg5UWKJc0whjK9r5rrqsnTHjNV8lUPGOm6u+tjQ=="
+    }
+  },
+  "win32-arm64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-win32-arm64.tgz",
+      "integrity": "sha512-c4edkyME8PO+dq1lz5W9KsEqjcnGG3YpOS/lHKqgw0G9N9YMiRkAxHGlXVcA8xpVyl1rO3hYeLrN4vDWHNdAhg=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-win32-arm64/-/copilot-win32-arm64-1.0.127.tgz",
+      "integrity": "sha512-UmPT3q2wcChFpSGxpGXn+Gg0AyjfA+H+l9H6Ix2gSKdQv5fUE5zxrCeeSlFPWCC2JyOaZjXF9QGZBkw7YjWIRg=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-arm64/-/claude-code-win32-arm64-2.1.355.tgz",
+      "integrity": "sha512-4+2WmXAsIcMwoLFdHmE3PNedcHAsLCmxk+VIX/CBix7mvG1LdDzOo9QECRAnUfMdOH52wPRcf+7698Mc9/yflQ=="
+    }
+  },
+  "win32-x64": {
+    "codex": {
+      "version": "0.177.4",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-win32-x64.tgz",
+      "integrity": "sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg=="
+    },
+    "copilot": {
+      "version": "1.0.127",
+      "url": "https://registry.npmjs.org/@github/copilot-win32-x64/-/copilot-win32-x64-1.0.127.tgz",
+      "integrity": "sha512-a9AsiqU+qrP99jpmaHydlnyGzob7UEMkU+kR6g+TOMsRJjsBstyWHyjudndc93zjpr1LYKyO7KMFDwdgoofTtQ=="
+    },
+    "claude": {
+      "version": "2.1.355",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.355.tgz",
+      "integrity": "sha512-at4E9QCpyNIKHVGQaMSfF/vRqMBvYmGGJvbS3QCBhNERi7WD8ACch9WwEgA2im2AQBnBM/UJ+8gC/aQT1yETkA=="
+    }
+  }
+}

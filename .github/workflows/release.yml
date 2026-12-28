@@ -7,7 +7,8 @@ on:
         description: 'What to do?'
         required: true
         type: choice
-        options: [bump-and-release, publish-existing-tag, validate-only]
+        options: [validate-only, bump-and-release, publish-existing-tag]
+        default: validate-only
 
       bump:
         description: 'Version bump type (only for bump-and-release)'
@@ -19,12 +20,6 @@ on:
         description: 'Existing tag to publish, e.g. v0.0.2'
         required: false
         type: string
-
-      targets:
-        description: "Comma-separated targets to retry, or 'all'"
-        required: false
-        type: string
-        default: 'all'
 
 concurrency:
   group: release
@@ -43,8 +38,6 @@ jobs:
     outputs:
       checkout_sha: ${{ steps.source.outputs.checkout_sha }}
       version: ${{ steps.source.outputs.version }}
-      matrix: ${{ steps.targets.outputs.matrix }}
-      targets: ${{ steps.targets.outputs.targets }}
 
     steps:
       - name: Validate inputs and ref
@@ -53,7 +46,6 @@ jobs:
           BUMP: ${{ inputs.bump }}
           TAG: ${{ inputs.tag }}
           REF: ${{ github.ref }}
-          TARGETS_INPUT: ${{ inputs.targets }}
         run: |
           if [ "$MODE" != "validate-only" ] && [ "$REF" != "refs/heads/main" ]; then
             echo "Releases must be triggered from main."
@@ -70,10 +62,6 @@ jobs:
                   ;;
               esac
 
-              if [ -n "$TARGETS_INPUT" ] && [ "$TARGETS_INPUT" != "all" ]; then
-                echo "New releases must include all targets."
-                exit 1
-              fi
               ;;
 
             publish-existing-tag)
@@ -90,48 +78,6 @@ jobs:
               exit 1
               ;;
           esac
-
-      - name: Resolve target matrix
-        id: targets
-        env:
-          TARGETS_INPUT: ${{ inputs.targets }}
-        run: |
-          FULL_MATRIX='[
-            {"target":"linux-x64","runner":"ubuntu-latest","triple":"x86_64-unknown-linux-musl","binary":"codex","copilotBinary":"copilot"},
-            {"target":"linux-arm64","runner":"ubuntu-24.04-arm","triple":"aarch64-unknown-linux-musl","binary":"codex","copilotBinary":"copilot"},
-            {"target":"darwin-x64","runner":"macos-15-intel","triple":"x86_64-apple-darwin","binary":"codex","copilotBinary":"copilot"},
-            {"target":"darwin-arm64","runner":"macos-latest","triple":"aarch64-apple-darwin","binary":"codex","copilotBinary":"copilot"},
-            {"target":"win32-x64","runner":"windows-latest","triple":"x86_64-pc-windows-msvc","binary":"codex.exe","copilotBinary":"copilot.exe"},
-            {"target":"win32-arm64","runner":"windows-11-arm","triple":"aarch64-pc-windows-msvc","binary":"codex.exe","copilotBinary":"copilot.exe"}
-          ]'
-
-          if [ -z "$TARGETS_INPUT" ] || [ "$TARGETS_INPUT" = "all" ]; then
-            SELECTED=$(echo "$FULL_MATRIX" | jq -c '[.[].target]')
-          else
-            SELECTED=$(jq -cn \
-              --arg targets "$TARGETS_INPUT" \
-              '$targets | split(",") | map(gsub("^\\s+|\\s+$"; "")) | unique')
-
-            if ! jq -en \
-              --argjson full "$FULL_MATRIX" \
-              --argjson selected "$SELECTED" \
-              '$selected | length > 0 and
-                all(.[]; . as $t | any($full[]; .target == $t))' \
-              >/dev/null; then
-              echo "One or more requested targets are invalid."
-              exit 1
-            fi
-          fi
-
-          MATRIX=$(echo "$FULL_MATRIX" | jq -c \
-            --argjson sel "$SELECTED" \
-            '{include: [.[] | select(.target as $t | $sel | index($t))]}')
-
-          TARGETS_CSV=$(echo "$MATRIX" | jq -r \
-            '[.include[].target] | join(",")')
-
-          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
-          echo "targets=$TARGETS_CSV" >> "$GITHUB_OUTPUT"
 
       - name: Checkout ref
         uses: actions/checkout@v7
@@ -154,6 +100,10 @@ jobs:
           fi
 
           git checkout --detach "refs/tags/$TAG"
+          test -f src/runtime/manifest.json || {
+            echo "This tag predates universal packaging. Use bump-and-release from main."
+            exit 1
+          }
 
       - uses: actions/setup-node@v7
         with:
@@ -197,7 +147,6 @@ jobs:
       release_tag: ${{ steps.release.outputs.release_tag }}
       checkout_sha: ${{ steps.release.outputs.checkout_sha }}
       version: ${{ steps.release.outputs.version }}
-      targets: ${{ needs.preflight.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -266,16 +215,45 @@ jobs:
           ((inputs.mode == 'validate-only' && needs.prepare.result == 'skipped') ||
            (inputs.mode != 'validate-only' && needs.prepare.result == 'success')) }}
 
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.mode == 'validate-only' && needs.preflight.outputs.checkout_sha || needs.prepare.outputs.checkout_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - run: npm run package -- -o orpheus-universal.vsix
+      - run: python3 scripts/check-vsix.py orpheus-universal.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-universal
+          path: orpheus-universal.vsix
+          if-no-files-found: error
+
+  runtime-probe:
+    needs: [preflight, prepare, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
-
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-latest }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-latest }
+          - { target: win32-x64, runner: windows-latest }
+          - { target: win32-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-
-    permissions:
-      contents: read
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -294,16 +272,6 @@ jobs:
         # Host-runner prerequisite for bubblewrap to work; does not change Orpheus's own sandbox.
         if: ${{ matrix.target == 'linux-arm64' }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Remove non-matching Copilot libc variant (Linux only)
-        # Neither Linux package declares an npm "libc" field, so npm ci installs both.
-        if: ${{ startsWith(matrix.target, 'linux-') }}
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          ARCH="${TARGET#linux-}"
-          rm -rf "node_modules/@github/copilot-linuxmusl-${ARCH}"
 
       - name: Compile
         run: npm run compile
@@ -326,281 +294,41 @@ jobs:
         run: npm test
         timeout-minutes: 10
 
-      - name: Package VSIX
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          npx --yes @vscode/vsce@4.1.1 package \
-            --target "$TARGET" \
-            -o "orpheus-$TARGET.vsix"
-
-      - name: Validate VSIX contents
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          TRIPLE: ${{ matrix.triple }}
-          BINARY: ${{ matrix.binary }}
-          COPILOT_BINARY: ${{ matrix.copilotBinary }}
-          VERSION: ${{ inputs.mode == 'validate-only' && needs.preflight.outputs.version || needs.prepare.outputs.version }}
-        run: |
-          python <<'PYEOF'
-          import os
-          import sys
-          import zipfile
-          import re
-          import json
-
-          target = os.environ["TARGET"]
-          triple = os.environ["TRIPLE"]
-          binary = os.environ["BINARY"]
-          copilot_binary = os.environ["COPILOT_BINARY"]
-          version = os.environ["VERSION"]
-          vsix_path = f"orpheus-{target}.vsix"
-
-          with zipfile.ZipFile(vsix_path) as z:
-              names = z.namelist()
-              pkg = json.loads(z.read("extension/package.json"))
-
-              # Local sync tools may create numbered copies of an entire native runtime.
-              copies = [
-                  name for name in names
-                  if name.startswith(("extension/node_modules/@openai/", "extension/node_modules/@github/"))
-                  and re.search(r" [0-9]+(?:\.[^/]*)?$", name)
-              ]
-              if copies or len(names) != len(set(names)):
-                  sys.exit(f"Duplicate package entries or runtime copies: {copies[:5]}")
-
-              required = {
-                  "extension/dist/extension.js", "extension/dist/mcpBridge.js",
-                  "extension/media/markdown.js", "extension/media/chat.js",
-                  "extension/media/chat.css", "extension/media/management.js",
-                  "extension/media/management.css", "extension/THIRD_PARTY_LICENSES.md",
-              }
-              required.add("extension/" + pkg["icon"])
-              for section in ("viewsContainers", "views"):
-                  for group in pkg["contributes"][section].values():
-                      for item in group:
-                          if isinstance(item.get("icon"), str) and item["icon"].startswith("media/"):
-                              required.add("extension/" + item["icon"])
-              for command in pkg["contributes"]["commands"]:
-                  if isinstance(command.get("icon"), str) and command["icon"].startswith("media/"):
-                      required.add("extension/" + command["icon"])
-              missing = required.difference(names)
-              if missing:
-                  sys.exit(f"Missing extension resources: {sorted(missing)}")
-
-              if pkg["version"] != version:
-                  sys.exit(
-                      f"Version mismatch: {pkg['version']} != {version}"
-                  )
-
-              vendor_binary = (
-                  f"extension/node_modules/@openai/"
-                  f"codex-{target}/vendor/{triple}/bin/{binary}"
-              )
-
-              if vendor_binary not in names:
-                  sys.exit(f"Missing native binary: {vendor_binary}")
-
-              leaked = [
-                  name for name in names
-                  if name.startswith(
-                      "extension/node_modules/@openai/codex-"
-                  )
-                  and not name.startswith(
-                      f"extension/node_modules/@openai/codex-{target}/"
-                  )
-              ]
-
-              if leaked:
-                  sys.exit(
-                      f"Unexpected platform binaries: {leaked[:5]}"
-                  )
-
-              copilot_vendor_binary = (
-                  f"extension/node_modules/@github/"
-                  f"copilot-{target}/{copilot_binary}"
-              )
-
-              if copilot_vendor_binary not in names:
-                  sys.exit(f"Missing Copilot CLI binary: {copilot_vendor_binary}")
-
-              copilot_leaked = [
-                  name for name in names
-                  if name.startswith(
-                      "extension/node_modules/@github/copilot-"
-                  )
-                  and not name.startswith(
-                      f"extension/node_modules/@github/copilot-{target}/"
-                  )
-              ]
-
-              if copilot_leaked:
-                  sys.exit(
-                      f"Unexpected Copilot platform binaries: {copilot_leaked[:5]}"
-                  )
-
-              # The OneAuth-encumbered runtime must never ship, on any target.
-              one_auth_paths = [
-                  name for name in names
-                  if name.startswith(
-                      "extension/node_modules/@microsoft/copilot-sdk-"
-                  )
-              ]
-
-              if one_auth_paths:
-                  sys.exit(
-                      f"Forbidden OneAuth-bearing package in VSIX: {one_auth_paths[:5]}"
-                  )
-
-              if "extension/LICENSE.txt" not in names:
-                  sys.exit("Missing extension license")
-
-          print(f"OK: {vsix_path} validated for {target}")
-          PYEOF
-
-      - name: Check isolated extension loading and PDF resources
-        run: python scripts/check-vsix.py orpheus-${{ matrix.target }}.vsix
-
-      - name: Upload VSIX artifact
-        uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/test-universal
         with:
-          name: vsix-${{ matrix.target }}
-          path: orpheus-${{ matrix.target }}.vsix
-          if-no-files-found: error
+          target: ${{ matrix.target }}
 
   publish:
-    needs: [prepare, package]
-    if: ${{ inputs.mode != 'validate-only' }}
-
+    needs: [prepare, package, runtime-probe]
+    if: ${{ inputs.mode != 'validate-only' && needs.runtime-probe.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
-
     permissions:
       contents: write
       id-token: write
-
     steps:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-
-      - name: Download VSIX artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: vsix-*
-          merge-multiple: true
-          path: vsix-dist
-
-      - name: Validate downloaded packages
+          name: vsix-universal
+      - name: Verify the tested package before publication
         env:
-          TARGETS_CSV: ${{ needs.prepare.outputs.targets }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          python3 <<'PYEOF'
-          import os
-          import sys
-          import zipfile
-          import re
-          import json
-
-          targets = os.environ["TARGETS_CSV"].split(",")
-          expected_version = os.environ["VERSION"]
-
-          for target in targets:
-              path = f"vsix-dist/orpheus-{target}.vsix"
-
-              if not os.path.isfile(path):
-                  sys.exit(f"Missing expected package: {path}")
-
-              with zipfile.ZipFile(path) as z:
-                  pkg = json.loads(z.read("extension/package.json"))
-
-                  if pkg["version"] != expected_version:
-                      sys.exit(f"Version mismatch in {path}")
-
-                  if z.testzip() is not None:
-                      sys.exit(f"Corrupted archive: {path}")
-
-              print(f"OK: {path}")
-          PYEOF
-
-      - name: Publish targets to VS Code Marketplace
-        id: marketplace
-        shell: bash
-        env:
-          TARGETS_CSV: ${{ needs.prepare.outputs.targets }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-        run: |
-          IFS=',' read -ra TARGETS <<< "$TARGETS_CSV"
-
-          FAILED=()
-          PUBLISHED=()
-
-          mkdir -p published-dist
-
-          {
-            echo "## Marketplace publication"
-            echo "| Target | Status |"
-            echo "|---|---|"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          for target in "${TARGETS[@]}"; do
-            echo "::group::Publishing $target"
-
-            if npx --yes @vscode/vsce@4.1.1 publish \
-              --oidc \
-              --packagePath "vsix-dist/orpheus-${target}.vsix"; then
-
-              PUBLISHED+=("$target")
-
-              cp "vsix-dist/orpheus-${target}.vsix" \
-                "published-dist/"
-
-              echo "| $target | Published |" >> "$GITHUB_STEP_SUMMARY"
-            else
-              FAILED+=("$target")
-
-              echo "| $target | Failed |" >> "$GITHUB_STEP_SUMMARY"
-            fi
-
-            echo "::endgroup::"
-          done
-
-          echo "Published: ${PUBLISHED[*]:-none}"
-          echo "Failed: ${FAILED[*]:-none}"
-
-          echo "published_count=${#PUBLISHED[@]}" >> "$GITHUB_OUTPUT"
-          echo "failed_count=${#FAILED[@]}" >> "$GITHUB_OUTPUT"
-
-          if [ "${#FAILED[@]}" -gt 0 ]; then
-            FAILED_CSV=$(IFS=,; echo "${FAILED[*]}")
-
-            echo "Retry using publish-existing-tag."
-            echo "Tag: $RELEASE_TAG"
-            echo "Targets: $FAILED_CSV"
-
-            {
-              echo ""
-              echo "Retry tag: $RELEASE_TAG"
-              echo "Retry targets: $FAILED_CSV"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Create GitHub Release and upload published packages
-        if: ${{ steps.marketplace.outputs.published_count != '0' }}
-        uses: softprops/action-gh-release@v3
+          python3 - <<'PY'
+          import json, os, zipfile
+          with zipfile.ZipFile("orpheus-universal.vsix") as archive:
+              if archive.testzip() or json.loads(archive.read("extension/package.json"))["version"] != os.environ["VERSION"]:
+                  raise SystemExit("Corrupt VSIX or unexpected package version")
+          PY
+      - name: Publish the universal extension
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath orpheus-universal.vsix
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.release_tag }}
           generate_release_notes: true
-          files: 'published-dist/*.vsix'
+          files: orpheus-universal.vsix
           fail_on_unmatched_files: true
-
-      - name: Fail release if any target failed
-        if: ${{ steps.marketplace.outputs.failed_count != '0' }}
-        run: |
-          echo "One or more Marketplace publications failed."
-          echo "Review the workflow summary and retry missing targets."
-          exit 1
