@@ -9,6 +9,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Install one universal VSIX on Windows, macOS and glibc Linux for x64 and arm64. The earlier `v0.1.3` tag was a release attempt. It did not establish a public release.
 - Download Codex, GitHub Copilot or Claude Code on demand. Orpheus checks the pinned archive before extraction and reuses the installed version across accounts.
 - Continue using an existing Claude installation or an explicit executable path. Native sign-in and agent permissions stay separate.
+- Protect existing Copilot account directories during a failed setup and omit device codes from sign-in errors.
 
 ### Highlights for the first public release
 

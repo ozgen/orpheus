@@ -42,21 +42,16 @@ export async function performCopilotDeviceLogin(
   const child = spawn(executable, ['login', '--device-code'], {
     windowsHide: true,
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
-  const outputLines: string[] = [];
   let username: string | undefined;
   const rl = createInterface({ input: child.stdout, terminal: false });
   rl.on('line', (line) => {
-    outputLines.push(line);
     const deviceCodeMatch = DEVICE_CODE_LINE.exec(line);
     if (deviceCodeMatch) onDeviceCode(deviceCodeMatch[1], deviceCodeMatch[2]);
     const signedInMatch = SIGNED_IN_LINE.exec(line);
     if (signedInMatch) username = signedInMatch[1];
   });
-  const stderrChunks: Buffer[] = [];
-  child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-
   const onAbort = (): void => {
     child.kill();
   };
@@ -67,14 +62,11 @@ export async function performCopilotDeviceLogin(
       child.on('close', (code) => resolve(code));
     });
     signal?.throwIfAborted();
-    if (exitCode !== 0 || !username) {
-      const detail = [...outputLines, Buffer.concat(stderrChunks).toString('utf8')]
-        .filter(Boolean)
-        .join('\n');
+    // Provider output can contain the single-use device code.
+    if (exitCode !== 0 || !username)
       throw new Error(
-        `Copilot sign-in failed (exit ${exitCode ?? 'signal'}): ${detail || 'no output'}`,
+        `Copilot sign-in failed (exit ${exitCode ?? 'signal'}). Retry device sign-in.`,
       );
-    }
     return { username };
   } finally {
     signal?.removeEventListener('abort', onAbort);

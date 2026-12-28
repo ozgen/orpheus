@@ -1,4 +1,4 @@
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CopilotAdapter } from './copilotAdapter.ts';
 import type { CopilotAccountHandle } from './copilotAdapter.ts';
@@ -89,8 +89,8 @@ export class CopilotAdapterRegistry {
     signal?: AbortSignal,
   ): Promise<{ username: string }> {
     const home = this.homeFor(accountId);
-    await mkdir(home, { recursive: true, mode: 0o700 });
-    await chmod(home, 0o700);
+    await mkdir(this.runtimeRoot, { recursive: true, mode: 0o700 });
+    await mkdir(home, { mode: 0o700 });
     try {
       return await performCopilotDeviceLogin(
         home,
