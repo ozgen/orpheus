@@ -551,7 +551,6 @@ jobs:
             echo "::group::Publishing $target"
 
             if npx --yes @vscode/vsce@4.1.1 publish \
-              --target "$target" \
               --oidc \
               --packagePath "vsix-dist/orpheus-${target}.vsix"; then
 
