@@ -23,12 +23,16 @@ export class CopilotAdapterRegistry {
   private readonly quotaReads = new Map<string, Promise<void>>();
   private readonly onQuotaChange: () => void;
 
+  private readonly resolveRuntime?: () => Promise<string>;
+
   constructor(
     runtimeRoot: string,
     makeAdapter: CopilotAdapterFactory = defaultFactory,
     log: (message: string) => void = () => {},
     onQuotaChange: () => void = () => {},
+    resolveRuntime?: () => Promise<string>,
   ) {
+    this.resolveRuntime = resolveRuntime;
     this.runtimeRoot = runtimeRoot;
     this.makeAdapter = makeAdapter;
     this.log = log;
@@ -91,7 +95,12 @@ export class CopilotAdapterRegistry {
     await mkdir(home, { recursive: true, mode: 0o700 });
     await chmod(home, 0o700);
     try {
-      return await performCopilotDeviceLogin(home, onDeviceCode, signal);
+      return await performCopilotDeviceLogin(
+        home,
+        onDeviceCode,
+        signal,
+        await this.resolveRuntime?.(),
+      );
     } catch (error) {
       await rm(home, { recursive: true, force: true });
       throw error;

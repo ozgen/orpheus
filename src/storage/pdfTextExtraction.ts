@@ -8,12 +8,12 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { WorkerMessageHandler } from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 
-// require is unavailable in native ESM (tests); import.meta.url is unavailable in the
-// esbuild CJS bundle — mirrors binaryResolver.ts's own moduleRequire() convention.
-function moduleRequire(): NodeRequire {
-  if (typeof require === 'function') return require;
-  return createRequire(join(process.cwd(), 'package.json'));
-}
+const pdfDirectory =
+  typeof __dirname === 'string'
+    ? join(__dirname, 'pdfjs-dist')
+    : dirname(
+        createRequire(join(process.cwd(), 'package.json')).resolve('pdfjs-dist/package.json'),
+      );
 
 // pdf.js's own isNodeJS check explicitly excludes an Electron process whose `process.type`
 // isn't "browser" — true of VS Code's extension host — so its usual Node fast path (which
@@ -32,7 +32,7 @@ function moduleRequire(): NodeRequire {
 // on every platform, including Windows. pdf.js's own getFactoryUrlProp() hardcodes a trailing
 // "/" check regardless of platform, so this must stay forward-slash-only even though
 // node:path's join()/dirname() would otherwise produce backslashes on Windows.
-export const STANDARD_FONT_DATA_URL = `${dirname(moduleRequire().resolve('pdfjs-dist/package.json')).replace(/\\/g, '/')}/standard_fonts/`;
+export const STANDARD_FONT_DATA_URL = `${pdfDirectory.replace(/\\/g, '/')}/standard_fonts/`;
 
 export type PdfExtractionFailureReason =
   'encrypted' | 'invalid' | 'scanned' | 'tooLarge' | 'unknown';

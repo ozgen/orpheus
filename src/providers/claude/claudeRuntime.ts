@@ -6,6 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ClaudeAccountHandle, ClaudeRuntimeLauncher } from './claudeAdapter.ts';
 
+export class ClaudeNotInstalled extends Error {}
 export async function resolveClaudeExecutable(
   options: {
     executable?: string;
@@ -53,7 +54,8 @@ export async function resolveClaudeExecutable(
   }
   if (failures.length)
     throw new Error(`Could not access Claude Code executable (${failures.join('; ')})`);
-  throw new Error(
+  const Failure = configured ? Error : ClaudeNotInstalled;
+  throw new Failure(
     configured
       ? 'Configured Claude Code executable is not a valid executable file. Check orpheus.claudeExecutablePath; no fallback was used.'
       : 'Claude Code was not found in the extension host PATH or standard installation locations, including ~/.local/bin/claude. If already installed, set orpheus.claudeExecutablePath to its native executable. Otherwise install Claude Code separately. Windows .cmd wrappers are unsupported.',

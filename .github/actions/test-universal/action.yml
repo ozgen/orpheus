@@ -1,0 +1,31 @@
+name: Test universal extension
+description: Install the shared VSIX and check signed-out native protocols in desktop VS Code
+inputs:
+  target:
+    description: Expected host OS and architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - uses: actions/download-artifact@v4
+      with:
+        name: vsix-universal
+    - shell: bash
+      run: |
+        npm ci --ignore-scripts --omit=optional
+        node --test experiments/runtime-poc/download.test.cjs
+        npm install --prefix .vscode-test/runner --ignore-scripts --no-audit --no-fund @vscode/test-electron@4.0.0
+        python scripts/check-vsix.py orpheus-universal.vsix
+    - shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        export NODE_PATH="$(node -p "require('node:path').resolve('.vscode-test/runner/node_modules')")"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          xvfb-run -a node experiments/runtime-poc/installed.cjs "$TARGET"
+        else
+          node experiments/runtime-poc/installed.cjs "$TARGET"
+        fi

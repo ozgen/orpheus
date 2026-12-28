@@ -16,10 +16,6 @@ esbuild.js
 .vscodeignore
 coverage.info
 node_modules/**
-!node_modules/@openai/codex/**
-!node_modules/@openai/codex-*/**
-!node_modules/@github/copilot/**
-!node_modules/@github/copilot-*/**
 AGENTS.md
 CLAUDE.md
 
@@ -29,6 +25,3 @@ CLAUDE.md
 dist/**/*.map
 media/demo.gif
 .prettierignore
-!node_modules/pdfjs-dist/package.json
-!node_modules/pdfjs-dist/LICENSE
-!node_modules/pdfjs-dist/standard_fonts/**

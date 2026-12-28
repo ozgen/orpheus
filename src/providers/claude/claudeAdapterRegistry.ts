@@ -49,7 +49,7 @@ interface ClaudeRegistryOptions {
   runtimeRoot: string;
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
-  selectExecutable?(): Promise<string>;
+  selectExecutable?(interactive?: boolean): Promise<string>;
   approveTool?(accountId: string, request: ClaudeToolRequest): Promise<boolean>;
   confirmNativeExecution?(
     accountId: string,
@@ -163,10 +163,11 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
   private async validateRuntime(
     accountId: string,
     stored?: { executable?: string },
+    interactive = true,
   ): Promise<ClaudeAccountHandle> {
     const options = this.accountOptions();
     try {
-      const executable = await (options.selectExecutable?.() ??
+      const executable = await (options.selectExecutable?.(interactive) ??
         resolveClaudeExecutable({ executable: stored?.executable }));
       const version = await readClaudeVersion(executable);
       this.accountStates.set(accountId, {
@@ -242,7 +243,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
     let runtimeValidated = false;
     try {
       const stored = await this.accountHandle(accountId);
-      const handle = await this.validateRuntime(accountId, stored);
+      const handle = await this.validateRuntime(accountId, stored, false);
       runtimeValidated = true;
       await this.checkAuthentication(accountId, handle);
     } catch (error) {

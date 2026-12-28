@@ -2,11 +2,12 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { mkdtemp, rm } = require('node:fs/promises');
 const execute = require('node:util').promisify(require('node:child_process').execFile);
-const { download, target } = require('./download.cjs');
+const { download, target } = require('../../src/runtime/download.cjs');
 const { probe } = require('./probe.cjs');
 
 async function run(log = console.log, signal = AbortSignal.timeout(600000), local = false) {
-  if (!require('./manifest.json')[target]) throw Error('Unsupported target ' + target);
+  if (!require('../../src/runtime/manifest.json')[target])
+    throw Error('Unsupported target ' + target);
   const tar =
     process.platform === 'win32'
       ? join(process.env.SystemRoot, 'System32', 'tar.exe')

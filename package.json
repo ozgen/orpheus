@@ -117,7 +117,7 @@
           "type": "string",
           "default": "",
           "scope": "application",
-          "description": "User-installed native Claude Code executable. Use an absolute path or ~/ path. Empty searches the extension host PATH and standard installation locations. Workspace settings cannot override this path. This does not authorize inference or delegation."
+          "description": "User-installed native Claude Code executable. Use an absolute path or ~/ path. Empty searches PATH and standard locations before offering a verified download. Workspace settings cannot override this path. This does not authorize inference or delegation."
         },
         "orpheus.delegationEnabled": {
           "type": "boolean",
@@ -187,7 +187,7 @@
     "format:check": "prettier --check .",
     "test": "node scripts/test.mjs --test-reporter=tap",
     "test:cov": "node scripts/test.mjs --experimental-test-coverage --test-reporter=tap --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage.info",
-    "package": "npm run compile && vsce package"
+    "package": "npm run compile && vsce package --no-dependencies"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",

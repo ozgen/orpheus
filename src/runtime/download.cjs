@@ -32,7 +32,9 @@ async function download(provider, dir, signal, log = () => {}, local = false) {
   const archive = join(dir, provider + '.tgz');
   const hash = createHash('sha512');
   const response = local
-    ? createReadStream(join(__dirname, '.vscode-test', provider + '.tgz'))
+    ? createReadStream(
+        join(__dirname, '../../experiments/runtime-poc/.vscode-test', provider + '.tgz'),
+      )
     : await request(
         entry.url,
         AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]),

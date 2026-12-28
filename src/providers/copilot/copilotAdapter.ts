@@ -96,6 +96,8 @@ export class CopilotAdapter implements ProviderAdapter {
     stop: () => Promise<void>;
   }>;
 
+  private readonly resolveRuntime?: () => Promise<string>;
+
   constructor(
     approve: (request: CopilotApprovalRequest) => Promise<CopilotApprovalDecision> = async () =>
       'deny',
@@ -105,7 +107,9 @@ export class CopilotAdapter implements ProviderAdapter {
       isReady?: () => boolean;
       stop: () => Promise<void>;
     }>,
+    resolveRuntime?: () => Promise<string>,
   ) {
+    this.resolveRuntime = resolveRuntime;
     this.approve = approve;
     this.log = log;
     this.createMcp = createMcp;
@@ -118,7 +122,9 @@ export class CopilotAdapter implements ProviderAdapter {
     this.client = new CopilotClient({
       mode: 'coding-agent',
       runtime: RuntimeConnection.forSpawnedStdio({
-        path: env.COPILOT_CLI_PATH || resolveCopilotCliBinaryPathForCurrentPlatform(),
+        path: this.resolveRuntime
+          ? await this.resolveRuntime()
+          : env.COPILOT_CLI_PATH || resolveCopilotCliBinaryPathForCurrentPlatform(),
         baseDirectory: copilotHome,
         env,
       }),

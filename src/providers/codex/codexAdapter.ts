@@ -149,8 +149,11 @@ function sandboxPolicy(
   return { type: 'readOnly', networkAccess };
 }
 
-const defaultProcessSpec = (native = false): CodexProcessSpec => ({
-  command: resolveCodexBinaryPathForCurrentPlatform(),
+const defaultProcessSpec = (
+  native = false,
+  command = resolveCodexBinaryPathForCurrentPlatform(),
+): CodexProcessSpec => ({
+  command,
   args: [
     'app-server',
     '-c',
@@ -210,7 +213,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private client: JsonRpcClient | undefined;
   private readonly requiresIsolatedHome: boolean;
-  private readonly resolveProcessSpec: () => CodexProcessSpec;
+  private readonly resolveProcessSpec: () => CodexProcessSpec | Promise<CodexProcessSpec>;
   private readonly approve: (request: CodexApproval) => Promise<boolean | string>;
   private readonly onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>;
   private readonly streams = new Map<string, TurnStream>();
@@ -240,9 +243,11 @@ export class CodexAdapter implements ProviderAdapter {
     log: (message: string) => void = () => {},
     mcpDelegationActive: () => boolean = () => false,
     confirmFullAccess?: () => Promise<boolean>,
+    resolveRuntime?: () => Promise<string>,
   ) {
     this.requiresIsolatedHome = resolveProcessSpec === undefined;
-    this.resolveProcessSpec = resolveProcessSpec ?? (() => defaultProcessSpec(this.native));
+    this.resolveProcessSpec =
+      resolveProcessSpec ?? (async () => defaultProcessSpec(this.native, await resolveRuntime?.()));
     this.approve = approve;
     this.onToolCall = onToolCall;
     this.log = log;
@@ -259,7 +264,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (!this.native && !accessToken)
       throw new Error('An explicit ChatGPT access token is required');
     this.protectedPaths = handle.protectedPaths ?? (this.native ? [codexHome!] : []);
-    const { command, args } = this.resolveProcessSpec();
+    const { command, args } = await this.resolveProcessSpec();
     const client = new JsonRpcClient();
     const env = codexEnvironment();
     if (codexHome) env.CODEX_HOME = codexHome;

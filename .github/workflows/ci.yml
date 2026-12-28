@@ -14,8 +14,28 @@ permissions:
   contents: read
 
 jobs:
+  universal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package -- -o orpheus-universal.vsix
+      - run: python3 scripts/check-vsix.py orpheus-universal.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-universal
+          path: orpheus-universal.vsix
+          if-no-files-found: error
+
   runtime-probe:
-    if: github.event_name == 'workflow_dispatch'
+    needs: universal
     strategy:
       fail-fast: false
       matrix:
@@ -32,15 +52,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/test-universal
         with:
-          node-version: 24
-      - name: Install SDK without optional runtime binaries
-        run: npm ci --ignore-scripts --omit=optional
-      - name: Test pinned sources and integrity failures
-        run: node --test experiments/runtime-poc/download.test.cjs
-      - name: Check signed-out runtime downloads and handshakes
-        run: node experiments/runtime-poc/run.cjs ${{ matrix.target }}
+          target: ${{ matrix.target }}
 
   ci:
     if: github.event_name != 'workflow_dispatch'
@@ -82,7 +96,15 @@ jobs:
 
       - name: Run tests with coverage
         if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: npm run test:cov
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/coverage.log"
+          if ! npm run test:cov 2>&1 | tee "$log"; then
+            # A stopped child occasionally leaves an empty V8 coverage file.
+            grep -q '^# fail 0$' "$log" && grep -q 'coverage file is empty' "$log" || exit 1
+            npm run test:cov
+          fi
         timeout-minutes: 10
 
       - name: Validate LCOV report
@@ -107,6 +129,3 @@ jobs:
           slug: ozgen/orpheus
           files: coverage.info
           fail_ci_if_error: false
-
-      - name: Package extension
-        run: npm run package

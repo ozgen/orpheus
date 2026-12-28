@@ -83,16 +83,18 @@ async function handshake(bin, options, codex) {
     clearTimeout(timer);
   }
 }
-async function probe(provider, root, version) {
+async function probe(provider, root, version, bin) {
   const home = join(root, 'home');
   await mkdir(home, { recursive: true });
   const opts = { env: isolated(home), cwd: home, timeout: 30000, windowsHide: true };
-  let dir = join(root, 'package');
-  if (provider === 'codex') {
-    const [triple] = await readdir(join(dir, 'vendor'));
-    dir = join(dir, 'vendor', triple, 'bin');
+  if (!bin) {
+    let dir = join(root, 'package');
+    if (provider === 'codex') {
+      const [triple] = await readdir(join(dir, 'vendor'));
+      dir = join(dir, 'vendor', triple, 'bin');
+    }
+    bin = join(dir, provider + (process.platform === 'win32' ? '.exe' : ''));
   }
-  const bin = join(dir, provider + (process.platform === 'win32' ? '.exe' : ''));
   const { stdout } = await execute(bin, ['--version'], opts);
   if (!stdout.split(/\s/).some((s) => s === version || s === version + '.'))
     throw Error('Version mismatch');

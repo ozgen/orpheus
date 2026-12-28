@@ -3,10 +3,18 @@ const esbuild = require('esbuild');
 const watch = process.argv.includes('--watch');
 
 async function main() {
+  // The JS bundle still needs the PDF font files at runtime.
+  const { cp, rm } = require('node:fs/promises');
+  await rm('dist/pdfjs-dist', { recursive: true, force: true });
+  for (const resource of ['standard_fonts', 'LICENSE']) {
+    await cp('node_modules/pdfjs-dist/' + resource, 'dist/pdfjs-dist/' + resource, {
+      recursive: true,
+    });
+  }
   const ctx = await esbuild.context({
-    entryPoints: ['src/extension.ts'],
+    entryPoints: { extension: 'src/extension.ts', runtimeWorker: 'src/runtime/worker.cjs' },
     bundle: true,
-    outfile: 'dist/extension.js',
+    outdir: 'dist',
     platform: 'node',
     format: 'cjs',
     external: ['vscode'],

@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createRequire } from 'node:module';
-import path from 'node:path';
+import { resolveCopilotCliBinaryPathForCurrentPlatform } from './copilotRuntime.ts';
 
 // Shared by native device login and SDK inference; account paths are applied afterward.
 const AMBIENT_TOKEN_ENV_VARS = [
@@ -25,15 +24,6 @@ export function copilotEnvironment(
   return env;
 }
 
-function moduleRequire(): NodeRequire {
-  if (typeof require === 'function') return require;
-  return createRequire(path.join(process.cwd(), 'package.json'));
-}
-
-export function resolveCopilotCliLoaderPath(): string {
-  return moduleRequire().resolve('@github/copilot/npm-loader.js');
-}
-
 const DEVICE_CODE_LINE = /visit (\S+) and enter code (\S+)/;
 const SIGNED_IN_LINE = /Signed in successfully as (\S+)\.?/;
 
@@ -49,10 +39,12 @@ export async function performCopilotDeviceLogin(
   copilotHome: string,
   onDeviceCode: (url: string, code: string) => void,
   signal?: AbortSignal,
+  executable = resolveCopilotCliBinaryPathForCurrentPlatform(),
 ): Promise<CopilotSignInResult> {
   signal?.throwIfAborted();
   const env = { ...copilotEnvironment(), COPILOT_HOME: copilotHome };
-  const child = spawn(process.execPath, [resolveCopilotCliLoaderPath(), 'login', '--device-code'], {
+  const child = spawn(executable, ['login', '--device-code'], {
+    windowsHide: true,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
