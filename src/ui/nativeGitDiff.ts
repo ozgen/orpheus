@@ -1,3 +1,4 @@
+import { relative, isAbsolute, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { resolveWorkspacePath } from './workspaceFile.ts';
 
@@ -50,4 +51,20 @@ export async function openNativeGitDiff(path: string, workspacePath: string): Pr
   }
   // Git owns comparison selection, including index/worktree state, renames and deletions.
   await vscode.commands.executeCommand('git.openChange', match.uri);
+}
+
+export async function changedFileNames(root: string) {
+  if (!vscode.workspace.isTrusted) return [];
+  const extension = vscode.extensions.getExtension<GitExtension>('vscode.git');
+  if (!extension?.isActive) return [];
+  const repo = extension.exports.getAPI(1).getRepository(vscode.Uri.file(root));
+  if (!repo) return [];
+  await repo.status();
+  const names = new Set<string>();
+  for (const change of [...repo.state.indexChanges, ...repo.state.workingTreeChanges]) {
+    const name = relative(root, change.uri.fsPath);
+    if (name && !isAbsolute(name) && name !== '..' && !name.startsWith('..' + sep)) names.add(name);
+    if (names.size === 100) break;
+  }
+  return [...names];
 }

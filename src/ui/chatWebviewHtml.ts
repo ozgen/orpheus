@@ -23,12 +23,20 @@ export function renderChatHtml({
   <title>Orpheus Chat</title>
 </head>
 <body>
-  <header><span class="brand"><img src="${logoUri}" alt="" />Orpheus</span><span id="status" role="status">Not connected</span></header>
-  <div id="workspace-bar">
-    <span id="workspace-label"></span>
-    <button id="change-workspace" class="quiet" title="Change workspace for this conversation">Change</button>
+  <header id="workspace-bar">
+    <img src="${logoUri}" alt="" width="18" height="18" />
+    <button id="change-workspace" class="quiet" title="Change workspace for this conversation"><span id="workspace-label"></span><span aria-hidden="true">⌄</span></button>
+    <span id="status" role="status">Not connected</span>
+    <button id="workspace-more" class="quiet" aria-label="Workspace actions" title="Repositories and fallback" popovertarget="workspace-actions">•••</button>
+    <div id="workspace-actions" popover>
+      <button id="repositories" class="quiet" title="Attach local Git repositories and assign agent permissions">Repos</button>
+      <button id="fallback" class="quiet" title="Configure agent takeover after quota limits or outages">Fallback</button>
+    </div>
+  </header>
+  <div class="notice">
+    <div id="error" role="alert" hidden></div>
+    <button class="quiet" id="dismiss-notice" aria-label="Dismiss notification" title="Dismiss">×</button>
   </div>
-  <div id="error" role="alert" hidden></div>
 
   <section id="history-list" hidden>
     <div id="history-toolbar">
@@ -40,31 +48,59 @@ export function renderChatHtml({
 
   <main id="history" aria-label="Conversation"></main>
   <section id="welcome">
-    <h2>Your agents.<br>Your accounts. Your rules.</h2>
-    <p>Start a conversation with your engineering team.</p>
+    <h2>What would you like to work on?</h2>
+    <p>Choose an agent below to start a conversation.</p>
     <button id="sign-in">Sign in</button>
     <button id="configure-agent">Configure agent</button>
   </section>
   <footer>
+      <button id="jump-request" class="quiet" hidden></button>
+      <button id="jump-latest" hidden>Latest ↓</button>
+      <section id="handover" hidden aria-label="Review task handover">
+        <strong id="handover-title"></strong>
+        <textarea id="handover-text" aria-label="Edit the handover before sending"></textarea>
+        <button id="handover-send">Review and send</button>
+        <button class="quiet" id="handover-cancel">Cancel</button>
+      </section>
       <div id="plan-panel" hidden></div>
       <div id="prompt-queue" hidden><div class="queue-header"><button id="queue-toggle" class="quiet" aria-expanded="false" aria-controls="queue-items" title="Show queued prompts"><span id="queue-count"></span></button><span id="queue-pause"></span></div><div id="queue-items" hidden></div><span id="queue-status" class="sr-only" role="status" aria-live="polite"></span></div>
     <div id="composer">
       <ul id="mentions" hidden></ul>
+      <div id="conversation-context">
+        <label for="context-mode">Context</label>
+        <select id="context-mode" aria-label="Conversation context" title="Choose which chat messages to include with your prompt">
+          <option value="independent">Independent</option>
+          <option value="shared">Shared conversation</option>
+          <option value="selected">Selected context</option>
+        </select>
+        <span id="context-explicit" hidden>Quote only</span>
+        <details id="context-preview" hidden>
+          <summary id="context-summary"></summary>
+          <div id="context-info"></div>
+          <div id="context-list"></div>
+        </details>
+      </div>
+      <div id="selected-skills" hidden></div>
       <div id="attachments" hidden></div>
       <section id="discussion" hidden aria-label="Review a reply with another agent">
         <div class="discussion-heading">
           <strong id="discussion-route"></strong>
           <button type="button" class="quiet" id="remove-quote" aria-label="Remove quoted reply">×</button>
         </div>
-        <details><summary>Review quoted reply</summary>
+        <details id="discussion-preview"><summary>Review quoted reply</summary>
           <textarea id="discussion-quote" rows="5" aria-label="Edit quoted reply"></textarea>
         </details>
         <div id="discussion-note"></div>
       </section>
 
-      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask your agent anything…"></textarea>
+      <textarea id="prompt" rows="3" aria-label="Message your agent" placeholder="Ask anything, @ for agents, $ for skills"></textarea>
       <div id="composer-controls">
         <select id="agent-select" aria-label="Agent"></select>
+        <button id="agent-picker" hidden class="quiet" popovertarget="agent-menu" aria-label="Choose agent"></button>
+        <div id="agent-menu" popover>
+          <input type="search" id="agent-filter" placeholder="Find an agent or account" aria-label="Find an agent or account" />
+          <div id="agent-results"></div>
+        </div>
         <button id="attach" class="quiet" title="Attach files or images" aria-label="Attach files or images">
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 4.5 5.5 10a2 2 0 1 0 2.8 2.8L13.8 7.3a3.5 3.5 0 1 0-5-5L3.3 7.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
         </button>

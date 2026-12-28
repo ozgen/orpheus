@@ -571,3 +571,100 @@ test("listModels returns a small static catalog sourced from the CLI's own --mod
   }
   assert.equal(models.filter((m) => m.isDefault).length, 1);
 });
+
+test('Claude reconciles reindexed final text only within its original message', async () => {
+  const t = await setup();
+  try {
+    const { threadRef } = await t.submit('offset');
+    const received = await events(t.adapter, threadRef);
+    assert.deepEqual(received, [
+      { type: 'delta', itemId: 'message-1:1', text: 'Hello ' },
+      { type: 'delta', itemId: 'message-1:1', text: '🌍' },
+      { type: 'message', itemId: 'message-2:0', text: 'Hello 🌍' },
+      { type: 'done' },
+    ]);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+for (const scenario of ['allow', 'deny', 'throw', 'cancel', 'duplicate', 'stop']) {
+  test('Claude host permission channel: ' + scenario, { timeout: 10000 }, async () => {
+    const t = await setup();
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let signal: AbortSignal | undefined;
+    let observed: unknown;
+    const adapter = new ClaudeAdapter(
+      t.launch,
+      undefined,
+      async () => true,
+      async (request) => {
+        signal = request.signal;
+        observed = { tool: request.tool, input: request.input, threadId: request.threadId };
+        started();
+        if (scenario === 'throw') throw new Error('UI unavailable');
+        if (scenario === 'stop' || scenario === 'cancel') {
+          await new Promise((resolve) =>
+            request.signal.addEventListener('abort', resolve, { once: true }),
+          );
+          return true;
+        }
+        return scenario === 'allow';
+      },
+    );
+    try {
+      await adapter.connect({ executable: '/fake/claude', configDirectory: t.dir });
+      const { threadRef } = await adapter.submitPrompt(undefined, scenario, {
+        permissionMode: 'dangerFullAccess',
+        approvalPolicy: 'never',
+        networkAccess: true,
+        onThreadReady: t.bind,
+        sessionId: 'chat',
+        cwd: t.dir,
+      });
+      const args = t.invocations[0].args;
+      for (const [key, value] of [
+        ['--permission-prompts', 'host'],
+        ['--permission-prompt-tool', 'stdio'],
+        ['--input-format', 'stream-json'],
+      ])
+        assert.equal(args[args.indexOf(key) + 1], value);
+      if (scenario === 'stop') {
+        await ready;
+        await adapter.cancel(threadRef);
+        assert.ok(signal?.aborted);
+      }
+      const received = await events(adapter, threadRef);
+      if (scenario === 'duplicate' || scenario === 'stop') {
+        assert.equal(received.at(-1)?.type, 'error');
+        return;
+      }
+      assert.equal(received.at(-1)?.type, 'done');
+      if (scenario === 'cancel') {
+        assert.deepEqual(received[0], { type: 'delta', text: 'cancelled' });
+        return;
+      }
+      const input = { file_path: 'decision.md', content: scenario };
+      assert.deepEqual(observed, { tool: 'Write', input, threadId: threadRef });
+      const first = received[0];
+      assert.ok(first.type === 'delta');
+      assert.deepEqual(JSON.parse(first.text), {
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: 'req',
+          response:
+            scenario === 'allow'
+              ? { behavior: 'allow', updatedInput: input }
+              : { behavior: 'deny', message: 'Tool use was not approved in Orpheus.' },
+        },
+      });
+    } finally {
+      await adapter.shutdown();
+      await t.cleanup();
+    }
+  });
+}

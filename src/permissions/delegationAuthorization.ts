@@ -175,6 +175,7 @@ export class DelegationAuthorization {
       await accountIdentity(b.accountId),
     ]);
     const sessionPolicy = hash([
+      ...(session.repositoryRevision ? [session.repositoryRevision] : []),
       session.agentPermissions?.[a.id] ?? null,
       session.agentPermissions?.[b.id] ?? null,
     ]);

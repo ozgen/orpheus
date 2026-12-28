@@ -10,7 +10,12 @@ export function applyResponseEvent(parts: ResponsePart[], event: StreamEvent): R
       event.type === 'message'
         ? event.text
         : (prior?.type === 'text' ? prior.text : '') + event.text;
-    const part: ResponsePart = { type: 'text', id, text };
+    const part: ResponsePart = {
+      type: 'text',
+      id,
+      text,
+      ...(event.type === 'message' && event.finalAnswer ? { finalAnswer: true } : {}),
+    };
     if (index < 0) next.push(part);
     else next[index] = part;
   } else if (event.type === 'activity') {

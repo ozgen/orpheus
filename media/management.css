@@ -14,6 +14,11 @@ body {
   display: none !important;
 }
 #tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--vscode-editor-background);
+  flex-wrap: wrap;
   display: flex;
   gap: 6px;
   margin-bottom: 16px;
@@ -45,6 +50,7 @@ body {
   padding: 16px 0;
 }
 .card {
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -55,6 +61,9 @@ body {
   border-radius: 6px;
 }
 .card .meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -68,6 +77,7 @@ body {
   color: var(--vscode-descriptionForeground);
 }
 .card .actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 6px;
 }
@@ -176,4 +186,31 @@ label:has(input[type='checkbox']) {
 .form-actions {
   display: flex;
   gap: 6px;
+}
+
+#accounts-list summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--vscode-textLink-foreground);
+  padding: 5px 0;
+}
+#accounts-list details .info-line {
+  display: block;
+  margin: 3px 0;
+}
+#section-settings > .info-line {
+  margin: 4px 0 16px 22px;
+  line-height: 1.5;
+}
+#section-settings h3 {
+  margin: 20px 0 10px;
+  font-size: 1.05em;
+}
+@media (max-width: 480px) {
+  body {
+    padding: 10px;
+  }
+  .card {
+    padding: 10px;
+  }
 }

@@ -226,6 +226,17 @@ rl.on('line', (line) => {
         break;
       }
       const input = req.params.input as { text: string }[];
+      if (input[0].text.startsWith('limit-fixture:')) {
+        send({ id: req.id, result: { turn: { id: 'fixture-turn' } } });
+        notify('turn/completed', {
+          threadId,
+          turn: {
+            status: 'failed',
+            error: { message: 'Usage limit reached', codexErrorInfo: input[0].text.split(':')[1] },
+          },
+        });
+        break;
+      }
       if (input[0].text === 'retry-error' || input[0].text === 'terminal-error') {
         const failed = input[0].text === 'terminal-error';
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
@@ -332,6 +343,38 @@ rl.on('line', (line) => {
           },
         });
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
+        break;
+      }
+      if (input[0].text.startsWith('question:')) {
+        const turnId = 'fake-turn-' + threadId;
+        send({ id: req.id, result: { turn: { id: turnId } } });
+        notify('turn/started', { threadId, turn: { id: turnId } });
+        const id = nextServerId--;
+        pendingResponses.set(id, { threadId, tool: false });
+        send({
+          id,
+          method: 'item/tool/requestUserInput',
+          params: {
+            threadId,
+            turnId: input[0].text === 'question:stale' ? 'stale' : turnId,
+            itemId: 'q',
+            isBlocking: true,
+            questions: [
+              {
+                id: 'color',
+                header: 'Design',
+                question: 'Which color?',
+                isSecret: false,
+                isOther: true,
+                options: [{ label: 'Blue', description: 'Default' }],
+              },
+            ],
+          },
+        });
+        if (input[0].text === 'question:expired') {
+          notify('serverRequest/resolved', { threadId, requestId: id });
+          notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        }
         break;
       }
       if (input[0].text.startsWith('approval:')) {

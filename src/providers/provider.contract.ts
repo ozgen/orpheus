@@ -40,6 +40,10 @@ export interface PromptAttachment {
 }
 
 export interface PromptOptions {
+  planQuestions?: boolean;
+  answerQuestions?: import('./codex/userInput.ts').AnswerQuestions;
+  excludedRepositoryPaths?: string[];
+  repositories?: import('../permissions/repositories.ts').RepositoryScope[];
   model?: string;
   reasoningEffort?: string;
   // Codex-only: maps to the app-server's serviceTier. Unset/omitted means Standard.
@@ -94,15 +98,22 @@ export interface ExecutionActivity {
   durationMs?: number;
 }
 
-export type ResponsePart = { type: 'text'; id: string; text: string } | ExecutionActivity;
+export type ResponsePart =
+  { type: 'text'; id: string; text: string; finalAnswer?: boolean } | ExecutionActivity;
 
 export type StreamEvent =
   | { type: 'delta'; text: string; itemId?: string }
-  | { type: 'message'; text: string; itemId: string }
+  | { type: 'message'; text: string; itemId: string; finalAnswer?: boolean }
   | { type: 'activity'; activity: ExecutionActivity }
   | { type: 'activityOutput'; itemId: string; text: string }
   | { type: 'done' }
-  | { type: 'error'; message: string; cancelled?: boolean };
+  | {
+      type: 'error';
+      message: string;
+      cancelled?: boolean;
+      failureReason?: 'quota' | 'outage';
+      stopped?: boolean;
+    };
 
 export interface QuotaWindow {
   usedPercent: number;

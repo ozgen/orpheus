@@ -1,3 +1,5 @@
+import { RepositoryGrants } from './permissions/repositoryGrants.ts';
+import { ClaudeFileGrants } from './providers/claude/claudeFileGrants.ts';
 import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
 import { mkdir } from 'node:fs/promises';
@@ -27,9 +29,9 @@ import {
   nativeExecutionConfiguration,
 } from './providers/claude/nativeExecutionAuthorization.ts';
 import {
-  assertClaudeDevelopmentAccess,
+  assertClaudeExecutionAccess,
   assertClaudeAccountAccess,
-  claudeDevelopmentAvailable,
+  claudeExecutionAvailable,
 } from './providers/claude/claudeAccess.ts';
 import {
   resolveClaudeExecutable,
@@ -103,23 +105,47 @@ function activateOwned(context: vscode.ExtensionContext): void {
   const credentials = new CodexCredentialStore(secrets);
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
-  const sessions = new SessionStore(storage);
+  const repositoryGrants = new RepositoryGrants(secrets);
+  const sessions = new SessionStore(storage, repositoryGrants);
   const attachmentStorage = new AttachmentStorage(
     vscode.Uri.joinPath(context.globalStorageUri, 'attachments').fsPath,
   );
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
+  const fileGrants = new ClaudeFileGrants(secrets);
   const nativeExecutionAuthorization = new NativeExecutionAuthorization(secrets);
-  agents.beforeSecurityChange = (agentId, reason) => authorization.beginChange({ agentId }, reason);
+  agents.beforeSecurityChange = async (agentId, reason) => {
+    const release = await authorization.beginChange({ agentId }, reason);
+    try {
+      await repositoryGrants.remove((g) => g.agentId === agentId);
+      if ((await agents.get(agentId))?.provider === 'claude')
+        await fileGrants.invalidateAgent(agentId);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
   accounts.beforeSecurityChange = async (accountId, reason) => {
     const release = await authorization.beginChange({ accountId }, reason);
-    await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
-    if ((await accounts.get(accountId))?.provider === 'antigravity')
-      for (const agent of await agents.list())
-        if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+    try {
+      await repositoryGrants.remove((g) => g.accountId === accountId);
+      if ((await accounts.get(accountId))?.provider === 'claude')
+        await fileGrants.invalidate(accountId);
+      await nativeExecutionAuthorization.invalidateAccount(accountId, reason);
+      if ((await accounts.get(accountId))?.provider === 'antigravity')
+        for (const agent of await agents.list())
+          if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
+  sessions.beforeSecurityChange = async (sessionId, agentId, reason) => {
+    const release = await authorization.beginChange({ sessionId, agentId }, reason);
+    if (!agentId) await fileGrants.forgetSession(sessionId);
     return release;
   };
-  sessions.beforeSecurityChange = (sessionId, agentId, reason) =>
-    authorization.beginChange({ sessionId, agentId }, reason);
   const ready = sessions.recoverInterruptedTasks().then(async () => {
     const liveHashes = new Set(
       (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
@@ -147,7 +173,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
           account &&
           (account.provider === 'codex' ||
             account.provider === 'copilot' ||
-            (account.provider === 'claude' && claudeDevelopmentAvailable(claudeDevelopment))) &&
+            (account.provider === 'claude' && claudeExecutionAvailable(claudeHostEnabled))) &&
           account.provider === a.provider
         );
       })
@@ -277,9 +303,12 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
   );
 
-  const claudeDevelopment =
+  const claudeHostEnabled =
+    vscode.workspace.isTrusted &&
     vscode.ExtensionMode !== undefined &&
-    context.extensionMode === vscode.ExtensionMode.Development;
+    context.extensionMode !== undefined &&
+    (context.extensionMode === vscode.ExtensionMode.Development ||
+      context.extensionMode === vscode.ExtensionMode.Production);
   const detectClaude = () =>
     resolveClaudeExecutable({
       executable: vscode.workspace
@@ -289,7 +318,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
       log: (message) => output.appendLine(message),
     });
   const claudeAdapters = new ClaudeAdapterRegistry({
-    development: claudeDevelopment,
+    hostEnabled: claudeHostEnabled,
     runtimeRoot: vscode.Uri.joinPath(context.globalStorageUri, 'claude').fsPath,
     accounts,
     requestTimeoutMs:
@@ -298,7 +327,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         ?.get<number>('protocolRequestTimeoutSeconds', 0) * 1000 || 0,
     selectExecutable: detectClaude,
     interactiveLogin: async (handle, signal) => {
-      assertClaudeAccountAccess(claudeDevelopment);
+      assertClaudeAccountAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted)
         throw new Error('Trust this workspace before Claude authentication');
       if (
@@ -310,7 +339,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
       )
         throw new Error('Native Claude sign-in was not confirmed');
       signal.throwIfAborted();
-      assertClaudeAccountAccess(claudeDevelopment);
+      assertClaudeAccountAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
       const terminal = vscode.window.createTerminal({
         name: 'Orpheus: native Claude sign-in',
@@ -344,8 +373,9 @@ function activateOwned(context: vscode.ExtensionContext): void {
         terminal.dispose();
       }
     },
+    approveTool: (accountId, request) => chatViewProvider.requestClaudeApproval(accountId, request),
     confirmNativeExecution: async (accountId, promptContext) => {
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before execution');
       const configuration = nativeExecutionConfiguration(claudeAdapters.statusFor(accountId));
       if (
@@ -369,21 +399,21 @@ function activateOwned(context: vscode.ExtensionContext): void {
         ...(conversationOption ? [conversationOption] : []),
         ...(workspaceOption ? [workspaceOption] : []),
       );
-      if (choice === conversationOption)
+      if (conversationOption && choice === conversationOption)
         nativeExecutionAuthorization.allowSession(promptContext.sessionId!, accountId);
-      else if (choice === workspaceOption)
+      else if (workspaceOption && choice === workspaceOption)
         await nativeExecutionAuthorization.allowWorkspace(
           accountId,
           promptContext.cwd!,
           configuration,
         );
       else if (choice !== 'Allow Once') return false;
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
       return true;
     },
     createMcp: async (accountId, threadId) => {
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       const host = createMcpServerHost(
         accountId,
         '',
@@ -559,6 +589,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
         signal,
       ),
     {
+      questions: (sessionId, agent) => (questions, signal, blocking) =>
+        chatViewProvider.answerQuestions(sessionId, agent, questions, signal, blocking),
       delegationCeilingSupported: (agent, permissions) => {
         switch (agent.provider) {
           case 'codex':
@@ -567,7 +599,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
             return CopilotAdapter.supportsDelegationCeiling(permissions);
           case 'claude':
             return (
-              claudeDevelopmentAvailable(claudeDevelopment) &&
+              claudeExecutionAvailable(claudeHostEnabled) &&
               ClaudeAdapter.supportsDelegationCeiling(permissions)
             );
           default:
@@ -641,9 +673,11 @@ function activateOwned(context: vscode.ExtensionContext): void {
     ready,
     () => managementProvider.refresh(),
     (message) => output.appendLine(message),
-    () => claudeDevelopmentAvailable(claudeDevelopment),
+    () => claudeExecutionAvailable(claudeHostEnabled),
     antigravityAdapters,
     attachmentStorage,
+    fileGrants,
+    secrets,
   );
 
   const buildSignInDeps = () => ({
@@ -713,10 +747,10 @@ function activateOwned(context: vscode.ExtensionContext): void {
           provider: 'antigravity' as const,
           description: 'One native Google account; multiple agents. No Gemini API key.',
         },
-        ...(claudeDevelopment
+        ...(claudeHostEnabled
           ? [
               {
-                label: 'Claude (native CLI; development)',
+                label: 'Claude (native CLI)',
                 provider: 'claude' as const,
                 description:
                   'Create a local account; authenticate separately. Inference readiness is checked independently.',
@@ -823,6 +857,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         await claudeAdapters.shutdown(accountId);
         for (const agent of await agents.list())
           if (agent.accountId === accountId) await sessions.clearThreadRefsForAgent(agent.id);
+        await fileGrants.invalidate(accountId);
         await claudeAdapters.signIn(accountId);
         await nativeExecutionAuthorization.invalidateAccount(
           accountId,
@@ -832,8 +867,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
         release();
       }
     },
-    claudeAccountManagementAvailable: () => claudeDevelopment,
-    claudeAvailable: () => claudeDevelopmentAvailable(claudeDevelopment),
+    claudeAccountManagementAvailable: () => claudeHostEnabled,
+    claudeAvailable: () => claudeExecutionAvailable(claudeHostEnabled),
     credentials,
     buildSignInDeps,
     codexSiwcAuthenticationEnabled: () => SIWC_AUTHENTICATION_ENABLED,
@@ -843,6 +878,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
     log: (message) => output.appendLine(message),
     authorization,
     nativeExecutionAuthorization,
+    fileGrants,
+    repositoryGrants,
     getDelegationContext: () => chatViewProvider.getDelegationContext(),
     previewDelegation: (fromAlias, toAlias) =>
       chatViewProvider.previewDelegation(fromAlias, toAlias),
@@ -868,10 +905,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
   });
 
-  // Claude/Antigravity accounts otherwise default to an "unchecked" status until something
-  // actually uses them, which the chat panel renders as a warning even for an account unrelated
-  // to the agent currently in use. Check every existing account once at activation so the panel
-  // reflects genuine availability from the start (2026-12-22, F5 finding).
+  // Check saved native bindings without opening a login flow or starting inference.
+  // Each provider can refresh its views independently while other checks finish.
   void (async () => {
     const existing = await accounts.list();
     await Promise.allSettled([

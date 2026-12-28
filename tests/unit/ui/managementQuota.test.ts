@@ -37,6 +37,11 @@ test('Claude management and authentication are independent from inference readin
   assert.match(list.textContent, /Native authentication: authenticated \(claude.ai\)/);
   assert.match(list.textContent, /Inference: blocked · pending authorization/);
   assert.match(list.textContent, /2.1.351/);
+  const diagnostics = descendants(list, (n) => n.tagName === 'details')[0];
+  assert.equal(diagnostics.open, false);
+  assert.match(diagnostics.textContent, /Connection details/);
+  assert.match(diagnostics.textContent, /2.1.351/);
+  assert.match(list.textContent, /Chat blocked · pending authorization/);
   assert.doesNotMatch(list.textContent, /SIWC|Native Codex/);
   const buttons = descendants(list, (node) => node.tagName === 'button');
   for (const name of ['Check authentication', 'Reauthenticate', 'Rename', 'Remove'])

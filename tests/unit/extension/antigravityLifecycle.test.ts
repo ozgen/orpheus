@@ -1,3 +1,6 @@
+import { FileStorage } from '../../../src/storage/storage.ts';
+import { AccountStore } from '../../../src/accounts/accounts.ts';
+import { AgentStore } from '../../../src/agents/agents.ts';
 import { ownershipHost } from '../../fixtures/vscode/windowOwnership.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,9 +14,16 @@ import type { ManagementRenderState } from '../../../src/ui/management/managemen
 import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 
 test(
-  'Antigravity configuration revalidates once; native sign-in and quota refresh update both views',
-  {},
-  async () => {
+  'Antigravity validates an existing native binding at startup without a prompt or global banner',
+  lifecycle(true),
+);
+test(
+  'Antigravity configuration revalidates once and sign-in and quota refresh update both views',
+  lifecycle(false),
+);
+
+function lifecycle(restart: boolean) {
+  return async () => {
     const dir = await mkdtemp(join(tmpdir(), 'orpheus-agy-extension-'));
     const oldHome = process.env.HOME,
       oldProfile = process.env.USERPROFILE;
@@ -177,6 +187,24 @@ else process.exit(4);
         { ...nodeExecutableModules(executable), ...host.modules },
       );
       deactivate = extension.deactivate;
+      if (restart) {
+        configured = executable;
+        await writeFile(login, 'signed in');
+        const storage = new FileStorage(join(dir, 'storage'));
+        const accounts = new AccountStore(storage);
+        await accounts.create({
+          id: 'google',
+          label: 'Google',
+          provider: 'antigravity',
+          credentialHandle: { kind: 'native', identity: 'fixture@example.invalid', executable },
+        });
+        await new AgentStore(storage, accounts).create({
+          id: 'gem',
+          alias: 'gem',
+          provider: 'antigravity',
+          accountId: 'google',
+        });
+      }
       await extension.activate({
         extensionMode: 2,
         globalStorageUri: { fsPath: join(dir, 'storage') },
@@ -208,6 +236,31 @@ else process.exit(4);
         },
       });
       commands.get('orpheus.manageAgents')!('accounts');
+      if (restart) {
+        await waitFor(() => chat()?.antigravityAvailable === true);
+        assert.equal(chat()!.agents[0].executionBlockedReason, undefined);
+        for (const message of chatMessages) assert.ok(!message.state?.warning);
+        assert.equal(nativeLogins, 0);
+        const checks = await readFile(calls, 'utf8');
+        assert.match(checks, /"login","--status"/);
+        assert.doesNotMatch(checks, /"acp"/);
+        configured = join(dir, 'missing-agy');
+        configurationChanged({
+          affectsConfiguration: (key) => key === 'orpheus.antigravityExecutablePath',
+        });
+        await waitFor(
+          () =>
+            chat()?.agents[0]?.executionBlockedReason?.includes(
+              'Configured Antigravity executable',
+            ) === true,
+        );
+        assert.ok(!chat()!.warning);
+        managementInput({ type: 'configureAntigravityExecutable' });
+        await waitFor(() => chat()?.antigravityAvailable === true);
+        assert.equal(chat()!.agents[0].executionBlockedReason, undefined);
+        assert.equal(nativeLogins, 0);
+        return;
+      }
       await commands.get('orpheus.signIn')!();
       await waitFor(() => management()?.accounts.length === 1);
       const id = management()!.accounts[0].id;
@@ -248,6 +301,7 @@ else process.exit(4);
           chat()?.antigravityAvailable === false,
       );
       assert.match(chat()!.agents[0].executionBlockedReason!, /quota/);
+      assert.ok(!chat()!.warning, 'Gemini failures should travel with that agent only');
       await rm(exhausted);
       managementInput({ type: 'refreshQuota', accountId: id });
       await waitFor(() => chat()?.antigravityAvailable === true);
@@ -266,7 +320,7 @@ else process.exit(4);
       else process.env.HOME = oldHome;
       if (oldProfile === undefined) delete process.env.USERPROFILE;
       else process.env.USERPROFILE = oldProfile;
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
-  },
-);
+  };
+}

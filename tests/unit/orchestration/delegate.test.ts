@@ -842,3 +842,67 @@ test('cross-account delegation between SIWC and native accounts still requires e
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('one-turn approval follows an active agent handoff and expires for both participants', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const { mkdir } = await import('node:fs/promises');
+    const { buildRequest, promptRoots } =
+      await import('../../../src/permissions/repositoryGrants.ts');
+    const primary = join(dir, 'backend'),
+      secondary = join(dir, 'frontend');
+    for (const root of [primary, secondary]) await mkdir(join(root, '.git'), { recursive: true });
+    const id = 'session-1';
+    await sessions.setWorkspacePath(id, primary);
+    for (const a of await agents.list())
+      await sessions.setAgentPermissions(id, a.id, { permissionMode: 'workspaceWrite' });
+    const adapter = createFakeCodexAdapter();
+    let approvals = 0;
+    const o = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      async () => {
+        approvals++;
+        return true;
+      },
+    );
+    const text = 'Delegate to @reviewer to update ' + secondary;
+    const ticket = buildRequest(
+      (await sessions.get(id))!,
+      await agents.list(),
+      await agents.resolve('coder'),
+      text,
+      promptRoots(text),
+    )!;
+    await o.enqueue(
+      id,
+      'agent-1',
+      text,
+      undefined,
+      undefined,
+      'acc-1',
+      undefined,
+      undefined,
+      undefined,
+      ticket,
+    );
+    const parent = o.drainQueue(id, 'agent-1');
+    await parent.next();
+    for await (const event of o.delegate(id, 'coder', 'reviewer', 'Implement the change'))
+      void event;
+    for await (const event of parent) void event;
+    assert.equal(approvals, 1);
+    assert.equal(adapter.calls.length, 2);
+    for (const call of adapter.calls) {
+      assert.equal(call.options?.repositories?.[1].path, promptRoots(text)[0]);
+      assert.equal(call.options?.repositories?.[1].mode, 'workspaceWrite');
+    }
+    assert.deepEqual((await sessions.get(id))?.providerThreadRefs, {});
+    for await (const event of o.handlePrompt(id, 'reviewer', 'What changed?', primary)) void event;
+    assert.equal(adapter.calls.at(-1)?.options?.repositories, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -33,7 +33,7 @@ for (const failed of [false, true]) {
       assert.deepEqual(
         events,
         failed
-          ? [{ type: 'error', message: 'Fixture provider error' }]
+          ? [{ type: 'error', message: 'Fixture provider error', stopped: true }]
           : [{ type: 'delta', text: 'Recovered' }, { type: 'done' }],
       );
     } finally {
@@ -1156,6 +1156,165 @@ test('steering diagnostics capture correlated RPC request/response and redact in
     assert.equal(trace[3].id, trace[2].id);
     assert.equal(trace[3].error.code, -32600);
     assert.ok(!logs.join('\n').includes('PRIVATE_CORRECTION'));
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('multi-repo native profiles enforce mixed access and a tighter subsequent turn', async () => {
+  const adapter = await createConnectedAdapter();
+  const { mkdir, realpath } = await import('node:fs/promises');
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'orpheus-multi-')));
+  try {
+    const cwd = join(dir, 'a');
+    const second = join(dir, 'b');
+    const excluded = join(dir, 'private');
+    for (const root of [cwd, second, excluded])
+      await mkdir(join(root, '.git'), { recursive: true });
+    const repositories = [
+      { path: cwd, mode: 'readOnly' as const },
+      { path: second, mode: 'workspaceWrite' as const },
+    ];
+    const first = await inspectSentConfig(adapter, undefined, {
+      cwd,
+      repositories,
+      excludedRepositoryPaths: [excluded],
+      permissionMode: 'workspaceWrite',
+    });
+    const config = first.sent.thread.config as Record<
+      string,
+      { filesystem: Record<string, string> }
+    >;
+    const fs = config['permissions.orpheus-repos-write-offline'].filesystem;
+    assert.equal(fs[cwd], 'read');
+    assert.equal(fs[second], 'write');
+    assert.equal(fs[join(second, '.git')], 'read');
+    if (process.platform === 'win32') {
+      assert.equal(fs[':root'], 'read');
+      assert.equal(fs[excluded], 'deny');
+      assert.equal(config['windows.sandbox'], 'elevated');
+    } else assert.equal(fs[':minimal'], 'read');
+    assert.equal(first.sent.turn.permissions, 'orpheus-repos-write-offline');
+    assert.equal(first.sent.turn.approvalPolicy, 'never');
+    const next = await inspectSentConfig(adapter, first.threadRef, {
+      cwd,
+      repositories,
+      excludedRepositoryPaths: [excluded],
+      permissionMode: 'readOnly',
+    });
+    assert.equal(next.sent.turn.permissions, 'orpheus-repos-read-offline');
+    await assert.rejects(
+      inspectSentConfig(adapter, first.threadRef, {
+        cwd,
+        repositories: repositories.slice(0, 1),
+      }),
+      /changed/,
+    );
+  } finally {
+    adapter.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+for (const stale of [false, true])
+  test('interactive Codex question binds to its turn, stale=' + stale, async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      let calls = 0;
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        stale ? 'question:stale' : 'question:active',
+        {
+          answerQuestions: async (questions, signal, blocking) => {
+            calls++;
+            assert.equal(signal.aborted, false);
+            assert.equal(blocking, true);
+            assert.equal(questions[0].id, 'color');
+            return { color: { answers: ['Blue'] } };
+          },
+        },
+      );
+      let text = '';
+      for await (const e of adapter.streamResponse(threadRef))
+        if (e.type === 'delta') text += e.text;
+      assert.equal(calls, stale ? 0 : 1);
+      if (!stale) assert.deepEqual(JSON.parse(text), { answers: { color: { answers: ['Blue'] } } });
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+for (const expired of [true, false])
+  test('question closes on ' + (expired ? 'provider expiry' : 'user cancellation'), async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      let notify!: () => void;
+      const opened = new Promise<void>((ok) => {
+        notify = ok;
+      });
+      let closed = false;
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        expired ? 'question:expired' : 'question:active',
+        {
+          answerQuestions: async (_, signal) => {
+            notify();
+            return new Promise((_, reject) =>
+              signal.addEventListener(
+                'abort',
+                () => {
+                  closed = true;
+                  reject(signal.reason);
+                },
+                { once: true },
+              ),
+            );
+          },
+        },
+      );
+      await opened;
+      if (!expired) await adapter.cancel(threadRef);
+      for await (const event of adapter.streamResponse(threadRef)) assert.equal(event.type, 'done');
+      assert.equal(closed, true);
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+test('interactive plan mode resets on the next ordinary turn', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    const answerQuestions = async () => ({});
+    const first = await inspectSentConfig(adapter, undefined, {
+      planQuestions: true,
+      answerQuestions,
+    });
+    const next = await inspectSentConfig(adapter, first.threadRef, { answerQuestions });
+    assert.equal((first.sent.turn.collaborationMode as { mode: string }).mode, 'plan');
+    assert.equal((next.sent.turn.collaborationMode as { mode: string }).mode, 'default');
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('structured Codex failure codes take precedence over error message wording', async () => {
+  const adapter = await createConnectedAdapter();
+  try {
+    for (const [code, reason] of [
+      ['usageLimitExceeded', 'quota'],
+      ['rateLimitExceeded', 'quota'],
+      ['serverOverloaded', 'outage'],
+      ['sandboxError', undefined],
+      ['unauthorized', undefined],
+    ]) {
+      const { threadRef } = await adapter.submitPrompt(undefined, 'limit-fixture:' + code);
+      const events = [];
+      for await (const e of adapter.streamResponse(threadRef)) events.push(e);
+      assert.equal(events.length, 1);
+      const failed = events[0];
+      assert.ok(failed.type === 'error' && failed.stopped);
+      assert.equal(failed.failureReason, reason);
+    }
   } finally {
     adapter.dispose();
   }

@@ -1,3 +1,4 @@
+import type { PromptSkill } from '../context/skills.ts';
 import type {
   AgentPermissionOverride,
   EffectivePermissions,
@@ -28,6 +29,9 @@ export interface SessionHistoryEntry {
 }
 
 export interface Session {
+  contextMode?: import('../context/conversation.ts').ContextMode;
+  repositories?: import('../permissions/repositories.ts').Repository[];
+  repositoryRevision?: string;
   agentPermissions?: Record<string, AgentPermissionOverride>;
   id: string;
   // Falls back to the first user message when absent.
@@ -63,6 +67,7 @@ export interface CollaborationPlan {
   objective: string;
   proposedByAgentId: string;
   proposedByAlias?: string;
+  approvedAccounts?: Record<string, string>; // agent id to account at approval
   status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   tasks: PlanTask[];
   createdAt: string;
@@ -114,7 +119,15 @@ export interface TaskAttempt {
 }
 
 export interface SessionTask {
+  conversation?: import('../context/conversation.ts').ConversationSnapshot;
+  takeover?: import('../orchestration/takeover.ts').TakeoverLink;
+  failureReason?: import('../orchestration/takeover.ts').FailureReason;
+  scopedRepositoryTurn?: boolean;
+  repositoryRevision?: string;
   recipientAccountId?: string;
+  reviewFor?: { agentId: string; accountId: string; threadRef: string };
+  returnThreadRef?: string;
+  skills?: PromptSkill[];
   delegationGrantId?: string;
   agentAlias?: string;
   responseParts?: ResponsePart[];

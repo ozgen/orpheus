@@ -1,12 +1,13 @@
+import type { ClaudeToolRequest } from './claudePermissions.ts';
 import type { AdapterRegistry, ProviderAdapter, QuotaState } from '../provider.contract.ts';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
 import type { AccountStore } from '../../accounts/accounts.ts';
 import { ClaudeAdapter, type ClaudeAccountHandle } from './claudeAdapter.ts';
 import {
-  assertClaudeDevelopmentAccess,
+  assertClaudeExecutionAccess,
   assertClaudeAccountAccess,
-  claudeDevelopmentAvailable,
+  claudeExecutionAvailable,
   CLAUDE_UNAVAILABLE_REASON,
 } from './claudeAccess.ts';
 import {
@@ -44,11 +45,12 @@ function isLoginExpired(loginExpiresAt?: string): boolean {
 }
 
 interface ClaudeRegistryOptions {
-  development: boolean;
+  hostEnabled: boolean;
   runtimeRoot: string;
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
   selectExecutable?(): Promise<string>;
+  approveTool?(accountId: string, request: ClaudeToolRequest): Promise<boolean>;
   confirmNativeExecution?(
     accountId: string,
     context: { sessionId?: string; cwd?: string },
@@ -76,13 +78,13 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
   }
 
   private checkAccess(): ClaudeRegistryOptions {
-    assertClaudeDevelopmentAccess(this.options?.development === true);
+    assertClaudeExecutionAccess(this.options?.hostEnabled === true);
     return this.accountOptions();
   }
 
   private accountOptions(): ClaudeRegistryOptions {
-    assertClaudeAccountAccess(this.options?.development === true);
-    if (!this.options) throw new Error('Claude development integration is not configured');
+    assertClaudeAccountAccess(this.options?.hostEnabled === true);
+    if (!this.options) throw new Error('Claude integration is not configured');
     return this.options;
   }
 
@@ -95,16 +97,16 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
 
   statusFor(accountId: string): ClaudeAccountStatus {
     const state = this.accountStates.get(accountId);
-    const development = this.options?.development === true;
+    const hostEnabled = this.options?.hostEnabled === true;
     const inferenceReady =
-      claudeDevelopmentAvailable(development) &&
+      claudeExecutionAvailable(hostEnabled) &&
       state?.runtime === 'available' &&
       (state.authentication === 'authenticated' || state.authentication === 'expired');
     // Name the actual remaining restriction rather than a generic reason: once authorized and
-    // development-hosted, what's left is just runtime/authentication catching up.
+    // in a supported host, what's left is just runtime/authentication catching up.
     const inferenceReason = inferenceReady
       ? undefined
-      : !development
+      : !hostEnabled
         ? CLAUDE_UNAVAILABLE_REASON
         : 'Requires an available runtime and completed native authentication';
     return {
@@ -341,6 +343,14 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
           this.checkAccess();
           return confirmed === true;
         },
+        options.approveTool
+          ? async (request) => {
+              this.checkAccess();
+              const allowed = await options.approveTool!(accountId, request);
+              this.checkAccess();
+              return allowed;
+            }
+          : undefined,
       );
       adapter.requestTimeoutMs = options.requestTimeoutMs ?? 0;
       await adapter.connect({ executable, configDirectory: handle.configDirectory });
@@ -357,9 +367,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
   }
 
   isConnected(accountId: string): boolean {
-    return (
-      claudeDevelopmentAvailable(this.options?.development === true) && this.live.has(accountId)
-    );
+    return claudeExecutionAvailable(this.options?.hostEnabled === true) && this.live.has(accountId);
   }
 
   resolve(accountId: string): ProviderAdapter {

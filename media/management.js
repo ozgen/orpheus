@@ -474,6 +474,33 @@
     return account.connected ? 'Connected' : 'Disconnected';
   }
 
+  function connectionDetails(meta, account, lines, readiness) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Connection details';
+    details.append(summary);
+    details.open = expandedAccounts.has(account.id);
+    details.addEventListener('toggle', () => {
+      if (details.open) expandedAccounts.add(account.id);
+      else expandedAccounts.delete(account.id);
+    });
+    for (const text of lines) {
+      const note = document.createElement('span');
+      note.className = 'info-line';
+      note.textContent = text;
+      details.append(note);
+    }
+    if (!readiness?.inferenceReady) {
+      const warning = document.createElement('span');
+      warning.className = 'info-line';
+      warning.textContent =
+        'Chat blocked · ' +
+        (readiness?.inferenceReason || readiness?.runtimeReason || 'Check connection details.');
+      meta.append(warning);
+    }
+    meta.append(details);
+  }
+  const expandedAccounts = new Set();
   function renderAccountsList() {
     const list = byId('accounts-list');
     list.replaceChildren();
@@ -505,6 +532,34 @@
                     : ' · SIWC'
                 : ' · Unsupported provider';
       meta.append(title, subtitle);
+      const grants = (currentState.repositoryGrants ?? []).filter(
+        (g) => g.accountId === account.id,
+      );
+      if (grants.length) {
+        const heading = document.createElement('strong');
+        heading.textContent = 'Repository permissions';
+        meta.append(heading);
+        for (const grant of grants) {
+          const row = document.createElement('span');
+          row.className = 'info-line';
+          row.textContent =
+            '@' +
+            grant.alias +
+            ' · ' +
+            (grant.mode === 'workspaceWrite' ? 'Read and write' : 'Read only') +
+            ' · ' +
+            grant.path +
+            ' ';
+          const revoke = document.createElement('button');
+          revoke.className = 'secondary';
+          revoke.textContent = 'Revoke';
+          revoke.addEventListener('click', () =>
+            vscode.postMessage({ type: 'revokeRepositoryGrant', id: grant.id }),
+          );
+          row.append(revoke);
+          meta.append(row);
+        }
+      }
       if (account.provider === 'claude') {
         const status = account.claude;
         const lines = [
@@ -515,11 +570,22 @@
         ];
         if (status?.executable) lines.push(`Executable: ${status.executable}`);
         if (status?.configDirectory) lines.push(`Account directory: ${status.configDirectory}`);
-        for (const text of lines) {
-          const note = document.createElement('span');
-          note.className = 'info-line';
-          note.textContent = text;
-          meta.append(note);
+        connectionDetails(meta, account, lines, status);
+        for (const grant of (currentState.fileGrants || []).filter(
+          (g) => g.accountId === account.id,
+        )) {
+          const agent = currentState.agents.find((a) => a.id === grant.agentId);
+          const row = document.createElement('span');
+          row.className = 'info-line';
+          row.textContent = `@${agent?.alias || grant.agentId} · ${grant.tool} · ${grant.sessionId ? 'Conversation ' + grant.sessionId : 'Always in workspace'} · ${grant.workspace} `;
+          const revoke = document.createElement('button');
+          revoke.className = 'secondary';
+          revoke.textContent = 'Revoke';
+          revoke.addEventListener('click', () =>
+            vscode.postMessage({ type: 'revokeClaudeFileGrant', id: grant.id }),
+          );
+          row.append(revoke);
+          meta.append(row);
         }
         for (const grant of (currentState.nativeExecutionGrants || []).filter(
           (g) => g.accountId === account.id && !g.revokedAt,
@@ -539,22 +605,22 @@
       }
       if (account.provider === 'antigravity') {
         const status = account.antigravity;
-        for (const text of [
-          status?.singleAccountExplanation || 'One native Google account; multiple agents.',
-          `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
-          `Native Google authentication: ${status?.authentication || 'unchecked'}${status?.identity ? ` · ${status.identity}` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
-          `Chat: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately.'}`,
-          'Delegation and unverified permission modes are disabled.',
-          status?.executable
-            ? `Executable: ${status.executable}`
-            : 'Set a native executable path if automatic detection fails.',
-          `Available models: ${(status?.models || []).map((model) => model.displayName || model.id).join(', ') || 'Not yet discovered'}${status?.modelError ? ` · ${status.modelError}` : ''}`,
-        ]) {
-          const note = document.createElement('span');
-          note.className = 'info-line';
-          note.textContent = text;
-          meta.append(note);
-        }
+        connectionDetails(
+          meta,
+          account,
+          [
+            status?.singleAccountExplanation || 'One native Google account; multiple agents.',
+            `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
+            `Native Google authentication: ${status?.authentication || 'unchecked'}${status?.identity ? ` · ${status.identity}` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
+            `Chat: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately.'}`,
+            'Delegation and unverified permission modes are disabled.',
+            status?.executable
+              ? `Executable: ${status.executable}`
+              : 'Set a native executable path if automatic detection fails.',
+            `Available models: ${(status?.models || []).map((model) => model.displayName || model.id).join(', ') || 'Not yet discovered'}${status?.modelError ? ` · ${status.modelError}` : ''}`,
+          ],
+          status,
+        );
       }
       // Quota monitoring is unsupported for Claude by design, not a transient failure; the
       // status block above already covers it. Showing "Quota refresh failed" here would mislead.
@@ -873,7 +939,7 @@
   });
 
   function mechanismLabel(mechanism) {
-    if (mechanism === 'unavailable') return 'Unavailable outside the extension development host';
+    if (mechanism === 'unavailable') return 'Unavailable in this host';
     if (mechanism === 'mcp') return 'MCP (local server)';
     if (mechanism === 'mcpPending') return 'MCP awaiting session bridge connection';
     if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';
@@ -918,7 +984,7 @@
         note.className = 'info-line';
         // Disconnect deletes the account and credentials; restarting preserves them.
         note.textContent =
-          'Setting changed — restart the Extension Development Host to apply it to this account.';
+          'Setting changed — reload the VS Code window to apply it to this account.';
         meta.append(note);
       }
       if (account.mcpFailureReason) {

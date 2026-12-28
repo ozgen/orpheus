@@ -584,6 +584,11 @@ test('plan execution: start/pause/cancel transitions, ownership, and restart rec
     await store.pausePlanExecution('session-1', 'plan-1');
     plan1 = await store.getPlan('session-1', 'plan-1');
     assert.equal(plan1?.execution?.status, 'pausing');
+    assert.equal(await store.recordPlanTaskDispatch('session-1', 'plan-1', 't2', 'late'), false);
+    assert.equal(
+      (await store.getPlan('session-1', 'plan-1'))?.execution?.taskRuns.t2.status,
+      'pending',
+    );
     // Resume must not race past a pending pause request.
     await assert.rejects(
       () => store.startPlanExecution('session-1', 'plan-1'),
@@ -806,5 +811,27 @@ test('queued steering refuses attachments without consuming the prompt', async (
       /attachment/i,
     );
     assert.equal((await sessions.getTask('s', 'queued'))?.steering, undefined);
+  });
+});
+
+test('review and return prompts cannot be steered into an unrelated active turn', async () => {
+  await withTempStorage(async (storage) => {
+    const sessions = new SessionStore(storage);
+    await sessions.create('s');
+    const task = { agentId: 'a', description: 'review', startedAt: 'time', partialResult: '' };
+    await sessions.saveTask('s', { ...task, id: 'active', status: 'running' });
+    for (const item of [
+      { id: 'review', reviewFor: { agentId: 'b', accountId: 'two', threadRef: 'thread' } },
+      { id: 'return', returnThreadRef: 'thread' },
+    ]) {
+      await sessions.enqueue('s', { ...task, ...item, status: 'queued' });
+      await assert.rejects(
+        sessions.reserveQueuedSteering('s', 'a', item.id, 'active', 'turn'),
+        /separate turn/,
+      );
+      const saved = await sessions.getTask('s', item.id);
+      assert.equal(saved?.status, 'queued');
+      assert.equal(saved?.steering, undefined);
+    }
   });
 });

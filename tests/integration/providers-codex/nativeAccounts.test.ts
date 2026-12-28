@@ -117,6 +117,6 @@ test('native accounts remain isolated across registry restarts, refresh, reauthe
   } finally {
     await registry.shutdown('a');
     await registry.shutdown('b');
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

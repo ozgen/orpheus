@@ -76,3 +76,12 @@ test('Gemini introduction does not advertise unavailable delegation tools or a t
   assert.match(text, /Implements features/);
   assert.doesNotMatch(text, /delegate_to_agent|@reviewer|native Codex/);
 });
+
+test('handoff guidance separates literal output from requested reasoning for both tools', () => {
+  for (const tool of ['delegate_task', 'delegate_to_agent'] as const) {
+    const intro = buildAgentIntroduction(coder, [{ alias: 'reviewer' }], tool);
+    assert.match(intro, /only for text the user explicitly requires verbatim/);
+    assert.match(intro, /explain the reason in their own words/);
+  }
+  assert.doesNotMatch(buildAgentIntroduction(coder, []), /exact-output/);
+});

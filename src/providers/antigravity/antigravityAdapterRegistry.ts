@@ -77,6 +77,10 @@ export class AntigravityAdapterRegistry implements AdapterRegistry {
     this.options = options;
   }
 
+  isChecking(accountId: string): boolean {
+    return this.checking.has(accountId) || this.authenticating.has(accountId);
+  }
+
   statusFor(accountId: string): AntigravityAccountStatus {
     return (
       this.states.get(accountId) ?? {

@@ -1,3 +1,5 @@
+import { delegationTaskGuidance } from '../../context/context.ts';
+import { validQuestions } from './userInput.ts';
 import { SteeringRejectedError } from '../provider.contract.ts';
 import { codexActivity } from './codexActivity.ts';
 import { quotaRead, quotaUpdate } from './codexQuota.ts';
@@ -11,6 +13,8 @@ import { tmpdir } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { overlaps, repositoryRoot } from '../../permissions/repositories.ts';
+import { join as joinRoot } from 'node:path';
 import { resolveCodexBinaryPathForCurrentPlatform } from './binaryResolver.ts';
 import { JsonRpcClient, JsonRpcError, type ServerRequest } from './jsonRpcClient.ts';
 import type {
@@ -81,7 +85,10 @@ const DELEGATE_TOOL_SPEC = {
     type: 'object',
     properties: {
       alias: { type: 'string', description: "The teammate agent's alias to delegate to." },
-      task: { type: 'string', description: 'A concise, self-contained description of the task.' },
+      task: {
+        type: 'string',
+        description: 'A concise, self-contained description of the task. ' + delegationTaskGuidance,
+      },
     },
     required: ['alias', 'task'],
   },
@@ -106,6 +113,10 @@ function isFastServiceTier(tier: { id: string; name: string }): boolean {
   return tier.id === 'priority' && tier.name?.trim().toLowerCase() === 'fast';
 }
 interface TurnStream {
+  answerQuestions?: PromptOptions['answerQuestions'];
+  questions?: AbortController;
+  questionId?: string | number;
+  signal?: AbortSignal;
   queue: StreamEvent[];
   wake?: () => void;
   done: boolean;
@@ -142,6 +153,8 @@ const defaultProcessSpec = (native = false): CodexProcessSpec => ({
   command: resolveCodexBinaryPathForCurrentPlatform(),
   args: [
     'app-server',
+    '-c',
+    'features.default_mode_request_user_input=true',
     '-c',
     'cli_auth_credentials_store="file"',
     '-c',
@@ -202,6 +215,8 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly onToolCall?: (call: DynamicToolCall) => Promise<DynamicToolCallOutcome>;
   private readonly streams = new Map<string, TurnStream>();
   private readonly interruptions = new Map<string, Promise<void>>();
+  private runtimeCommand?: string;
+  private readonly threadScopes = new Map<string, string>();
   private readonly loadedThreads = new Set<string>();
   private readonly approvals = new Map<string, ServerRequest>();
   private quota: QuotaInfo | undefined;
@@ -255,6 +270,7 @@ export class CodexAdapter implements ProviderAdapter {
         ? join(codexHome, 'conversations')
         : await mkdtemp(join(tmpdir(), 'orpheus-conversations-')));
     await mkdir(this.workingDirectory, { recursive: true, mode: 0o700 });
+    this.runtimeCommand = command;
     client.spawn(command, args, env, this.workingDirectory);
     this.client = client;
     // Codex emits retry errors before turn/completed supplies the final stream status.
@@ -296,7 +312,12 @@ export class CodexAdapter implements ProviderAdapter {
             typeof p.item.id === 'string' &&
             typeof p.item.text === 'string'
           ) {
-            this.push(p.threadId, { type: 'message', itemId: p.item.id, text: p.item.text });
+            this.push(p.threadId, {
+              type: 'message',
+              itemId: p.item.id,
+              text: p.item.text,
+              ...(p.item.phase === 'final_answer' ? { finalAnswer: true } : {}),
+            });
             return;
           }
           // Non-deprecated compaction signal (supersedes `thread/compacted`); log-only for
@@ -317,13 +338,28 @@ export class CodexAdapter implements ProviderAdapter {
     );
     client.on(
       'turn/completed',
-      (p: { threadId: string; turn: { status: string; error?: { message: string } | null } }) => {
+      (p: {
+        threadId: string;
+        turn: { status: string; error?: { message: string; codexErrorInfo?: unknown } | null };
+      }) => {
+        const code = p.turn.error?.codexErrorInfo;
+        const reason =
+          code === 'usageLimitExceeded' || code === 'rateLimitExceeded'
+            ? 'quota'
+            : code === 'serverOverloaded' || code === 'internalServerError'
+              ? 'outage'
+              : undefined;
         this.push(
           p.threadId,
           p.turn.status === 'interrupted'
             ? { type: 'error', message: 'Codex turn interrupted', cancelled: true }
             : p.turn.status === 'failed'
-              ? { type: 'error', message: p.turn.error?.message ?? 'Codex turn failed' }
+              ? {
+                  type: 'error',
+                  message: p.turn.error?.message ?? 'Codex turn failed',
+                  stopped: true,
+                  ...(reason ? { failureReason: reason } : {}),
+                }
               : { type: 'done' },
         );
       },
@@ -388,6 +424,13 @@ export class CodexAdapter implements ProviderAdapter {
             `[guardian] auto-review completed for MCP tool call: server=${p.action.server} tool=${p.action.toolName} status=${p.review?.status} riskLevel=${p.review?.riskLevel ?? 'unknown'} decisionSource=${p.decisionSource ?? 'unknown'}${p.review?.rationale ? ` rationale=${p.review.rationale}` : ''}`,
           );
         }
+      },
+    );
+    client.on(
+      'serverRequest/resolved',
+      (event: { threadId: string; requestId: number | string }) => {
+        const stream = this.streams.get(event.threadId);
+        if (stream && stream.questionId === event.requestId) stream.questions?.abort();
       },
     );
     client.on('serverRequest', (request: ServerRequest) => {
@@ -549,7 +592,10 @@ export class CodexAdapter implements ProviderAdapter {
     const stream = this.streams.get(threadId);
     if (!stream || stream.done) return;
     stream.queue.push(event);
-    if (event.type === 'done' || event.type === 'error') stream.done = true;
+    if (event.type === 'done' || event.type === 'error') {
+      stream.done = true;
+      stream.questions?.abort();
+    }
     stream.wake?.();
   }
 
@@ -592,9 +638,27 @@ export class CodexAdapter implements ProviderAdapter {
     // Sent unconditionally (never omitted) so a prior Fast selection can never persist:
     // the app-server's serviceTier is sticky across subsequent turns within a thread.
     const serviceTier = requestedSpeed === 'fast' ? fastTier!.id : 'default';
-    const approvalPolicy = options?.workspaceFree
-      ? 'never'
-      : (options?.approvalPolicy ?? 'on-request');
+    const repositories = options?.repositories;
+    if (
+      repositories &&
+      (!this.experimentalApi ||
+        options.workspaceFree ||
+        options.permissionMode === 'dangerFullAccess' ||
+        !repositories.length ||
+        options.cwd !== repositories[0].path)
+    )
+      throw new Error('Cannot enforce repository permissions for this turn.');
+    const windowsRepositories = repositories && process.platform === 'win32';
+    const excluded = windowsRepositories ? (options.excludedRepositoryPaths ?? []) : [];
+    const scopeKey = repositories ? JSON.stringify([repositories, excluded]) : 'null';
+    if (
+      threadRef &&
+      this.loadedThreads.has(threadRef) &&
+      (this.threadScopes.get(threadRef) ?? 'null') !== scopeKey
+    )
+      throw new Error('Repository permissions changed. Start a fresh thread.');
+    const approvalPolicy =
+      repositories || options?.workspaceFree ? 'never' : (options?.approvalPolicy ?? 'on-request');
     const networkAccess = options?.networkAccess ?? false;
     const conversationDirectory =
       options?.conversationDirectory ??
@@ -603,11 +667,47 @@ export class CodexAdapter implements ProviderAdapter {
     const cwd = options?.cwd ?? conversationDirectory;
     const protectedProfile =
       this.protectedPaths.length > 0 && options?.permissionMode !== 'dangerFullAccess';
-    const permissionProfile = options?.workspaceFree
-      ? 'orpheus-conversation'
-      : protectedProfile
-        ? `orpheus-account-${options?.permissionMode === 'workspaceWrite' ? 'write' : 'read'}-${networkAccess ? 'network' : 'offline'}`
-        : undefined;
+    const repositoryProfiles: Record<string, unknown> = {};
+    if (repositories) {
+      const roots: string[] = [];
+      for (const path of [...repositories.map((r) => r.path), ...excluded]) {
+        if (
+          repositoryRoot(path) !== path ||
+          [...this.protectedPaths, ...roots].some((root) => overlaps(root, path))
+        )
+          throw new Error('Unsafe or overlapping repository path.');
+        roots.push(path);
+      }
+      for (const mode of ['read', 'write']) {
+        const filesystem: Record<string, string> = {
+          [windowsRepositories ? ':root' : ':minimal']: 'read',
+        };
+        for (const path of excluded) filesystem[path] = 'deny';
+        if (process.platform === 'linux' && this.runtimeCommand)
+          filesystem[this.runtimeCommand] = 'read';
+        for (const repo of repositories) {
+          const write = mode === 'write' && repo.mode === 'workspaceWrite';
+          filesystem[repo.path] = write ? 'write' : 'read';
+          if (write)
+            for (const name of ['.git', '.agents', '.codex'])
+              filesystem[joinRoot(repo.path, name)] = 'read';
+        }
+        for (const path of this.protectedPaths) filesystem[path] = 'deny';
+        for (const enabled of [false, true])
+          repositoryProfiles[
+            'permissions.orpheus-repos-' + mode + (enabled ? '-network' : '-offline')
+          ] = { filesystem, network: { enabled } };
+      }
+    }
+    const permissionProfile = repositories
+      ? 'orpheus-repos-' +
+        (options.permissionMode === 'workspaceWrite' ? 'write' : 'read') +
+        (networkAccess ? '-network' : '-offline')
+      : options?.workspaceFree
+        ? 'orpheus-conversation'
+        : protectedProfile
+          ? `orpheus-account-${options?.permissionMode === 'workspaceWrite' ? 'write' : 'read'}-${networkAccess ? 'network' : 'offline'}`
+          : undefined;
     const denies = Object.fromEntries(this.protectedPaths.map((path) => [path, 'deny']));
     const config = {
       model,
@@ -635,6 +735,8 @@ export class CodexAdapter implements ProviderAdapter {
           network: { enabled: false },
         },
         ...this.protectedProfiles(),
+        ...(windowsRepositories ? { 'windows.sandbox': 'elevated' } : {}),
+        ...repositoryProfiles,
       },
       // Advertise one delegation mechanism only, with an available handler.
       dynamicTools:
@@ -656,6 +758,7 @@ export class CodexAdapter implements ProviderAdapter {
         } catch (error) {
           if (!config.dynamicTools || !this.isExperimentalRejection(error)) throw error;
           this.disableExperimentalApi();
+          if (repositories) throw new Error('Runtime rejected repository permissions.');
           if (options?.workspaceFree)
             throw new Error(
               'This runtime cannot enforce workspace-free permissions; select a workspace for ordinary chat.',
@@ -669,6 +772,7 @@ export class CodexAdapter implements ProviderAdapter {
         throw error;
       }
       threadId = result.thread.id;
+      this.threadScopes.set(threadId, scopeKey);
       this.loadedThreads.add(threadId);
     } else if (!this.loadedThreads.has(threadId)) {
       const resumeConfig = { ...config, dynamicTools: undefined };
@@ -681,13 +785,20 @@ export class CodexAdapter implements ProviderAdapter {
         );
         throw error;
       }
+      this.threadScopes.set(threadId, scopeKey);
       this.loadedThreads.add(threadId);
     }
     await options?.onThreadReady?.(threadId);
     options?.signal?.throwIfAborted();
     if (this.streams.has(threadId)) throw new Error('This Codex thread already has an active turn');
     // Subscribe before turn/start: notifications can precede its response.
-    const stream: TurnStream = { queue: [], done: false, lastActivityAt: Date.now() };
+    const stream: TurnStream = {
+      answerQuestions: options?.answerQuestions,
+      signal: options?.signal,
+      queue: [],
+      done: false,
+      lastActivityAt: Date.now(),
+    };
     this.streams.set(threadId, stream);
     try {
       const attachmentItems: Record<string, unknown>[] = [];
@@ -725,6 +836,13 @@ export class CodexAdapter implements ProviderAdapter {
         permissions: permissionProfile,
         cwd,
       };
+      if (options?.planQuestions && (!this.experimentalApi || !model || !options.answerQuestions))
+        throw new Error('This Codex runtime cannot start interactive planning.');
+      if (this.experimentalApi && model && options?.answerQuestions)
+        turnParams.collaborationMode = {
+          mode: options.planQuestions ? 'plan' : 'default',
+          settings: { model, reasoning_effort: effort ?? null, developer_instructions: null },
+        };
       // Omitting additionalContext retains its current map; send changes as application context.
       const teammatesContext = options?.teammatesContext;
       if (
@@ -747,6 +865,7 @@ export class CodexAdapter implements ProviderAdapter {
       }
       return { threadRef: threadId };
     } catch (error) {
+      stream.questions?.abort();
       this.streams.delete(threadId);
       this.log(
         `[bootstrap] turn/start failed: ${bootstrapContext()} error=${error instanceof Error ? error.message : String(error)}`,
@@ -773,7 +892,12 @@ export class CodexAdapter implements ProviderAdapter {
                   (request) => (request.params as { threadId?: string })?.threadId === threadRef,
                 );
                 const elapsed = Date.now() - stream.lastActivityAt;
-                if (waitingForTool || waitingForApproval || elapsed < this.inactivityTimeoutMs) {
+                if (
+                  stream.questions ||
+                  waitingForTool ||
+                  waitingForApproval ||
+                  elapsed < this.inactivityTimeoutMs
+                ) {
                   timer = setTimeout(checkInactivity, this.inactivityTimeoutMs);
                   return;
                 }
@@ -795,6 +919,7 @@ export class CodexAdapter implements ProviderAdapter {
         if (event) yield event;
       }
     } finally {
+      stream.questions?.abort();
       this.streams.delete(threadRef);
     }
   }
@@ -921,6 +1046,43 @@ export class CodexAdapter implements ProviderAdapter {
   }
   private async handleApproval(request: ServerRequest): Promise<void> {
     const client = this.requireClient();
+    if (request.method === 'item/tool/requestUserInput') {
+      const p = request.params as {
+        threadId: string;
+        turnId: string;
+        questions: unknown;
+        isBlocking?: boolean;
+      };
+      const stream = this.streams.get(p?.threadId);
+      if (
+        !stream?.answerQuestions ||
+        stream.done ||
+        !p.turnId ||
+        stream.turnId !== p.turnId ||
+        stream.questions ||
+        !validQuestions(p.questions)
+      ) {
+        client.rejectRequest(request.id);
+        return;
+      }
+      const pending = new AbortController();
+      stream.questions = pending;
+      stream.questionId = request.id;
+      const signal = stream.signal
+        ? AbortSignal.any([pending.signal, stream.signal])
+        : pending.signal;
+      try {
+        const answers = await stream.answerQuestions(p.questions, signal, p.isBlocking !== false);
+        if (!signal.aborted && !stream.done) client.respond(request.id, { answers });
+      } catch {
+        if (!signal.aborted) client.rejectRequest(request.id);
+      } finally {
+        stream.questions = undefined;
+        stream.questionId = undefined;
+        stream.lastActivityAt = Date.now();
+      }
+      return;
+    }
     if (request.method === 'item/tool/call') {
       await this.handleDynamicToolCall(request);
       return;
@@ -1066,6 +1228,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.toolCalls.clear();
     this.client?.dispose();
     this.client = undefined;
+    this.threadScopes.clear();
     this.loadedThreads.clear();
     this.interruptions.clear();
     this.approvals.clear();

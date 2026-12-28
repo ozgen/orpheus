@@ -308,7 +308,7 @@ MVP-first, strictly in story-priority order (US1 → US2 → US3), each with its
 - [x] T160 Restore native Codex login and chat (approved 2026-12-20): retain a default with custom permission profiles, restore explicit native enrollment and reauthentication, preserve credential isolation and existing SIWC accounts. Verify the pinned native routing path with a loopback TLS backend and synthetic credentials, normal streaming/resume, denied credential reads, account lifecycle and UI. Linux x64 / Node 24.24.0: 66 files, 561 passed, one existing live-provider placeholder skipped; typecheck, lint, whole-tree formatting and compile passed. The routing regression fails with the original error when the retained default is removed. Real browser/F5 and Windows/macOS acceptance remain separate.
 - [x] T157 Correct cross-platform process/IPC/executable/path fixtures; await Codex cleanup; fix Claude exit-before-close cancellation with a regression that fails against the original implementation. Retain all assertions and enable existing Windows Antigravity/descendant checks.
 - [x] T158 Run Node 24.24.0 local checks and ordinary/coverage suites (64 files, 547 passed, three existing skips on macOS and Linux). Verify fatal runner exits, LCOV, actionlint, native macOS packaging and release input/matrix/partial-publication behavior with publication stubbed. Evidence and limits: [research](research.md#cross-platform-ci-stabilization).
-- [ ] T159 Verify the Windows follow-up in hosted PR CI. The `e316e1a` run passes Ubuntu/macOS and the earlier Windows failures; only the cross-worker sandbox-account race remains (T162). The correction passes all 571 active tests locally; hosted Windows verification is pending. Confirm hosted results, optional Codecov upload, all six native release packages and Marketplace OIDC separately; no dispatch or publication was performed here. Evidence: [research](research.md#cross-platform-ci-stabilization).
+- [x] T159 Verified the Windows follow-up in [hosted PR CI](https://github.com/ozgen/orpheus/actions/runs/52152920670/job/161267806601). At `e316e1a` the cross-worker sandbox-account race remained (T162). The Windows job passed after T162. Marketplace publication remains separate.
 - [x] Restore committed F5 activation/lifecycle behavior; retain credential filtering and Add account wording.
 - [x] Verify three sequential macOS development-host cycles with three actual reloads using a disposable profile; retain previous fixture conversations.
 - [ ] Complete existing authenticated-provider and UI acceptance items above; fixture success does not close them.
@@ -332,3 +332,24 @@ Coordination feasibility results are preserved in [research](research.md). No da
 
 - [x] T169 Add native, no-inference comparison of approve-once versus remembered write scope across create/edit/resume, and non-content permission-result diagnostics. Eight focused runtime/approval tests passed on Linux / Node 24.24.0.
 - [ ] T170 Reproduce the user's repeated write prompts after a full F5 host restart, using `[permission]` output; the current native-runtime fixture does not reproduce it. Do not treat this report as fixed by the offline result.
+
+### Claude tool approvals
+
+- [x] Reconcile reindexed final text and handle one-time tool decisions for the active native Claude turn. Verify denial, cancellation and changed task identity in offline fixtures.
+- [x] Add per-tool Claude file approval choices, workspace persistence, conversation expiry and Management revocation. Test scope, reuse and revocation offline.
+- [ ] Run the live Write approval, denial, cancellation, remembered permissions and revocation checks in DEVELOPMENT.md.
+
+### MVP discussion round
+
+- [x] Verify review, editable return, stale identity checks, session store reopening and no automatic third request offline.
+- [x] Reject a changed destination thread on Send and after reopening a queued return. Prevent steering either leg into an active turn.
+- [ ] Verify the same journey in a clean installed VSIX using two Native Codex aliases. Check independent threads, Stop, interrupted work and resume.
+
+## Local repository sets
+
+- Implement session persistence, native picker, per-agent access, provider enforcement, delegation checks and overlapping writer protection.
+- Verify with temporary repositories, offline provider fixtures and CI.
+
+## Prompted access checks
+
+- Exercise denial, one-turn expiry, conversation reuse, permanent revocation, agent binding and delegated scope. Verify manual selection remains available.

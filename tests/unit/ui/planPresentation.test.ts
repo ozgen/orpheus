@@ -32,7 +32,7 @@ test('Claude composer remains unavailable and cannot submit through keyboard or 
   }
 });
 
-test('an available Claude agent is selectable and submits, while native-only controls stay disabled', () => {
+test('an available Claude agent is selectable and submits, with file approvals enabled and compaction disabled', () => {
   const ui = mountPresentation();
   const previous = globalThis.document;
   globalThis.document = ui.doc as unknown as Document;
@@ -44,13 +44,12 @@ test('an available Claude agent is selectable and submits, while native-only con
       agents: [{ id: 'c', alias: 'claude', accountId: 'c', provider: 'claude' }],
     });
     assert.equal(ui.doc.getElementById('send').disabled, false);
-    // model/reasoning are real Claude CLI flags (--model/--effort); permissions and
-    // compact-context stay disabled — Claude has only one enforceable permission ceiling
-    // and no native compaction exposed.
-    for (const name of ['model', 'reasoning'])
+    for (const name of ['model', 'reasoning', 'permissions'])
       assert.equal(ui.doc.getElementById(name).disabled, false, name);
-    for (const name of ['permissions', 'compact-context'])
-      assert.equal(ui.doc.getElementById(name).disabled, true, name);
+    assert.equal(ui.doc.getElementById('compact-context').disabled, true);
+    assert.equal(ui.doc.getElementById('permission-label').textContent, 'File approvals');
+    ui.doc.getElementById('permissions').dispatch('click');
+    assert.equal(ui.messages.at(-1)?.type, 'configurePermissions');
     assert.match(ui.doc.getElementById('agent-status').textContent, /Available/);
     ui.doc.getElementById('prompt').value = 'Run this';
     ui.doc.getElementById('send').dispatch('click');
@@ -460,32 +459,33 @@ test('execution controls and per-task progress reflect the plan execution state'
   }
 });
 
-test('an interrupted task shows a distinct retry-and-resume action that names it', () => {
-  const ui = mountPresentation();
-  const previous = globalThis.document;
-  globalThis.document = ui.doc as unknown as Document;
-  try {
-    const plan = {
-      ...basePlan({ status: 'approved', revision: 2 }),
-      execution: {
-        status: 'paused' as const,
-        taskRuns: { t1: { status: 'interrupted' as const } },
-        startedAt: '2026-12-18T00:00:00Z',
-      },
-    };
-    ui.state(baseState([plan]));
-    const [row] = findPlanCards(ui.doc);
-    row.open = true;
-    const retry = buttonByText(row, 'Retry task "t1" and resume')!;
-    assert.ok(retry);
-    retry.dispatch('click');
-    assertMessage(ui.messages.at(-1), {
-      type: 'startPlanExecution',
-      sessionId: 'session-1',
-      planId: 'plan-1',
-      retryInterruptedTaskId: 't1',
-    });
-  } finally {
-    globalThis.document = previous;
-  }
-});
+for (const status of ['interrupted', 'cancelled'] as const)
+  test(`a ${status} task shows a named retry-and-resume action`, () => {
+    const ui = mountPresentation();
+    const previous = globalThis.document;
+    globalThis.document = ui.doc as unknown as Document;
+    try {
+      const plan = {
+        ...basePlan({ status: 'approved', revision: 2 }),
+        execution: {
+          status: status === 'cancelled' ? ('failed' as const) : ('paused' as const),
+          taskRuns: { t1: { status } },
+          startedAt: '2026-12-18T00:00:00Z',
+        },
+      };
+      ui.state(baseState([plan]));
+      const [row] = findPlanCards(ui.doc);
+      row.open = true;
+      const retry = buttonByText(row, 'Retry task "t1" and resume')!;
+      assert.ok(retry);
+      retry.dispatch('click');
+      assertMessage(ui.messages.at(-1), {
+        type: 'startPlanExecution',
+        sessionId: 'session-1',
+        planId: 'plan-1',
+        retryInterruptedTaskId: 't1',
+      });
+    } finally {
+      globalThis.document = previous;
+    }
+  });

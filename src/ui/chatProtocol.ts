@@ -1,3 +1,4 @@
+import type { SkillChoice, SkillSummary } from '../context/skills.ts';
 import type { DiscussionQuote } from '../context/discussion.ts';
 import type { PromptOptions } from '../providers/provider.contract.ts';
 import type { ResponsePart, ContextUsage } from '../providers/provider.contract.ts';
@@ -16,6 +17,8 @@ export interface AccountSummary {
 }
 
 export interface AgentSummary {
+  repositoryAccess?: string;
+  checkingAccount?: boolean;
   executionBlockedReason?: string;
   model?: string;
   reasoningEffort?: string;
@@ -31,6 +34,12 @@ export interface AgentSummary {
 }
 
 export interface ChatRenderState {
+  contextMode?: import('../context/conversation.ts').ContextMode;
+  contextMessages?: import('../context/conversation.ts').ContextMessage[];
+  recentCount?: number;
+  contextLimit?: number;
+  handover?: import('./takeovers.ts').HandoverDraft;
+  takeoverTasks?: string[];
   claudeAvailable?: boolean;
   antigravityAvailable?: boolean;
   accounts: AccountSummary[];
@@ -53,6 +62,7 @@ export interface ChatRenderState {
   activeAlias?: string;
   error?: string;
   warning?: string;
+  questions?: import('./questions.ts').QuestionCard[];
   pendingApprovals: PendingApproval[];
   plans?: CollaborationPlan[];
   // Fetched on demand when a pending plan card is opened.
@@ -61,6 +71,7 @@ export interface ChatRenderState {
   view: 'chat' | 'history';
   // Fetched on demand while viewing history.
   sessions?: SessionSummary[];
+  repositoryCount?: number;
   workspaceLabel?: string;
   workspaceFree?: boolean;
   // agentId -> attachments staged in the composer but not yet submitted (host-persisted).
@@ -69,6 +80,8 @@ export interface ChatRenderState {
 
 // Full snapshots establish a baseline. Each sequenced update replaces one running response.
 export type HostMessage =
+  | { type: 'skillList'; skills: SkillSummary[] }
+  | { type: 'skillPreview'; name: string; digest: string; instructions: string }
   | { type: 'state'; state: ChatRenderState; sequence?: number }
   | {
       type: 'responseUpdate';
@@ -84,6 +97,17 @@ export type HostMessage =
   | { type: 'attachmentRejected'; requestId?: string; name: string; reason: string };
 
 export type WebviewMessage =
+  | { type: 'configureFallback'; sessionId: string }
+  | { type: 'takeoverTask'; sessionId: string; taskId: string }
+  | { type: 'sendHandover'; sessionId: string; id: string; text?: string }
+  | import('./questions.ts').QuestionAction
+  | {
+      type: 'setContextMode';
+      sessionId: string;
+      mode: import('../context/conversation.ts').ContextMode;
+    }
+  | { type: 'listSkills' }
+  | { type: 'previewSkill'; choice: SkillChoice }
   | { type: 'ready' }
   | {
       type: 'openChangeDiff';
@@ -111,7 +135,10 @@ export type WebviewMessage =
       turnId?: string;
       requestId?: string;
       attachmentIds?: string[];
+      skills?: SkillChoice[];
+      skillAccountId?: string;
       discussion?: DiscussionQuote;
+      contextSelection?: import('../context/conversation.ts').ContextSelection;
     }
   | {
       type: 'queueAction';
@@ -146,6 +173,7 @@ export type WebviewMessage =
   | { type: 'backToChat' }
   | { type: 'renameSession'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
+  | { type: 'manageRepositories'; sessionId: string }
   | { type: 'selectWorkspace' }
   | { type: 'showContextUsageDetail'; agentAlias: string }
   | { type: 'previewPlan'; sessionId: string; planId: string; token: number }

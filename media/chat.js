@@ -13,6 +13,10 @@
   let currentState = { accounts: [], agents: [], history: [], pendingApprovals: [], view: 'chat' };
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
+  let selectedSkills = saved.skills || [];
+  let skillCatalog;
+  let loadingSkills = false;
+  let wantsSkills = false;
 
   // Mirrors src/ui/relativeTime.ts because the webview cannot import host modules.
   function providerAvailable(provider) {
@@ -42,15 +46,21 @@
   }
 
   function save() {
-    vscode.setState({ draft: promptEl.value, agent: agentSelect.value });
+    vscode.setState({
+      draft: promptEl.value,
+      agent: agentSelect.value,
+      skills: selectedSkills,
+      sessionId: currentState.sessionId,
+    });
   }
 
   function resizePrompt() {
     promptEl.style.height = 'auto';
-    promptEl.style.height = Math.min(240, Math.max(84, promptEl.scrollHeight || 84)) + 'px';
+    promptEl.style.height = Math.min(240, Math.max(44, promptEl.scrollHeight || 44)) + 'px';
   }
   resizePrompt();
   let pendingPrompt;
+  let submissionNumber = 0;
   let submitModeChosen = false;
   byId('submit-mode').addEventListener('change', () => {
     submitModeChosen = true;
@@ -81,12 +91,20 @@
         (!currentState.activeAgentId || currentState.activeAgentId === agent?.id))
     );
   }
+  // Only the Codex adapter can target a specific running turn for steering.
+  function supportsSteering(agent) {
+    return agent?.provider === 'codex';
+  }
   let executionControlsSignature;
   function renderExecutionControls() {
     const working = isWorking(agentSelect.value);
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const execution = executionFor(agentSelect.value);
-    const steeringSupported = !discussion && agent?.provider !== 'antigravity';
+    const steeringSupported =
+      !selectedSkills.length &&
+      !discussion &&
+      sharingMode() === 'independent' &&
+      supportsSteering(agent);
     const preferred = steeringSupported ? byId('submit-mode').value || 'queue' : 'queue';
     const signature = JSON.stringify([
       agent?.id,
@@ -147,6 +165,82 @@
     const label = currentState.accounts.find((account) => account.id === agent.accountId)?.label;
     return ['@' + agent.alias, provider, label].filter(Boolean).join(' · ');
   }
+  // Keep the native selector as the source of truth and fallback on older webviews.
+  const agentPicker = byId('agent-picker');
+  const agentMenu = byId('agent-menu');
+  const filter = byId('agent-filter');
+  const results = byId('agent-results');
+  const hasPopover = typeof agentMenu.showPopover === 'function';
+  if (hasPopover) {
+    agentPicker.hidden = false;
+    agentSelect.hidden = true;
+  }
+  function renderMatches() {
+    const query = filter.value.trim().toLowerCase();
+    results.replaceChildren();
+    for (const agent of currentState.agents) {
+      const label = agentLabel(agent);
+      if (!label.toLowerCase().includes(query)) continue;
+      const item = document.createElement('button');
+      item.className = 'quiet';
+      item.dataset.provider = agent.provider;
+      item.setAttribute('aria-pressed', String(agent.alias === agentSelect.value));
+      const name = document.createElement('strong');
+      name.textContent = '@' + agent.alias;
+      const info = document.createElement('span');
+      info.textContent =
+        label.slice(name.textContent.length + 3) +
+        ' · ' +
+        (!agentAvailable(agent)
+          ? 'Unavailable'
+          : isWorking(agent.alias)
+            ? 'Working'
+            : currentState.queuePaused?.[agent.id]
+              ? 'Paused'
+              : 'Available');
+      item.append(name, info);
+      item.addEventListener('click', () => {
+        if (
+          !currentState.agents.some(
+            (a) => a.id === agent.id && a.alias === agent.alias && a.accountId === agent.accountId,
+          )
+        )
+          return renderMatches();
+        agentSelect.value = agent.alias;
+        changeAgent();
+        agentMenu.hidePopover?.();
+        promptEl.focus?.();
+      });
+      results.appendChild(item);
+    }
+    if (!results.children.length) results.textContent = 'No matching agents';
+  }
+  agentMenu.addEventListener('toggle', (event) => {
+    if (event.newState !== 'open') return;
+    filter.value = '';
+    renderMatches();
+    filter.focus();
+  });
+  filter.addEventListener('input', renderMatches);
+  agentMenu.addEventListener('keydown', (event) => {
+    const items = [filter, ...results.children];
+    const index = items.indexOf(event.target);
+    if (event.key === 'Enter' && index === 0 && items.length > 1) {
+      event.preventDefault();
+      items[1].click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    }
+  });
+  byId('workspace-actions').addEventListener('click', () =>
+    byId('workspace-actions').hidePopover?.(),
+  );
+  let dismissedNotice;
+  byId('dismiss-notice').addEventListener('click', () => {
+    dismissedNotice = byId('error').textContent;
+    byId('error').hidden = true;
+  });
   let agentRosterSignature;
   function renderAgents() {
     if (document.activeElement === agentSelect) return;
@@ -192,12 +286,18 @@
   }
   function permissionLabel(agent) {
     if (agent && !agentAvailable(agent)) return 'Provider unavailable';
+    if (agent?.repositoryAccess)
+      return (
+        agent.repositoryAccess +
+        ' · No approval escalation · ' +
+        (agent.networkAccess ? 'Network enabled' : 'Network restricted')
+      );
     if (agent?.provider === 'antigravity')
       return (
         agent.executionBlockedReason || 'Conversation only · native tools and delegation disabled'
       );
     if (agent?.provider === 'claude')
-      return 'Native mode; no filesystem/network sandbox; each turn requires confirmation';
+      return 'Configure file approvals. Native Claude has no Orpheus filesystem or network sandbox';
     if (agent?.provider === 'copilot')
       return `${{ readOnly: 'Ask for approval', workspaceWrite: 'Assisted approvals', dangerFullAccess: 'Allow all tools' }[agent.permissionMode] || 'Ask for approval'} · Copilot tool policy; no OS sandbox guarantee`;
     if (currentState.workspaceFree) return 'Conversation only · Repository access disabled';
@@ -218,6 +318,38 @@
   let contextSignature;
   function renderSelection() {
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
+    const account = currentState.accounts.find((a) => a.id === agent?.accountId);
+    byId('status').textContent = agent?.checkingAccount
+      ? 'Checking…'
+      : agent && !agentAvailable(agent)
+        ? 'Unavailable'
+        : account?.connected
+          ? 'Connected'
+          : currentState.accounts.length
+            ? 'Ready to connect'
+            : 'Not signed in';
+    const messages = [
+      currentState.error,
+      currentState.warning,
+      agent?.executionBlockedReason,
+    ].filter(Boolean);
+    const notice = messages.join(' ');
+    if (notice !== dismissedNotice) dismissedNotice = undefined;
+    byId('error').textContent = notice;
+    byId('error').hidden = !notice || dismissedNotice === notice;
+    byId('status').dataset.state =
+      agent && !agentAvailable(agent) ? 'offline' : account?.connected ? 'connected' : 'idle';
+    agentPicker.textContent = agent ? '@' + agent.alias : 'Choose agent';
+    agentPicker.title = agent ? agentLabel(agent) : 'Choose agent';
+    agentPicker.setAttribute('aria-label', 'Choose agent · ' + agentPicker.title);
+    agentPicker.dataset.provider = agent?.provider || '';
+    agentPicker.disabled = !agent;
+    if (
+      hasPopover &&
+      agentMenu.matches(':popover-open') &&
+      !agentMenu.contains(document.activeElement)
+    )
+      renderMatches();
     const signature = JSON.stringify([
       currentState.sessionId,
       agent,
@@ -246,7 +378,7 @@
           : agent?.provider === 'antigravity'
             ? 'Conversation only'
             : agent?.provider === 'claude'
-              ? 'Native policy'
+              ? 'File approvals'
               : agent?.provider === 'copilot'
                 ? {
                     readOnly: 'Tool approvals',
@@ -273,10 +405,9 @@
           !agentAvailable(agent) ||
           // Antigravity has no listModels capability at all; Claude's model/reasoning are
           // real CLI flags (--model/--effort), just not account-verified — see
-          // ClaudeAdapter.listModels(). Permissions stay Codex/Copilot-only: Claude only
-          // has one enforceable ceiling (dangerFullAccess), so there is nothing to pick.
+          // ClaudeAdapter.listModels(). Claude exposes only file approval settings.
           (id !== 'permissions' && agent.provider === 'antigravity') ||
-          (id === 'permissions' && !['codex', 'copilot'].includes(agent.provider));
+          (id === 'permissions' && !['codex', 'copilot', 'claude'].includes(agent.provider));
       for (const id of ['model', 'reasoning'])
         byId(id).title = working
           ? 'Available after this turn finishes; changes apply to the next turn'
@@ -415,6 +546,239 @@
     if (full) line.title = full;
     return line;
   }
+  // Only inspect top-level rendered Markdown. Quotes, code and tool output are inert.
+  function replyQuestions(body) {
+    const questions = [];
+    for (const segment of body.children) {
+      if (segment.className !== 'markdown message-segment') continue;
+      let title;
+      for (const block of segment.children) {
+        const tag = block.tagName.toLowerCase();
+        if (title && (tag === 'ul' || tag === 'ol') && block.children.length >= 2) {
+          const items = Array.from(block.children);
+          const options = items.map((item) => item.textContent.trim());
+          if (
+            options.every(Boolean) &&
+            !items.some((item) => item.firstElementChild?.tagName.toLowerCase() === 'input')
+          )
+            questions.push({ title, options });
+        }
+        title = /^(p|h[1-6])$/.test(tag) ? block.textContent.trim() : '';
+        if (!/[?？]$/.test(title)) title = '';
+      }
+    }
+    return questions;
+  }
+
+  const replyPanel = document.createElement('section');
+  replyPanel.id = 'reply-choices';
+  replyPanel.className = 'approval question-card';
+  replyPanel.setAttribute('aria-label', 'Reply to questions');
+  replyPanel.hidden = true;
+  const composer = byId('composer');
+  composer.parentElement.insertBefore(replyPanel, composer);
+  let choiceState;
+  let liveChoiceRow;
+  function renderReplyChoices(row) {
+    const panel = replyPanel;
+    if (!row) {
+      choiceState = undefined;
+      panel.hidden = true;
+      panel.replaceChildren();
+      return;
+    }
+    const key = JSON.stringify([currentState.sessionId, row.node.dataset.key, row.sourceId]);
+    const previous = choiceState?.key === key ? choiceState : undefined;
+    if (previous?.dismissed) return;
+    const questions = replyQuestions(row.body);
+    const signature = JSON.stringify(questions);
+    if (previous?.signature === signature) return;
+    const answers = questions.map((question, i) =>
+      JSON.stringify(previous?.questions[i]) === JSON.stringify(question)
+        ? previous.answers[i]
+        : '',
+    );
+    const unanswered = answers.findIndex((a) => !a);
+    let page = Math.min(
+      Math.max(0, previous?.page || 0),
+      unanswered < 0 ? questions.length - 1 : unanswered,
+    );
+    choiceState = { key, signature, questions, answers, page };
+    panel.hidden = true;
+    panel.replaceChildren();
+    if (!questions.length) return;
+    function show() {
+      choiceState.page = page;
+      const question = questions[page];
+      panel.replaceChildren();
+      const body = document.createElement('div');
+      body.className = 'choice-body';
+      const header = document.createElement('div');
+      header.className = 'choice-header';
+      const progress = document.createElement('strong');
+      progress.textContent =
+        '@' + row.sourceAlias + ' · Question ' + (page + 1) + ' of ' + questions.length;
+      progress.setAttribute('aria-live', 'polite');
+      header.appendChild(progress);
+      function button(parent, label, action) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'quiet';
+        control.textContent = label;
+        control.addEventListener('click', action);
+        parent.appendChild(control);
+        return control;
+      }
+      button(header, 'Dismiss', () => {
+        choiceState.dismissed = true;
+        panel.hidden = true;
+      });
+      const title = document.createElement('strong');
+      title.textContent = question.title;
+      body.appendChild(title);
+      panel.append(header, body);
+      const input = document.createElement('input');
+      input.placeholder = 'Write your own answer';
+      input.setAttribute('aria-label', input.placeholder);
+      const controls = document.createElement('div');
+      controls.className = 'choice-controls';
+      button(controls, 'Back', () => {
+        page--;
+        show();
+      }).disabled = page === 0;
+      const last = page === questions.length - 1;
+      const next = button(controls, last ? 'Review answers' : 'Next', () => {
+        if (!last) {
+          page++;
+          show();
+          return;
+        }
+        if (pendingPrompt || discussion || selectedAgentId() !== row.sourceId) {
+          hint.textContent =
+            'Return to @' + row.sourceAlias + ' in the composer to review your answers.';
+          return;
+        }
+        const reply = answers.map((answer, i) => questions[i].title + '\n' + answer).join('\n\n');
+        promptEl.value = promptEl.value ? promptEl.value + '\n\n' + reply : reply;
+        resizePrompt();
+        renderContext();
+        save();
+        choiceState.dismissed = true;
+        panel.hidden = true;
+        promptEl.focus?.();
+      });
+      next.className = '';
+      const hint = document.createElement('div');
+      hint.className = 'execution-context';
+      hint.setAttribute('role', 'status');
+      const buttons = question.options.map((option, i) => {
+        const control = button(body, option, () => {
+          input.value = '';
+          select(option);
+        });
+        control.className = 'quiet approval-option';
+        control.dataset.number = String(i + 1);
+        return control;
+      });
+      function select(value) {
+        answers[page] = value;
+        next.disabled = !value;
+        buttons.forEach((control, i) =>
+          control.setAttribute('aria-pressed', String(question.options[i] === value)),
+        );
+      }
+      if (!question.options.includes(answers[page])) input.value = answers[page];
+      input.addEventListener('input', () => select(input.value.trim()));
+      select(answers[page]);
+      const actions = document.createElement('div');
+      actions.className = 'choice-actions';
+      actions.append(input, hint, controls);
+      panel.appendChild(actions);
+    }
+    show();
+    panel.hidden = false;
+  }
+
+  const jumpRequest = byId('jump-request');
+  let requests = [];
+  let lastRequest;
+  jumpRequest.addEventListener('click', () => {
+    if (!requests.length) return;
+    lastRequest = requests[(requests.indexOf(lastRequest) + 1) % requests.length];
+    lastRequest.tabIndex = -1;
+    lastRequest.scrollIntoView?.({ block: 'start' });
+    lastRequest.focus?.({ preventScroll: true });
+  });
+  const questions = new Map();
+  function renderQuestion(entry) {
+    const signature = JSON.stringify(entry);
+    const cached = questions.get(entry.id);
+    if (cached?.signature === signature) return cached.card;
+    const card = document.createElement('section');
+    card.className = 'approval question-card';
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', 'Question from @' + entry.alias);
+    const line = (text, cls = '') => {
+      const node = document.createElement('div');
+      node.className = cls;
+      node.textContent = text;
+      card.appendChild(node);
+    };
+    const controls = [];
+    const button = (label, action, index) => {
+      const control = document.createElement('button');
+      control.className = 'approval-option quiet';
+      control.textContent = label;
+      control.disabled = !!entry.working;
+      controls.push(control);
+      control.addEventListener('click', () => {
+        questions.delete(entry.id);
+        for (const other of controls) other.disabled = true;
+        vscode.postMessage({ type: 'questionAction', id: entry.id, action, index });
+      });
+      card.appendChild(control);
+    };
+    const q = entry.question;
+    line(
+      '@' +
+        entry.alias +
+        ' · ' +
+        (q.header || 'Question') +
+        ' · ' +
+        (entry.index + 1) +
+        ' of ' +
+        entry.count,
+      'approval-title',
+    );
+    if (!entry.blocking) line('The agent may continue while you decide.', 'execution-context');
+    line(q.question);
+    for (const [index, option] of (q.options || []).entries())
+      button(
+        index + 1 + '. ' + option.label + (option.description ? '\n' + option.description : ''),
+        'option',
+        index,
+      );
+    for (const review of entry.reviews) {
+      line('@' + review.alias + ' · Advice', 'approval-title');
+      line(review.text, 'question-review');
+      if (review.recommendation !== undefined)
+        button(
+          'Accept recommendation · ' + q.options[review.recommendation].label,
+          'option',
+          review.recommendation,
+        );
+    }
+    if (entry.error) line(entry.error, 'question-error');
+    if (entry.working) line('Waiting for input or advice…', 'execution-context');
+    button('Write my own answer', 'custom');
+    if (!q.isSecret) {
+      button(entry.reviews.length ? 'Discuss further' : 'Ask another agent', 'consult');
+      button('Discuss with multiple agents', 'discuss');
+    }
+    button('Skip question', 'skip');
+    questions.set(entry.id, { signature, card });
+    return card;
+  }
   function renderApproval(approval) {
     const cached = approvalCache.get(approval.requestId);
     if (cached) return cached;
@@ -454,7 +818,12 @@
       itemId: approval.itemId,
     };
     if (Object.values(context).some((value) => value !== undefined)) {
-      const more = details(`approval-context:${approval.requestId}`, 'Context');
+      const claude = approval.method === 'claude/can_use_tool';
+      const more = details(
+        `approval-context:${approval.requestId}`,
+        claude ? 'Tool input' : 'Context',
+      );
+      if (claude) more.open = true;
       const pre = document.createElement('pre');
       pre.textContent = JSON.stringify(context, null, 2);
       more.appendChild(pre);
@@ -794,25 +1163,25 @@
           actions.appendChild(stop);
         }
         if (!execStatus || execStatus === 'paused' || execStatus === 'failed') {
-          const interrupted = Object.entries(plan.execution?.taskRuns ?? {}).find(
-            ([, run]) => run.status === 'interrupted',
+          const retryStep = Object.entries(plan.execution?.taskRuns ?? {}).find(
+            ([, run]) => run.status === 'interrupted' || run.status === 'cancelled',
           );
           const start = document.createElement('button');
           start.className = 'approval-option';
-          start.textContent = interrupted
-            ? `Retry task "${interrupted[0]}" and resume`
+          start.textContent = retryStep
+            ? `Retry task "${retryStep[0]}" and resume`
             : execStatus
               ? 'Resume execution'
               : 'Start execution';
           start.addEventListener('click', () => {
             start.disabled = true;
             vscode.postMessage(
-              interrupted
+              retryStep
                 ? {
                     type: 'startPlanExecution',
                     sessionId,
                     planId: plan.id,
-                    retryInterruptedTaskId: interrupted[0],
+                    retryInterruptedTaskId: retryStep[0],
                   }
                 : { type: 'startPlanExecution', sessionId, planId: plan.id },
             );
@@ -1041,14 +1410,109 @@
     return row;
   }
   let discussion;
+  const contextMode = byId('context-mode');
+  const contextPreview = byId('context-preview');
+  let contextScope;
+  let previewSignature;
+  const picked = new Set();
+  function sharingMode() {
+    return discussion ? 'independent' : currentState.contextMode || 'independent';
+  }
+  function contextRecipient() {
+    const alias = promptEl.value.trim().match(/^@([^\s]+)\s/)?.[1] || agentSelect.value;
+    return currentState.agents.find((a) => a.alias === alias);
+  }
+  function contextItems() {
+    const items = currentState.contextMessages || [];
+    return sharingMode() === 'shared' ? items.slice(-currentState.recentCount) : items;
+  }
+  function includedMessages() {
+    return contextItems().filter((m) => sharingMode() === 'shared' || picked.has(m.id));
+  }
+  function updateContextLabel() {
+    const items = includedMessages();
+    const agent = contextRecipient();
+    const count = items.reduce((sum, m) => sum + m.text.length, 0);
+    const target = agent ? agentLabel(agent) : 'Choose agent';
+    byId('context-summary').textContent =
+      (items.length
+        ? items.length + ' message' + (items.length === 1 ? '' : 's')
+        : sharingMode() === 'selected' && contextItems().length
+          ? 'Select messages'
+          : 'No messages') +
+      ' → ' +
+      target;
+    byId('context-info').textContent =
+      count > currentState.contextLimit
+        ? 'Over 24,000 characters. Select fewer messages.'
+        : (sharingMode() === 'shared'
+            ? 'Last ' + currentState.recentCount + ' eligible messages. '
+            : 'Choose messages for this send. ') +
+          (sharingMode() === 'shared'
+            ? 'These messages go to this account.'
+            : 'Only checked messages go to this account.');
+  }
+  function renderContext() {
+    const mode = sharingMode();
+    contextMode.value = currentState.contextMode || 'independent';
+    contextMode.disabled = !!discussion || !!pendingPrompt;
+    contextPreview.hidden = mode === 'independent';
+    byId('context-explicit').hidden = !discussion;
+    const agent = contextRecipient();
+    const scope = JSON.stringify([currentState.sessionId, mode, agent?.id, agent?.accountId]);
+    if (contextScope !== scope) {
+      picked.clear();
+      contextScope = scope;
+      contextPreview.open = mode === 'selected' && contextItems().length > 0;
+      previewSignature = undefined;
+    }
+    if (mode === 'independent') return;
+    const items = contextItems();
+    const signature = JSON.stringify(items.map((m) => m.id));
+    if (signature !== previewSignature) {
+      previewSignature = signature;
+      const list = byId('context-list');
+      list.replaceChildren();
+      for (const m of items) {
+        const line = document.createElement(mode === 'selected' ? 'label' : 'div');
+        if (mode === 'selected') {
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = picked.has(m.id);
+          box.addEventListener('change', () => {
+            if (box.checked) picked.add(m.id);
+            else picked.delete(m.id);
+            updateContextLabel();
+          });
+          line.appendChild(box);
+        }
+        const author = document.createElement('strong');
+        author.textContent = m.author;
+        const text = document.createElement('span');
+        text.textContent = m.text;
+        line.append(author, text);
+        list.appendChild(line);
+      }
+    }
+    updateContextLabel();
+  }
+  contextMode.addEventListener('change', () => {
+    const mode = contextMode.value;
+    contextMode.value = currentState.contextMode || 'independent';
+    vscode.postMessage({ type: 'setContextMode', sessionId: currentState.sessionId, mode });
+  });
+
   function clearDiscussion() {
     discussion = undefined;
+    renderContext();
     byId('discussion').hidden = true;
+    byId('discussion-preview').open = false;
     byId('discussion-quote').value = '';
-    promptEl.placeholder = 'Ask your agent anything…';
+    promptEl.placeholder = 'Ask anything, @ for agents, $ for skills';
     renderExecutionControls();
   }
   function showDiscussion() {
+    renderContext();
     if (!discussion) return;
     if (discussion.sessionId !== currentState.sessionId) {
       clearDiscussion();
@@ -1060,26 +1524,40 @@
     byId('discussion').hidden = false;
     byId('discussion-route').textContent =
       '@' + discussion.sourceAlias + ' → ' + (target ? agentLabel(target) : 'Select a recipient');
+    if (discussion.returning) {
+      byId('discussion-note').textContent =
+        'Review the text before sending. The original agent will be asked for a revised recommendation using its existing permissions.';
+      promptEl.placeholder = 'Optional guidance for the final recommendation';
+      return;
+    }
     byId('discussion-note').textContent =
       'Send shares this quote and your message. The recipient keeps its existing permissions.';
     promptEl.placeholder = 'What should they verify or challenge?';
   }
   byId('remove-quote').addEventListener('click', clearDiscussion);
-  function discussReply(row) {
+  function discussReply(row, returning = false) {
     if (pendingPrompt || !row.markdown) return;
     const candidates = currentState.agents.filter(
       (a) => a.id !== row.sourceId && agentAvailable(a),
     );
-    const recipient = candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
+    const recipient = returning
+      ? candidates.find(
+          (a) => a.id === row.reviewFor?.agentId && a.accountId === row.reviewFor.accountId,
+        )
+      : candidates.find((a) => a.alias === agentSelect.value) || candidates[0];
     if (!recipient) return;
     discussion = {
       sessionId: currentState.sessionId,
+      returning,
       sourceId: row.sourceId,
       sourceAlias: row.sourceAlias,
+      sourceTaskId: row.sourceTaskId,
+      sourceTimestamp: row.sourceTimestamp,
       targetId: recipient.id,
       accountId: recipient.accountId,
     };
-    byId('discussion-quote').value = row.markdown;
+    byId('discussion-quote').value = row.quote;
+    byId('discussion-preview').open = returning;
     agentSelect.value = recipient.alias;
     save();
     notifyComposerSelection();
@@ -1102,18 +1580,48 @@
       ask.textContent = 'Ask another agent';
       ask.addEventListener('click', () => discussReply(row));
       row.ask = ask;
-      actions.append(copy, ask);
+      const revise = document.createElement('button');
+      revise.className = 'quiet return-review';
+      revise.hidden = true;
+      revise.addEventListener('click', () => discussReply(row, true));
+      row.revise = revise;
+      actions.append(copy, ask, revise);
       row.node.appendChild(actions);
       row.actions = actions;
     }
     if (source) {
+      const final = source.responseParts?.filter(
+        (part) => part.type === 'text' && part.finalAnswer,
+      );
+      row.quote = final?.length === 1 ? final[0].text : markdown;
+      row.reviewFor = source.reviewFor;
+      const recipient = currentState.agents.find(
+        (a) => a.id === source.reviewFor?.agentId && a.accountId === source.reviewFor.accountId,
+      );
+      const reviewer = currentState.agents.find((a) => a.id === source.agentId);
+      if (recipient && source.reviewFor?.threadRef)
+        row.label.textContent =
+          '@' +
+          (source.agentAlias || reviewer?.alias || 'Agent') +
+          ' · Reviewing @' +
+          recipient.alias;
+      row.revise.hidden =
+        source.status !== 'completed' ||
+        !row.quote?.trim() ||
+        !source.reviewFor?.threadRef ||
+        !agentAvailable(recipient) ||
+        source.recipientAccountId !== reviewer?.accountId;
+      if (!row.revise.hidden)
+        row.revise.textContent = 'Return to @' + recipient.alias + ' for a decision';
       row.sourceId = source.agentId;
+      row.sourceTaskId = source.id || source.taskId;
+      row.sourceTimestamp = source.finishedAt || source.timestamp;
       row.sourceAlias =
         source.agentAlias ||
         currentState.agents.find((a) => a.id === source.agentId)?.alias ||
         'agent';
       row.ask.hidden =
-        !markdown?.trim() ||
+        !row.quote?.trim() ||
         (source.status && source.status !== 'completed') ||
         !currentState.agents.some((a) => a.id !== source.agentId && agentAvailable(a));
     }
@@ -1170,6 +1678,7 @@
     if (task?.status === 'running') {
       liveRows.set(task.id, () => {
         renderResponse(row, task.responseParts || [], task, approvals, new Set(), delegations);
+        if (row === liveChoiceRow) renderReplyChoices(row);
         if (task.delegatedBy) renderResponseActions(row, task.partialResult);
       });
       const progressKey = JSON.stringify([
@@ -1223,7 +1732,34 @@
           taskId: task.id,
         });
       });
-      children.push(retry);
+      if (task.failureReason)
+        children.push(
+          contextLine(
+            'Stopped',
+            task.failureReason === 'quota' ? 'Provider limit reached' : 'Provider unavailable',
+          ),
+        );
+      const link = currentState.tasks?.find((t) => t.takeover?.sourceId === task.id);
+      if (link) {
+        const label = document.createElement('span');
+        label.textContent = 'Continued by @' + link.agentAlias;
+        children.push(label);
+      } else {
+        children.push(retry);
+        if (currentState.takeoverTasks?.includes(task.id)) {
+          const take = document.createElement('button');
+          take.className = 'quiet';
+          take.textContent = 'Continue with another agent';
+          take.addEventListener('click', () =>
+            vscode.postMessage({
+              type: 'takeoverTask',
+              sessionId: currentState.sessionId,
+              taskId: task.id,
+            }),
+          );
+          children.push(take);
+        }
+      }
     }
     reconcile(row.body, children);
   }
@@ -1287,25 +1823,37 @@
   const liveRows = new Map();
   let framePending = false;
   const changedTasks = new Set();
+  const latest = byId('jump-latest');
+  const atLatest = () => historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight <= 4;
+  function showLatest() {
+    latest.hidden = historyEl.hidden || atLatest();
+  }
+  function followLatest(follow) {
+    if (follow) historyEl.scrollTop = historyEl.scrollHeight;
+    showLatest();
+  }
+  latest.addEventListener('click', () => followLatest(true));
+  historyEl.addEventListener('scroll', showLatest);
+  if (typeof ResizeObserver !== 'undefined')
+    new ResizeObserver(() => followLatest(latest.hidden)).observe(historyEl);
   function paintUpdates() {
     framePending = false;
-    const nearBottom = historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
-    const top = historyEl.scrollTop;
+    const nearBottom = atLatest();
     for (const id of changedTasks) liveRows.get(id)?.();
     changedTasks.clear();
-    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : top;
+    followLatest(nearBottom);
   }
   function renderConversation() {
     liveRows.clear();
     changedTasks.clear();
     const changing = renderedSession !== currentState.sessionId;
-    const nearBottom =
-      changing || historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
-    const scrollTop = historyEl.scrollTop;
+    const nearBottom = changing || atLatest();
     if (changing) {
       rowCache.clear();
       partCache.clear();
       approvalCache.clear();
+      questions.clear();
+      lastRequest = undefined;
       expanded.clear();
       activityGroups.clear();
       renderedSession = currentState.sessionId;
@@ -1336,9 +1884,11 @@
       (index.children.get(taskId) || []).map((task) =>
         renderDelegation(task, index, pending, used),
       );
+    liveChoiceRow = undefined;
+    let choiceRow;
     for (const [position, entry] of currentState.history.entries()) {
       const task = index.byId.get(entry.taskId);
-      if (task?.delegatedBy) {
+      if (task?.delegatedBy && !task.takeover) {
         if (!index.byId.has(task.parentTaskId) && !standaloneDelegations.has(task.id)) {
           rows.push(renderDelegation(task, index, pending, used));
           standaloneDelegations.add(task.id);
@@ -1354,13 +1904,22 @@
         key,
         entry.role,
         entry.role === 'user'
-          ? entry.steered || entry.queuedTaskId
-            ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
-            : 'You'
+          ? task?.takeover
+            ? 'Takeover · @' + task.takeover.from + ' → @' + task.agentAlias
+            : entry.steered || entry.queuedTaskId
+              ? `You · Steered @${agent?.alias || entry.agentAlias || 'Agent'}`
+              : task?.skills?.length
+                ? `You · Attached to @${entry.agentAlias || task.agentAlias || agent?.alias || 'Agent'} · ` +
+                  task.skills.map((skill) => '$' + skill.name).join(', ')
+                : 'You'
           : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
+      row.node.dataset.provider = agent?.provider || '';
       row.node.dataset.key = key;
       row.taskId = entry.taskId;
+      if (entry.role === 'user' && task?.conversation && !entry.steered)
+        row.label.textContent +=
+          task.conversation.mode === 'shared' ? ' · Shared conversation' : ' · Selected context';
       if (entry.role === 'user') {
         if (row.content !== entry.content) {
           row.body.textContent = entry.content;
@@ -1376,13 +1935,24 @@
           childDelegations(entry.taskId),
         );
         renderResponseActions(row, entry.content, task || entry);
+        if (
+          position === currentState.history.length - 1 &&
+          entry.role === 'assistant' &&
+          (!task || task.status === 'completed') &&
+          !currentState.busy &&
+          !currentState.questions?.length &&
+          !pending.length
+        )
+          choiceRow = row;
       }
       rows.push(row.node);
     }
     for (const task of tasks.filter(
       (entry) =>
-        !entry.delegatedBy &&
-        (entry.status === 'running' || index.children.has(entry.id)) &&
+        (!entry.delegatedBy || entry.takeover) &&
+        (entry.status === 'running' ||
+          index.children.has(entry.id) ||
+          currentState.takeoverTasks?.includes(entry.id)) &&
         !index.replies.has(entry.id),
     )) {
       const agent = index.agents.get(task.agentId);
@@ -1391,7 +1961,18 @@
         'assistant',
         `@${agent?.alias || task.agentAlias || 'Agent'}`,
       );
+      row.node.dataset.provider = agent?.provider || '';
       row.node.dataset.key = `reply:${task.id}`;
+      if (
+        task.status === 'running' &&
+        !pending.length &&
+        !currentState.questions?.length &&
+        currentState.history.at(-1)?.taskId === task.id
+      ) {
+        row.sourceId = task.agentId;
+        row.sourceAlias = agent?.alias || task.agentAlias;
+        liveChoiceRow = row;
+      }
       renderResponse(
         row,
         task.responseParts || [],
@@ -1408,6 +1989,7 @@
     for (const task of tasks)
       if (
         task.delegatedBy &&
+        !task.takeover &&
         !index.byId.has(task.parentTaskId) &&
         !standaloneDelegations.has(task.id)
       )
@@ -1425,12 +2007,29 @@
       );
       rows.push(row.node);
     }
+    const questionCards = (currentState.questions || []).map(renderQuestion);
+    rows.push(...questionCards);
+    for (const [id, entry] of questions)
+      if (!questionCards.includes(entry.card)) questions.delete(id);
     for (const approval of pending)
       if (!used.has(approval.requestId)) rows.push(renderApproval(approval));
+    renderReplyChoices(liveChoiceRow || choiceRow);
     reconcile(historyEl, rows);
+    requests = [
+      ...questionCards,
+      ...pending.map((a) => approvalCache.get(a.requestId)).filter(Boolean),
+    ];
+    if (!requests.includes(lastRequest)) lastRequest = undefined;
+    jumpRequest.hidden = !requests.length;
+    jumpRequest.textContent =
+      requests.length > 1
+        ? 'Next request · ' + requests.length + ' pending'
+        : questionCards.length
+          ? 'Go to question'
+          : 'Go to approval';
     for (const id of approvalCache.keys())
       if (!pending.some((entry) => entry.requestId === id)) approvalCache.delete(id);
-    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : scrollTop;
+    followLatest(nearBottom);
   }
   setInterval(() => {
     for (const node of document.querySelectorAll('[data-elapsed-start]'))
@@ -1493,7 +2092,15 @@
   byId('history-back').addEventListener('click', () => vscode.postMessage({ type: 'backToChat' }));
   historySearchEl.addEventListener('input', renderHistoryList);
 
+  let draftId;
   function render() {
+    const draft = currentState.handover;
+    byId('handover').hidden = !draft || currentState.view === 'history';
+    if (draft?.id !== draftId) {
+      draftId = draft?.id;
+      byId('handover-text').value = draft?.text || '';
+      byId('handover-title').textContent = draft ? 'Continue with ' + draft.recipient : '';
+    }
     const inHistoryView = currentState.view === 'history';
     historyListEl.hidden = !inHistoryView;
     if (inHistoryView) renderHistoryList();
@@ -1510,6 +2117,7 @@
     )
       byId('submit-mode').value = currentState.defaultSubmitMode || 'queue';
     const hasConversation =
+      (currentState.questions || []).length > 0 ||
       currentState.history.length > 0 ||
       currentState.busy ||
       (currentState.pendingApprovals || []).length > 0;
@@ -1522,20 +2130,15 @@
     byId('composer').parentElement.hidden = inHistoryView;
     byId('sign-in').hidden = currentState.accounts.length > 0;
     byId('configure-agent').hidden = currentState.accounts.length === 0;
-    byId('error').textContent = [currentState.error, currentState.warning]
-      .filter(Boolean)
-      .join(' ');
-    byId('error').hidden = !currentState.error && !currentState.warning;
-    byId('status').textContent = currentState.accounts.some((a) => a.connected)
-      ? 'Connected'
-      : currentState.accounts.length
-        ? 'Ready to connect'
-        : 'Not signed in';
     renderExecutionControls();
     renderAttachments();
     agentSelect.disabled = !currentState.agents.length;
-    byId('workspace-label').textContent = currentState.workspaceLabel || '';
-    byId('change-workspace').disabled = Boolean(currentState.busy);
+    byId('workspace-label').textContent = currentState.workspaceLabel || 'Choose workspace';
+    byId('repositories').textContent = currentState.repositoryCount
+      ? 'Repos (' + currentState.repositoryCount + ')'
+      : 'Repos';
+    byId('repositories').disabled = Boolean(currentState.busy);
+    byId('change-workspace').disabled = Boolean(currentState.busy || currentState.repositoryCount);
   }
   function selectedAgentId() {
     return currentState.agents.find((a) => a.alias === agentSelect.value)?.id;
@@ -1643,7 +2246,9 @@
   });
 
   function submitComposer(mode) {
-    const text = promptEl.value.trim();
+    const text =
+      promptEl.value.trim() ||
+      (discussion?.returning ? 'Please give me your revised recommendation.' : '');
     if (!text || !agentSelect.value || pendingPrompt) return;
     const intendedAlias = discussion
       ? agentSelect.value
@@ -1667,9 +2272,26 @@
       }
       mode = 'queue';
     }
-    if (mode === 'steer' && intendedAgent.provider === 'antigravity') {
+    const share = sharingMode() !== 'independent' && text !== '/compact';
+    if (share) {
+      renderContext();
+      const items = includedMessages();
+      if (
+        (sharingMode() === 'selected' && contextItems().length && !items.length) ||
+        items.reduce((n, m) => n + m.text.length, 0) > currentState.contextLimit
+      ) {
+        contextPreview.open = true;
+        byId('error').textContent = items.length
+          ? 'Select fewer messages to stay within 24,000 characters.'
+          : 'Select a message or switch to Independent.';
+        byId('error').hidden = false;
+        return;
+      }
+    }
+    if (selectedSkills.length || share) mode = 'queue';
+    if (mode === 'steer' && !supportsSteering(intendedAgent)) {
       byId('error').textContent =
-        'Gemini (Antigravity) steering is not verified. Queue a follow-up instead.';
+        agentLabel(intendedAgent) + ' steering is not verified. Queue a follow-up instead.';
       byId('error').hidden = false;
       return;
     }
@@ -1692,26 +2314,45 @@
       vscode.postMessage({ type: 'submitPrompt', agentAlias: agentSelect.value, text });
       return;
     }
-    const requestId = 'prompt-' + Date.now();
+    const requestId = 'prompt-' + Date.now() + '-' + ++submissionNumber;
     pendingPrompt = {
       requestId,
       text: promptEl.value,
+      skills: JSON.stringify(selectedSkills),
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
       discussion,
+      contextScope,
+      contextIds: JSON.stringify([...picked]),
+      quote: discussion ? byId('discussion-quote').value : undefined,
     };
     vscode.postMessage({
       type: 'submitPrompt',
       requestId,
       sessionId: currentState.sessionId,
       agentId: intendedAgent.id,
+      ...(share
+        ? {
+            contextSelection: {
+              mode: sharingMode(),
+              accountId: intendedAgent.accountId,
+              ids: includedMessages().map((m) => m.id),
+            },
+          }
+        : {}),
+      ...(selectedSkills.length
+        ? { skills: selectedSkills, skillAccountId: intendedAgent.accountId }
+        : {}),
       ...(discussion
         ? {
             discussion: {
+              returning: discussion.returning,
               sourceId: discussion.sourceId,
               sourceAlias: discussion.sourceAlias,
+              sourceTaskId: discussion.sourceTaskId,
+              sourceTimestamp: discussion.sourceTimestamp,
               accountId: discussion.accountId,
-              quote: byId('discussion-quote').value,
+              quote: pendingPrompt.quote,
             },
           }
         : {}),
@@ -1732,14 +2373,30 @@
   window.addEventListener('resize', resizePrompt);
 
   promptEl.addEventListener('input', () => {
+    renderContext();
     resizePrompt();
+    const remaining = selectedSkills.filter((skill) =>
+      promptEl.value.split(/\s+/).includes('$' + skill.name),
+    );
+    if (remaining.length !== selectedSkills.length) {
+      selectedSkills = remaining;
+      renderSkills();
+      renderExecutionControls();
+    }
     save();
     updateMentions();
   });
-  agentSelect.addEventListener('change', () => {
+  agentSelect.addEventListener('change', changeAgent);
+  function changeAgent() {
+    renderContext();
     if (discussion) {
       const target = currentState.agents.find((a) => a.alias === agentSelect.value);
-      discussion = { ...discussion, targetId: target?.id, accountId: target?.accountId };
+      discussion = {
+        ...discussion,
+        returning: false,
+        targetId: target?.id,
+        accountId: target?.accountId,
+      };
       showDiscussion();
     }
     renderAttachments();
@@ -1748,7 +2405,7 @@
     renderSelection();
     renderExecutionControls();
     renderQueue();
-  });
+  }
 
   let queueExpanded = false;
   byId('queue-toggle').addEventListener('click', () => {
@@ -1798,10 +2455,23 @@
       sessionId,
       agent?.id,
       paused,
+      agent?.provider,
+      agentAvailable(agent),
       isWorking(agent?.alias),
       executionFor(agent?.alias),
+      currentState.takeoverTasks,
       [...queueEditors.keys()],
-      tasks.map((t) => [t.id, t.description, t.status, t.queueOrder, t.steering, t.error]),
+      tasks.map((t) => [
+        t.id,
+        t.description,
+        t.status,
+        t.queueOrder,
+        t.steering,
+        t.error,
+        !!t.attachments?.length,
+        !!t.skills?.length,
+        !!(t.reviewFor || t.returnThreadRef || t.conversation),
+      ]),
     ]);
     if (signature === queueSignature) return;
     queueSignature = signature;
@@ -1858,6 +2528,11 @@
           : task.status === 'queued'
             ? ''
             : task.status + ' · ') +
+        (task.conversation
+          ? task.conversation.mode === 'shared'
+            ? 'Shared conversation · '
+            : 'Selected context · '
+          : '') +
         task.description;
       preview.title = task.error ? task.description + '\n' + task.error : task.description;
       row.appendChild(preview);
@@ -1867,6 +2542,7 @@
           Edit: 'rename',
           Remove: 'delete',
           Retry: 'retry',
+          'Continue with another agent': 'resume',
           'Steer now': 'steer',
           'Run now': 'resume',
           'Move to front': 'up',
@@ -2002,8 +2678,21 @@
           }),
         );
         if (task.attachments?.length) steer.title = 'Attachments require a queued turn';
-        steer.disabled = !!task.attachments?.length || !execution?.canSteer || !taskId || !turnId;
-        steer.hidden = !isWorking(agent.alias) || agent.provider === 'antigravity';
+        if (task.skills?.length) steer.title = 'Skills require a separate turn';
+        const separateTurn = !!(task.reviewFor || task.returnThreadRef || task.conversation);
+        if (separateTurn)
+          steer.title = task.conversation
+            ? 'Shared context requires a separate turn'
+            : 'Discussion requires a separate turn';
+        steer.disabled =
+          separateTurn ||
+          !!task.skills?.length ||
+          !!task.attachments?.length ||
+          !agentAvailable(agent) ||
+          !execution?.canSteer ||
+          !taskId ||
+          !turnId;
+        steer.hidden = !isWorking(agent.alias) || !supportsSteering(agent);
         steer.classList.add('queue-steer');
         const steerLabel = document.createElement('span');
         steerLabel.textContent = 'Steer now';
@@ -2086,16 +2775,68 @@
           });
           move.disabled = index + step < 0 || index + step >= pending.length;
         }
-      } else if (['failed', 'interrupted', 'cancelled', 'timedOut'].includes(task.status))
+      } else if (
+        ['failed', 'interrupted', 'cancelled', 'timedOut'].includes(task.status) &&
+        !currentState.tasks.some((t) => t.takeover?.sourceId === task.id)
+      ) {
         button('Retry', () =>
           vscode.postMessage({ type: 'retryTask', sessionId, taskId: task.id }),
         );
+        if (currentState.takeoverTasks?.includes(task.id))
+          button('Continue with another agent', () =>
+            vscode.postMessage({ type: 'takeoverTask', sessionId, taskId: task.id }),
+          );
+      }
       if (!['dispatching', 'running'].includes(task.status))
         button('Remove', () => action('remove', [task.id]));
       if (menuBody) row.appendChild(menuBody.parentElement);
       children.push(row);
     }
     reconcile(byId('queue-items'), children);
+  }
+
+  function renderSkills() {
+    const list = byId('selected-skills');
+    list.hidden = !selectedSkills.length;
+    list.replaceChildren();
+    for (const skill of selectedSkills) {
+      const row = document.createElement('div');
+      const details = document.createElement('details');
+      const label = document.createElement('summary');
+      label.textContent = '$' + skill.name + ' · Review instructions';
+      const preview = document.createElement('pre');
+      preview.dataset.digest = skill.digest;
+      preview.textContent = 'Loading…';
+      details.addEventListener('toggle', () => {
+        if (details.open) vscode.postMessage({ type: 'previewSkill', choice: skill });
+      });
+      details.append(label, preview);
+      const remove = document.createElement('button');
+      remove.className = 'quiet';
+      remove.textContent = '×';
+      remove.title = 'Remove $' + skill.name;
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', () => {
+        selectedSkills = selectedSkills.filter((s) => s.name !== skill.name);
+        promptEl.value = promptEl.value
+          .replace(new RegExp('(^|\\s)\\$' + skill.name + '(?=\\s|$)', 'g'), '$1')
+          .trimStart();
+        hideMentions();
+        renderContext();
+        renderSkills();
+        renderExecutionControls();
+        resizePrompt();
+        save();
+        promptEl.focus?.();
+      });
+      row.append(details, remove);
+      list.appendChild(row);
+    }
+    if (selectedSkills.length) {
+      const note = document.createElement('small');
+      note.textContent = 'Send shares these instructions with the recipient in a separate turn.';
+      list.appendChild(note);
+    }
   }
 
   let mentionStart = -1;
@@ -2105,19 +2846,31 @@
   function currentMentionQuery() {
     const caret = promptEl.selectionStart;
     const before = promptEl.value.slice(0, caret);
-    const match = before.match(/(?:^|\s)@([^\s@]*)$/);
-    if (!match) return null;
-    return { query: match[1], start: caret - match[1].length - 1 };
+    const match = before.match(/(?:^|\s)([@$])([^\s@$]*)$/);
+    if (!match || (match[1] === '$' && !/^[a-zA-Z0-9_-]*$/.test(match[2]))) return null;
+    return { skill: match[1] === '$', query: match[2], start: caret - match[2].length - 1 };
   }
 
   function updateMentions() {
     const found = currentMentionQuery();
+    wantsSkills = !!found?.skill;
+    if (!wantsSkills) skillCatalog = undefined;
     if (!found) {
       hideMentions();
       return;
     }
     const query = found.query.toLowerCase();
-    mentionMatches = currentState.agents.filter((a) => a.alias.toLowerCase().startsWith(query));
+    if (found.skill && !skillCatalog) {
+      hideMentions();
+      if (!loadingSkills) {
+        loadingSkills = true;
+        vscode.postMessage({ type: 'listSkills' });
+      }
+      return;
+    }
+    mentionMatches = found.skill
+      ? skillCatalog.filter((s) => s.name.toLowerCase().includes(query))
+      : currentState.agents.filter((a) => a.alias.toLowerCase().startsWith(query));
     if (mentionMatches.length === 0) {
       hideMentions();
       return;
@@ -2131,7 +2884,14 @@
     mentionsEl.replaceChildren();
     mentionMatches.forEach((agent, index) => {
       const item = document.createElement('li');
-      item.textContent = `@${agent.alias}`;
+      if (agent.digest) {
+        const name = document.createElement('strong');
+        name.textContent = '$' + agent.name;
+        const description = document.createElement('span');
+        description.textContent = agent.description;
+        item.title = agent.description;
+        item.append(name, description);
+      } else item.textContent = `@${agent.alias}`;
       if (index === mentionIndex) item.classList.add('active');
       item.addEventListener('mousedown', (event) => {
         event.preventDefault();
@@ -2140,9 +2900,14 @@
       mentionsEl.appendChild(item);
     });
     mentionsEl.hidden = false;
+    mentionsEl.children[mentionIndex]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function hideMentions() {
+    if (mentionMatches[0]?.digest) {
+      skillCatalog = undefined;
+      wantsSkills = false;
+    }
     mentionStart = -1;
     mentionMatches = [];
     mentionsEl.hidden = true;
@@ -2152,17 +2917,52 @@
   function acceptMention(index) {
     const agent = mentionMatches[index];
     if (!agent || mentionStart < 0) return;
+    if (currentMentionQuery()?.start !== mentionStart) {
+      hideMentions();
+      return;
+    }
     const caret = promptEl.selectionStart;
     const before = promptEl.value.slice(0, mentionStart);
     const after = promptEl.value.slice(caret);
-    promptEl.value = `${before}@${agent.alias} ${after}`;
-    const newCaret = before.length + agent.alias.length + 2;
+    const token = agent.digest ? '$' + agent.name : '@' + agent.alias;
+    if (agent.digest) {
+      selectedSkills = [
+        ...selectedSkills.filter((s) => s.name !== agent.name),
+        { name: agent.name, digest: agent.digest },
+      ];
+      renderSkills();
+      renderExecutionControls();
+    }
+    promptEl.value = before + token + ' ' + after;
+    renderContext();
+    const newCaret = before.length + token.length + 1;
+    resizePrompt();
     promptEl.setSelectionRange(newCaret, newCaret);
     hideMentions();
     save();
   }
 
+  promptEl.addEventListener('blur', () => {
+    wantsSkills = false;
+    hideMentions();
+  });
   promptEl.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && (wantsSkills || !mentionsEl.hidden)) {
+      event.preventDefault();
+      wantsSkills = false;
+      hideMentions();
+      return;
+    }
+    if (
+      loadingSkills &&
+      wantsSkills &&
+      currentMentionQuery()?.skill &&
+      (event.key === 'Enter' || event.key === 'Tab')
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (
       event.key === 'Enter' &&
       (event.metaKey || event.ctrlKey) &&
@@ -2171,7 +2971,7 @@
     ) {
       event.preventDefault();
       const selectedAgent = currentState.agents.find((agent) => agent.alias === agentSelect.value);
-      const mode = selectedAgent?.provider === 'antigravity' ? 'queue' : byId('submit-mode').value;
+      const mode = !supportsSteering(selectedAgent) ? 'queue' : byId('submit-mode').value;
       submitComposer(
         isWorking(agentSelect.value) ? (mode === 'queue' ? 'steer' : 'queue') : 'queue',
       );
@@ -2193,10 +2993,6 @@
       if (event.key === 'Tab' || event.key === 'Enter') {
         event.preventDefault();
         acceptMention(mentionIndex);
-        return;
-      }
-      if (event.key === 'Escape') {
-        hideMentions();
         return;
       }
     }
@@ -2231,6 +3027,22 @@
     }),
   );
 
+  byId('fallback').addEventListener('click', () =>
+    vscode.postMessage({ type: 'configureFallback', sessionId: currentState.sessionId }),
+  );
+  for (const action of ['send', 'cancel'])
+    byId('handover-' + action).addEventListener('click', () => {
+      if (draftId)
+        vscode.postMessage({
+          type: 'sendHandover',
+          sessionId: currentState.sessionId,
+          id: draftId,
+          text: action === 'send' ? byId('handover-text').value : undefined,
+        });
+    });
+  byId('repositories').addEventListener('click', () =>
+    vscode.postMessage({ type: 'manageRepositories', sessionId: currentState.sessionId }),
+  );
   byId('change-workspace').addEventListener('click', () =>
     vscode.postMessage({ type: 'selectWorkspace' }),
   );
@@ -2246,6 +3058,21 @@
   let recovering = false;
   window.addEventListener('message', (event) => {
     const message = event.data;
+    if (message?.type === 'skillList') {
+      loadingSkills = false;
+      if (wantsSkills && currentMentionQuery()?.skill) {
+        skillCatalog = message.skills;
+        updateMentions();
+      }
+      return;
+    }
+    if (message?.type === 'skillPreview') {
+      for (const row of byId('selected-skills').children) {
+        const preview = row.children[0]?.children[1];
+        if (preview?.dataset.digest === message.digest) preview.textContent = message.instructions;
+      }
+      return;
+    }
     if (message?.type === 'responseUpdate') {
       if (message.sequence <= sequence || recovering) return;
       const task = currentState.tasks?.find((t) => t.id === message.taskId);
@@ -2279,11 +3106,25 @@
         if (
           currentState.sessionId === pendingPrompt.sessionId &&
           agentSelect.value === pendingPrompt.agent &&
-          promptEl.value === pendingPrompt.text
-        )
+          promptEl.value === pendingPrompt.text &&
+          pendingPrompt.skills === JSON.stringify(selectedSkills) &&
+          pendingPrompt.discussion === discussion &&
+          pendingPrompt.contextScope === contextScope &&
+          pendingPrompt.contextIds === JSON.stringify([...picked]) &&
+          (!discussion || byId('discussion-quote').value === pendingPrompt.quote)
+        ) {
           promptEl.value = '';
-        if (pendingPrompt.discussion && pendingPrompt.discussion === discussion) clearDiscussion();
+          picked.clear();
+          previewSignature = undefined;
+          contextPreview.open = false;
+          selectedSkills = [];
+          renderSkills();
+          renderExecutionControls();
+          hideMentions();
+          if (discussion) clearDiscussion();
+        }
         pendingPrompt = undefined;
+        renderContext();
         save();
         resizePrompt();
       }
@@ -2312,8 +3153,17 @@
         incoming.planPreview = currentState.planPreview;
         incoming.planPreviewToken = currentState.planPreviewToken;
       }
+      if (currentState.sessionId !== incoming.sessionId) {
+        if ((currentState.sessionId ?? saved.sessionId) !== incoming.sessionId) selectedSkills = [];
+        wantsSkills = false;
+        hideMentions();
+        renderSkills();
+      }
       currentState = incoming;
-      if (currentState.error) pendingPrompt = undefined;
+      if (currentState.error) {
+        pendingPrompt = undefined;
+        loadingSkills = false;
+      }
       render();
     }
   });

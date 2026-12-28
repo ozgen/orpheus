@@ -133,10 +133,12 @@ export function renderManagementHtml({
   </section>
 
   <section id="section-settings" data-section="settings" hidden>
+    <h3>Agent delegation</h3>
     <label><input type="checkbox" id="setting-delegationEnabled" /> Allow agents to delegate tasks to other agents</label>
     <div class="info-line">User-level only: a workspace or folder (including an untrusted repository) cannot override this setting.</div>
     <label><input type="checkbox" id="setting-mcpDelegationEnabled" /> Use experimental MCP instead of dynamic tools for Codex accounts</label>
     <div class="info-line">Codex reconnects to apply this choice. Copilot uses MCP only; its bridge starts with a native session.</div>
+    <h3>Conversation</h3>
     <label>Default prompt behavior <select id="setting-defaultPromptSubmitMode"><option value="queue">Queue</option><option value="steer">Steer active turn</option></select></label>
     <h3>Collaboration mechanism by account</h3>
     <div id="settings-accounts-empty" class="empty-state" hidden>

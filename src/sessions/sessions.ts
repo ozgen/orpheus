@@ -1,3 +1,7 @@
+import { RepositoryGrants } from '../permissions/repositoryGrants.ts';
+import { randomUUID } from 'node:crypto';
+import { type Repository, validateRepositories } from '../permissions/repositories.ts';
+import { hasSkillToken } from '../context/skills.ts';
 import type { AgentPermissionOverride } from '../permissions/agentPermissions.ts';
 import type { Storage } from '../storage/storage.types.ts';
 import type {
@@ -35,7 +39,9 @@ export class SessionStore {
   private readonly storage: Storage;
   private readonly mutations = new Map<string, Promise<void>>();
 
-  constructor(storage: Storage) {
+  readonly repositoryGrants: RepositoryGrants;
+  constructor(storage: Storage, repositoryGrants = new RepositoryGrants()) {
+    this.repositoryGrants = repositoryGrants;
     this.storage = storage;
   }
 
@@ -141,8 +147,22 @@ export class SessionStore {
 
   async finishTask(sessionId: string, task: SessionTask): Promise<void> {
     await this.mutate(sessionId, (session) => {
+      if (
+        task.scopedRepositoryTurn &&
+        task.threadRef &&
+        session.providerThreadRefs[task.agentId] === task.threadRef
+      ) {
+        delete session.providerThreadRefs[task.agentId];
+        if (session.contextUsage) delete session.contextUsage[task.agentId];
+      }
       session.tasks ??= [];
       const index = session.tasks.findIndex((entry) => entry.id === task.id);
+      if (
+        task.status === 'interrupted' &&
+        !task.dismissed &&
+        session.tasks[index]?.status !== 'interrupted'
+      )
+        session.queuePaused = { ...session.queuePaused, [task.agentId]: true };
       if (index < 0) session.tasks.push(task);
       else session.tasks[index] = task;
       if (
@@ -164,6 +184,7 @@ export class SessionStore {
 
   async enqueue(sessionId: string, task: SessionTask, draftIds?: string[]): Promise<void> {
     await this.mutate(sessionId, (session) => {
+      task.repositoryRevision = session.repositoryRevision;
       if (draftIds?.length) {
         const drafts = session.draftAttachments?.[task.agentId] ?? [];
         const selected = drafts.filter((a) => draftIds.includes(a.id) && a.status === 'ready');
@@ -221,6 +242,25 @@ export class SessionStore {
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const tasks = (session.tasks ??= []);
+      if (task.takeover && !task.previousAttempts?.length) {
+        const source = tasks.find((t) => t.id === task.takeover!.sourceId);
+        if (
+          !source ||
+          source.dismissed ||
+          !['failed', 'interrupted', 'timedOut'].includes(source.status) ||
+          source.workspacePath !== session.workspacePath ||
+          source.repositoryRevision !== session.repositoryRevision ||
+          tasks.some((t) => t.takeover?.sourceId === source.id)
+        )
+          throw new Error('The handover is stale or already running.');
+      }
+      if (tasks.some((t) => t.takeover?.sourceId === task.id))
+        throw new Error('This task already has a continuation.');
+      if (
+        tasks.some((t) => t.id === task.id && t.repositoryRevision !== session.repositoryRevision)
+      )
+        throw new Error('Repository permissions changed. Resubmit your prompt.');
+      task.repositoryRevision = session.repositoryRevision;
       if (!claimed && session.queuePaused?.[task.agentId])
         throw new Error('Prompt queue is paused');
       if (
@@ -273,6 +313,12 @@ export class SessionStore {
         task.steering
       )
         throw new Error('Prompt or active task is no longer eligible for steering');
+      if (task.scopedRepositoryTurn)
+        throw new Error('Repository permissions require a separate turn.');
+      if (task.conversation) throw new Error('Shared messages require a separate turn.');
+      if (task.skills?.length) throw new Error('Skills require a separate turn');
+      if (task.reviewFor || task.returnThreadRef)
+        throw new Error('A discussion needs a separate turn. Leave this prompt queued.');
       if (task.attachments?.length)
         throw new Error('Attachments cannot be sent while steering. Leave this prompt queued.');
       task.steering = { state: 'pending', taskId, turnId };
@@ -312,6 +358,14 @@ export class SessionStore {
         task.error =
           'Steering outcome unknown; the provider may have accepted it. Retry only after checking the active response.';
       }
+    });
+  }
+
+  async setContextMode(sessionId: string, mode: NonNullable<Session['contextMode']>) {
+    if (!['independent', 'shared', 'selected'].includes(mode))
+      throw new Error('Invalid context mode');
+    await this.mutate(sessionId, (session) => {
+      session.contextMode = mode;
     });
   }
 
@@ -361,14 +415,25 @@ export class SessionStore {
         const task = selected[0];
         if (!task || ids.length !== 1) throw new Error('Unknown queued prompt');
         if (action === 'edit') {
+          if (task.scopedRepositoryTurn)
+            throw new Error('Remove and resubmit to change a repository-approved prompt.');
           if (task.status !== 'queued' || !text?.trim())
             throw new Error('Only pending prompts can be edited');
+          if (text !== task.description) delete task.reviewFor;
+          if (task.skills)
+            task.skills = task.skills.filter((skill) => hasSkillToken(text, skill.name));
           task.description = text;
           if (attachments !== undefined) task.attachments = attachments;
         }
         if (action === 'remove') task.dismissed = true;
         if (action === 'remove' && task.status === 'queued') task.status = 'cancelled';
         if (action === 'retry') {
+          if (session.tasks?.some((t) => t.takeover?.sourceId === task.id))
+            throw new Error('Retry the latest continuation instead.');
+          if (task.scopedRepositoryTurn)
+            throw new Error('Resubmit the prompt to renew repository access.');
+          if (task.repositoryRevision !== session.repositoryRevision)
+            throw new Error('Repository permissions changed. Resubmit your prompt.');
           task.previousAttempts = [
             ...(task.previousAttempts ?? []),
             {
@@ -393,6 +458,10 @@ export class SessionStore {
     for (const session of await this.list()) {
       await this.mutate(session.id, (current) => {
         for (const task of current.tasks ?? []) {
+          if (task.scopedRepositoryTurn && ['running', 'dispatching'].includes(task.status)) {
+            delete current.providerThreadRefs[task.agentId];
+            if (current.contextUsage) delete current.contextUsage[task.agentId];
+          }
           const abandoned =
             task.steering?.state === 'pending' || ['running', 'dispatching'].includes(task.status);
           if (task.steering?.state === 'pending') {
@@ -488,10 +557,7 @@ export class SessionStore {
     await this.mutate(sessionId, (session) => {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
-      const hasProgress = Object.values(plan.execution?.taskRuns ?? {}).some(
-        (run) => run.status !== 'pending',
-      );
-      if (plan.status !== 'pending' && !(plan.status === 'approved' && !hasProgress))
+      if (plan.status !== 'pending' && !(plan.status === 'approved' && !plan.execution))
         throw new Error('Only a pending plan, or an approved plan not yet executed, can be edited');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
@@ -500,6 +566,7 @@ export class SessionStore {
       // Editing is a material change: require re-approval before it can run again.
       if (plan.status === 'approved') {
         plan.status = 'pending';
+        delete plan.approvedAccounts;
         plan.execution = undefined;
       }
       plan.revision += 1;
@@ -512,6 +579,7 @@ export class SessionStore {
     expectedRevision: number,
     decision: 'approved' | 'rejected',
     reason?: string,
+    approvedAccounts?: Record<string, string>,
   ): Promise<void> {
     await this.mutate(sessionId, (session) => {
       const plan = session.plans?.find((p) => p.id === planId);
@@ -520,6 +588,7 @@ export class SessionStore {
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
       plan.status = decision;
+      plan.approvedAccounts = approvedAccounts;
       plan.decidedAt = new Date().toISOString();
       plan.decisionReason = reason;
       plan.revision += 1;
@@ -537,7 +606,7 @@ export class SessionStore {
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
       if (plan.status !== 'approved') throw new Error('Only an approved plan can be cancelled');
-      if (plan.execution?.status === 'running' || plan.execution?.status === 'pausing')
+      if (plan.execution && ['running', 'pausing', 'cancelling'].includes(plan.execution.status))
         throw new Error('Stop execution before cancelling the plan');
       if (plan.revision !== expectedRevision)
         throw new Error('Plan was changed since you loaded it — refresh and try again');
@@ -570,7 +639,7 @@ export class SessionStore {
       if (!plan) throw new Error('Unknown plan');
       if (plan.status !== 'approved') throw new Error('Only an approved plan can be executed');
       if (!plan.execution) {
-        const taskRuns: Record<string, PlanTaskRun> = {};
+        const taskRuns: Record<string, PlanTaskRun> = Object.create(null);
         for (const task of plan.tasks) taskRuns[task.id] = { status: 'pending' };
         plan.execution = { status: 'running', taskRuns, startedAt: new Date().toISOString() };
         return;
@@ -578,19 +647,19 @@ export class SessionStore {
       const execution = plan.execution;
       if (execution.status !== 'paused' && execution.status !== 'failed')
         throw new Error(`Execution cannot be started from its current status: ${execution.status}`);
-      const interrupted = Object.entries(execution.taskRuns).find(
-        ([, run]) => run.status === 'interrupted',
+      const retryStep = Object.entries(execution.taskRuns).find(
+        ([, run]) => run.status === 'interrupted' || run.status === 'cancelled',
       );
-      if (interrupted && interrupted[0] !== retryInterruptedTaskId)
+      if (retryStep && retryStep[0] !== retryInterruptedTaskId)
         throw new Error(
-          `Task "${interrupted[0]}" was interrupted by a restart; explicit retry confirmation is required`,
+          `Task "${retryStep[0]}" was ${retryStep[1].status === 'cancelled' ? 'cancelled' : 'interrupted by a restart'}; explicit retry confirmation is required`,
         );
       for (const [taskId, run] of Object.entries(execution.taskRuns)) {
-        if (run.status === 'failed' || run.status === 'interrupted') {
-          run.previousAttempts = [...(run.previousAttempts ?? []), { ...run }];
+        if (run.status === 'failed' || run.status === 'interrupted' || run.status === 'cancelled') {
+          const { previousAttempts = [], ...attempt } = run;
           execution.taskRuns[taskId] = {
             status: 'pending',
-            previousAttempts: run.previousAttempts,
+            previousAttempts: [...previousAttempts, attempt],
           };
         }
       }
@@ -638,10 +707,13 @@ export class SessionStore {
     planId: string,
     planTaskId: string,
     sessionTaskId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let recorded = false;
     await this.mutate(sessionId, (session) => {
       const execution = session.plans?.find((p) => p.id === planId)?.execution;
       if (!execution) throw new Error('Plan is not executing');
+      if (execution.status !== 'running') return;
+      recorded = true;
       execution.taskRuns[planTaskId] = {
         status: 'dispatching',
         sessionTaskId,
@@ -650,6 +722,7 @@ export class SessionStore {
       };
       execution.currentTaskId = planTaskId;
     });
+    return recorded;
   }
 
   async markPlanTaskRunning(sessionId: string, planId: string, planTaskId: string): Promise<void> {
@@ -681,6 +754,41 @@ export class SessionStore {
     });
   }
 
+  async setRepositories(
+    id: string,
+    primary: string,
+    revision: string | undefined,
+    repos: Repository[] | undefined,
+  ): Promise<void> {
+    const release = await this.beforeSecurityChange?.(
+      id,
+      undefined,
+      'Conversation repositories changed',
+    );
+    try {
+      await this.mutate(id, (session) => {
+        if (session.repositoryRevision !== revision || session.workspacePath !== primary)
+          throw new Error('Conversation changed. Reopen Repositories.');
+        if (
+          session.tasks?.some((t) => ['queued', 'dispatching', 'running'].includes(t.status)) ||
+          session.plans?.some(
+            (p) =>
+              p.execution &&
+              ['running', 'pausing', 'paused', 'cancelling'].includes(p.execution.status),
+          )
+        )
+          throw new Error('Finish active plans and queued tasks before changing repositories.');
+        if (repos) validateRepositories(repos, primary);
+        session.repositories = structuredClone(repos);
+        session.repositoryRevision = randomUUID();
+        session.providerThreadRefs = {};
+        session.contextUsage = {};
+      });
+    } finally {
+      release?.();
+    }
+  }
+
   async setWorkspacePath(id: string, path: string | null | undefined): Promise<void> {
     const release =
       (await this.get(id))?.workspacePath !== path
@@ -688,6 +796,8 @@ export class SessionStore {
         : undefined;
     try {
       await this.mutate(id, (session) => {
+        if (session.repositories && session.workspacePath !== path)
+          throw new Error('Disconnect additional repositories in Repositories first.');
         session.workspacePath = path;
       });
     } finally {

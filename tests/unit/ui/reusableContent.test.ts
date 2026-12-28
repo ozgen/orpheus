@@ -8,7 +8,7 @@ import type { ChatRenderState } from '../../../src/ui/chatProtocol.ts';
 
 const source = await readFile(new URL('../../../media/chat.js', import.meta.url), 'utf8');
 
-function mount() {
+function mount(saved: Record<string, unknown> = {}) {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];
   const timers: (() => void)[] = [];
@@ -28,7 +28,7 @@ function mount() {
     clearTimeout() {},
     OrpheusMarkdown: markdown,
     acquireVsCodeApi: () => ({
-      getState: () => ({}),
+      getState: () => saved,
       setState() {},
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
@@ -549,6 +549,17 @@ test('Steer now targets any queued item and is disabled without a compatible tur
       buttons().map((b) => b.disabled),
       [false, false],
     );
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        tasks: [task('first', 1), { ...task('last', 2), returnThreadRef: 'source-thread' }],
+      },
+    });
+    const guarded = descendants(items, (n) => n.title === 'Discussion requires a separate turn');
+    assert.equal(guarded.length, 1);
+    assert.equal(guarded[0].disabled, true);
+    ui.send({ type: 'state', state });
     buttons()[1].dispatch('click');
     const message = ui.messages.find((m) => m.action === 'steer')!;
     assert.deepEqual(Array.from(message.ids as string[]), ['last']);
@@ -802,7 +813,20 @@ test('idle agents hide follow-up mode, expose Run now and keep independent Stop 
     const run = descendants(items, (node) => node.title === 'Run now');
     assert.equal(run.length, 2);
     assert.equal(run[1].hidden, false);
-    run[1].dispatch('click');
+    ui.send({
+      type: 'state',
+      state: {
+        ...state,
+        agents: [agents[0], { ...agents[1], executionBlockedReason: 'Provider unavailable' }],
+      },
+    });
+    const blocked = descendants(items, (node) => node.title === 'Run now');
+    assert.equal(blocked.length, 2);
+    assert.ok(blocked.every((button) => button.disabled));
+    ui.send({ type: 'state', state });
+    const restored = descendants(items, (node) => node.title === 'Run now');
+    assert.equal(restored[1].disabled, false);
+    restored[1].dispatch('click');
     const action = ui.messages.at(-1)!;
     assert.equal(action.action, 'run');
     assert.equal(action.agentId, 'b');
@@ -957,62 +981,260 @@ test('Copilot composer presents tool approvals without claiming a Codex sandbox'
   }
 });
 
-test('Gemini hides unsupported steering and queues follow-ups despite a global Steer preference', () => {
+for (const provider of ['antigravity', 'claude', 'copilot'] as const)
+  test(
+    provider +
+      ' hides unsupported steering and queues follow-ups despite a global Steer preference',
+    () => {
+      const previous = globalThis.document;
+      const ui = mount();
+      globalThis.document = ui.doc as unknown as Document;
+      try {
+        const state: ChatRenderState = {
+          sessionId: 's',
+          accounts: [],
+          agents: [{ id: 'g', alias: 'gem', accountId: 'google', provider }],
+          antigravityAvailable: true,
+          claudeAvailable: true,
+          history: [],
+          pendingApprovals: [],
+          view: 'chat',
+          defaultSubmitMode: 'steer',
+          agentExecution: { g: { taskId: 'active', canSteer: false } },
+          tasks: [
+            {
+              id: 'queued',
+              agentId: 'g',
+              description: 'Later question',
+              status: 'queued',
+              queueOrder: 1,
+              startedAt: '2026-12-17',
+              partialResult: '',
+            },
+          ],
+        };
+        ui.send({ type: 'state', state });
+        assert.equal(ui.doc.getElementById('submit-mode').hidden, true);
+        assert.equal(ui.doc.getElementById('send').disabled, false);
+        assert.equal(ui.doc.getElementById('send').dataset.mode, 'queue');
+        assert.match(ui.doc.getElementById('send').title, /Queue: run after/);
+        assert.doesNotMatch(ui.doc.getElementById('send').title, /other action/);
+        const steer = descendants(
+          ui.doc.getElementById('queue-items'),
+          (node) => node.title === 'Steer now',
+        )[0];
+        assert.equal(steer.hidden, true);
+        const prompt = ui.doc.getElementById('prompt');
+        prompt.value = 'Follow up after this turn';
+        ui.doc.getElementById('send').dispatch('click');
+        const request = ui.messages.at(-1)!;
+        assert.equal(request.type, 'submitPrompt');
+        assert.equal(request.mode, 'queue');
+        ui.send({ type: 'promptAccepted', requestId: request.requestId });
+        prompt.value = 'Keep this draft';
+        prompt.listeners.get('keydown')![0]({
+          key: 'Enter',
+          metaKey: true,
+          shiftKey: true,
+          isComposing: false,
+          preventDefault() {},
+        } as never);
+        assert.equal(prompt.value, 'Keep this draft');
+        assert.match(ui.doc.getElementById('error').textContent, /steering is not verified/);
+        assert.equal(ui.messages.filter((message) => message.type === 'submitPrompt').length, 1);
+      } finally {
+        globalThis.document = previous;
+      }
+    },
+  );
+
+test('dollar completion previews personal skills and sends a selected skill to any provider without changing @ mentions', () => {
+  const previous = globalThis.document;
+  const ui = mount();
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const agents = ['codex', 'copilot', 'claude', 'antigravity'].map((provider, i) => ({
+      id: 'agent' + i,
+      alias: 'alias' + i,
+      accountId: 'account' + i,
+      provider,
+    }));
+    ui.send({
+      type: 'state',
+      state: {
+        sessionId: 'test',
+        agents,
+        accounts: [],
+        history: [],
+        view: 'chat',
+        pendingApprovals: [],
+        claudeAvailable: true,
+        antigravityAvailable: true,
+      },
+    });
+    const prompt = ui.doc.getElementById('prompt'),
+      menu = ui.doc.getElementById('mentions'),
+      skills = ui.doc.getElementById('selected-skills');
+    const input = (value: string) => {
+      prompt.value = value;
+      prompt.selectionStart = value.length;
+      prompt.dispatch('input');
+    };
+    const key = (key: string) =>
+      prompt.listeners.get('keydown')![0]({ key, preventDefault() {}, target: prompt } as never);
+    const catalog = [
+      { name: 'review-it', digest: 'abc', description: '<img> Check changes' },
+      { name: 'teach-it', digest: 'def', description: 'Explain' },
+    ];
+    input('@ali');
+    assert.equal(menu.children.length, 4);
+    key('Escape');
+    input('$rev');
+    key('Escape');
+    ui.send({ type: 'skillList', skills: catalog });
+    assert.equal(menu.hidden, true);
+    input('cost $20 today');
+    assert.equal(menu.hidden, true);
+    for (const [i, agent] of agents.entries()) {
+      const select = ui.doc.getElementById('agent-select');
+      select.value = agent.alias;
+      select.dispatch('change');
+      input('$rev');
+      assert.equal(ui.messages.at(-1)?.type, 'listSkills');
+      ui.send({ type: 'skillList', skills: catalog });
+      assert.equal(menu.children.length, 1);
+      assert.match(menu.textContent, /review-it.*Check changes/);
+      if (i === 0) menu.children[0].dispatch('mousedown');
+      else key('Tab');
+      assert.equal(prompt.value, '$review-it ');
+      assert.equal(skills.hidden, false);
+      const details = skills.children[0].children[0];
+      details.open = true;
+      details.dispatch('toggle');
+      assert.equal(ui.messages.at(-1)?.type, 'previewSkill');
+      ui.send({
+        type: 'skillPreview',
+        name: 'review-it',
+        digest: 'abc',
+        instructions: 'Check <script> tags',
+      });
+      assert.match(skills.textContent, /Check <script> tags/);
+      input('$review-it my request');
+      ui.doc.getElementById('send').dispatch('click');
+      const message = ui.messages.at(-1)!;
+      assert.equal(message.type, 'submitPrompt');
+      assert.equal(message.skillAccountId, agent.accountId);
+      assert.equal(message.agentId, agent.id);
+      assert.equal(message.mode, 'queue');
+      assert.equal(JSON.stringify(message.skills), '[{"name":"review-it","digest":"abc"}]');
+      ui.send({ type: 'promptAccepted', requestId: message.requestId });
+      assert.equal(skills.hidden, true);
+    }
+    input('$');
+    ui.send({ type: 'skillList', skills: catalog });
+    key('ArrowDown');
+    key('Enter');
+    assert.equal(prompt.value, '$teach-it ');
+    input('ordinary prompt');
+    assert.equal(skills.hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('restored skill choices belong to their original draft session and can be removed', () => {
+  const previous = globalThis.document;
+  try {
+    for (const sessionId of ['draft', 'different']) {
+      const ui = mount({
+        draft: '$review-it check',
+        sessionId: 'draft',
+        skills: [{ name: 'review-it', digest: 'abc' }],
+      });
+      globalThis.document = ui.doc as unknown as Document;
+      ui.send({
+        type: 'state',
+        state: {
+          sessionId,
+          accounts: [],
+          agents: [],
+          history: [],
+          view: 'chat',
+          pendingApprovals: [],
+        },
+      });
+      const skills = ui.doc.getElementById('selected-skills');
+      assert.equal(skills.hidden, sessionId !== 'draft');
+      if (sessionId === 'draft') {
+        descendants(skills, (n) => n.title === 'Remove $review-it')[0].dispatch('click');
+        assert.equal(skills.hidden, true);
+        assert.equal(ui.doc.getElementById('prompt').value, 'check');
+      }
+    }
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('chat distinguishes attached skills from plain tokens and opens the Claude tool input for review', () => {
   const previous = globalThis.document;
   const ui = mount();
   globalThis.document = ui.doc as unknown as Document;
   try {
     const state: ChatRenderState = {
-      sessionId: 's',
+      sessionId: 'session',
       accounts: [],
-      agents: [{ id: 'g', alias: 'gem', accountId: 'google', provider: 'antigravity' }],
-      antigravityAvailable: true,
-      history: [],
-      pendingApprovals: [],
       view: 'chat',
-      defaultSubmitMode: 'steer',
-      agentExecution: { g: { taskId: 'active', canSteer: false } },
+      claudeAvailable: true,
+      agents: [{ id: 'a', alias: 'cla', provider: 'claude', accountId: 'account' }],
+      history: [
+        {
+          taskId: 'task',
+          agentId: 'a',
+          role: 'user',
+          content: '$document-it record',
+          timestamp: 'time',
+        },
+      ],
       tasks: [
         {
-          id: 'queued',
-          agentId: 'g',
-          description: 'Later question',
-          status: 'queued',
-          queueOrder: 1,
-          startedAt: '2026-12-17',
+          id: 'task',
+          agentId: 'a',
+          description: '$document-it record',
+          startedAt: 'time',
+          status: 'running',
           partialResult: '',
         },
       ],
+      pendingApprovals: [],
     };
     ui.send({ type: 'state', state });
-    assert.equal(ui.doc.getElementById('submit-mode').hidden, true);
-    assert.equal(ui.doc.getElementById('send').disabled, false);
-    assert.equal(ui.doc.getElementById('send').dataset.mode, 'queue');
-    assert.match(ui.doc.getElementById('send').title, /Queue: run after/);
-    assert.doesNotMatch(ui.doc.getElementById('send').title, /other action/);
-    const steer = descendants(
-      ui.doc.getElementById('queue-items'),
-      (node) => node.title === 'Steer now',
-    )[0];
-    assert.equal(steer.hidden, true);
-    const prompt = ui.doc.getElementById('prompt');
-    prompt.value = 'Follow up after this turn';
-    ui.doc.getElementById('send').dispatch('click');
-    const request = ui.messages.at(-1)!;
-    assert.equal(request.type, 'submitPrompt');
-    assert.equal(request.mode, 'queue');
-    ui.send({ type: 'promptAccepted', requestId: request.requestId });
-    prompt.value = 'Keep this draft';
-    prompt.listeners.get('keydown')![0]({
-      key: 'Enter',
-      metaKey: true,
-      shiftKey: true,
-      isComposing: false,
-      preventDefault() {},
-    } as never);
-    assert.equal(prompt.value, 'Keep this draft');
-    assert.match(ui.doc.getElementById('error').textContent, /steering is not verified/);
-    assert.equal(ui.messages.filter((message) => message.type === 'submitPrompt').length, 1);
+    const history = ui.doc.getElementById('history');
+    assert.doesNotMatch(history.textContent, /Attached/);
+    state.tasks![0].skills = [{ name: 'document-it', instructions: 'private body' }];
+    state.pendingApprovals = [
+      {
+        requestId: 'approval',
+        accountId: 'account',
+        sessionId: 'session',
+        agentId: 'a',
+        taskId: 'task',
+        method: 'claude/can_use_tool',
+        summary: 'Write',
+        context: { input: { file_path: 'decision.md', content: '<script>example</script>' } },
+      },
+    ];
+    ui.send({ type: 'state', state });
+    assert.match(history.textContent, /You · Attached to @cla · \$document-it/);
+    assert.doesNotMatch(history.textContent, /private body/);
+    const card = descendants(history, (node) => node.className === 'approval')[0];
+    assert.match(card.textContent, /Write/);
+    assert.match(card.textContent, /decision.md/);
+    assert.match(card.textContent, /<script>example<\/script>/);
+    assert.ok(
+      descendants(card, (node) => node.open === true && node.textContent.includes('Tool input'))
+        .length,
+    );
   } finally {
     globalThis.document = previous;
   }

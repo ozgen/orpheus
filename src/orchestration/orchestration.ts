@@ -1,3 +1,6 @@
+import { eligibleSource, expandsAccess, fallbackReason, type TakeoverRequest } from './takeover.ts';
+import { conversationPrompt } from '../context/conversation.ts';
+import { skillPrompt } from '../context/skills.ts';
 import { ResponseBuffer } from './responseBuffer.ts';
 import {
   DelegationAuthorization,
@@ -14,7 +17,8 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { overlaps, repositoryScope, validateRepositories } from '../permissions/repositories.ts';
+import { join } from 'node:path';
 import { MAX_TEXT_ATTACHMENT_BYTES } from '../sessions/attachments.types.ts';
 import { extractPdfText, PdfExtractionError } from '../storage/pdfTextExtraction.ts';
 import type { AgentStore } from '../agents/agents.ts';
@@ -94,6 +98,10 @@ export interface PlanPreview {
 }
 
 export interface ExecutionHooks {
+  questions?: (
+    sessionId: string,
+    agent: Agent,
+  ) => import('../providers/codex/userInput.ts').AnswerQuestions;
   delegationCeilingSupported?: (agent: Agent, permissions: EffectivePermissions) => boolean;
   prepare?: (
     sessionId: string,
@@ -179,14 +187,18 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+import type { RepositoryTicket } from '../permissions/repositoryGrants.ts';
 interface ActiveTask {
+  ticket?: RepositoryTicket;
   sessionId: string;
   agent: Agent;
   task: SessionTask;
   controller: AbortController;
   stop?: () => Promise<void>;
-  writer?: { path: string; unrestricted: boolean };
+  writer?: { paths: string[]; unrestricted: boolean };
 }
+
+class ExtensionStopped extends Error {}
 
 export class Orchestration {
   private readonly agents: AgentStore;
@@ -198,6 +210,7 @@ export class Orchestration {
   private readonly requestDelegationApproval: DelegationApprover;
   private readonly hooks: ExecutionHooks;
   private readonly authorization: DelegationAuthorization;
+  private readonly pendingAccess = new Map<string, RepositoryTicket>();
   private readonly active = new Map<string, ActiveTask>();
   private readonly repositoryWriters = new Map<string, ActiveTask>();
   // sessionId:agentAlias of in-flight compact() calls; guards against the active map below too.
@@ -249,6 +262,58 @@ export class Orchestration {
 
   onIdle?: (sessionId: string, agentId: string) => void;
 
+  async *takeover(
+    sessionId: string,
+    target: Agent,
+    text: string,
+    request: TakeoverRequest,
+  ): AsyncGenerator<StreamEvent> {
+    const { source, link } = request;
+    const session = await this.sessions.get(sessionId);
+    const current = session?.tasks?.find((t) => t.id === source.id);
+    const agent = await this.agents.get(target.id);
+    if (
+      !text.trim() ||
+      !session ||
+      !current ||
+      !agent ||
+      agent.alias !== target.alias ||
+      agent.accountId !== target.accountId ||
+      !eligibleSource(session, current) ||
+      current.startedAt !== source.startedAt ||
+      current.finishedAt !== source.finishedAt ||
+      current.agentId === target.id ||
+      current.takeover?.visited.includes(target.id) ||
+      this.isActive(sessionId, current.agentId)
+    )
+      throw new Error('The task or recipient changed. Review the handover again.');
+    const from = await this.agents.get(current.agentId);
+    if (!from || from.accountId !== current.recipientAccountId || from.alias !== current.agentAlias)
+      throw new Error('The source agent or account changed.');
+    if (
+      link.automatic &&
+      (!current.failureReason ||
+        current.status !== 'failed' ||
+        expandsAccess(current, agent, session))
+    )
+      throw new Error('A manual handover is required for this task or permission change.');
+    await request.validate();
+    yield* this.runTurn(
+      sessionId,
+      agent,
+      text,
+      session.workspacePath ?? undefined,
+      link.automatic ? from.id : undefined,
+      undefined,
+      link.automatic ? current.permissionCeiling : undefined,
+      undefined,
+      text,
+      undefined,
+      undefined,
+      request,
+    );
+  }
+
   async *handlePrompt(
     sessionId: string,
     agentAlias: string,
@@ -266,6 +331,11 @@ export class Orchestration {
     attachments?: AttachmentRef[],
     draftIds?: string[],
     expectedAccountId?: string,
+    reviewFor?: SessionTask['reviewFor'],
+    returnThreadRef?: string,
+    skills?: SessionTask['skills'],
+    ticket?: RepositoryTicket,
+    conversation?: SessionTask['conversation'],
   ): Promise<SessionTask> {
     const agent = await this.agents.get(agentId);
     if (!agent || !text.trim()) throw new Error('Agent or prompt is unavailable');
@@ -278,19 +348,34 @@ export class Orchestration {
       description: text,
       attachments,
       recipientAccountId: agent.accountId,
+      reviewFor,
+      returnThreadRef,
+      skills,
+      conversation,
+      scopedRepositoryTurn: ticket ? true : undefined,
       status: 'queued',
       startedAt: new Date().toISOString(),
       partialResult: '',
     };
-    await this.sessions.enqueue(sessionId, task, draftIds);
+    if (ticket) this.pendingAccess.set(task.id, ticket);
+    try {
+      await this.sessions.enqueue(sessionId, task, draftIds);
+    } catch (error) {
+      this.pendingAccess.delete(task.id);
+      throw error;
+    }
     return task;
   }
 
+  forgetRepositoryRequests(ids: string[]) {
+    for (const id of ids) this.pendingAccess.delete(id);
+  }
   async *drainQueue(
     sessionId: string,
     agentId: string,
     shouldContinue: () => boolean = () => true,
     taskId?: string,
+    onClaim?: (id: string) => void,
   ): AsyncGenerator<StreamEvent> {
     if (taskId && this.active.has(`${sessionId}:${agentId}`))
       throw new Error('This agent already has an active turn');
@@ -301,6 +386,7 @@ export class Orchestration {
           throw new Error('Prompt is no longer available or the agent already has a reserved turn');
         return;
       }
+      onClaim?.(task.id);
       try {
         const agent = await this.agents.get(agentId);
         if (!agent) throw new Error('Queued agent no longer exists');
@@ -397,6 +483,11 @@ export class Orchestration {
       throw new SteeringRejectedError('The active turn changed');
     const task = await this.sessions.reserveQueuedSteering(sessionId, agentId, id, taskId, turnId);
     try {
+      const active = this.active.get(`${sessionId}:${agentId}`);
+      if (task.recipientAccountId && task.recipientAccountId !== active?.agent.accountId)
+        throw new SteeringRejectedError(
+          'Recipient account changed. Review and resubmit the prompt.',
+        );
       await this.steer(sessionId, agentId, taskId, turnId, task.description, id);
     } catch (error) {
       await this.sessions.settleQueuedSteering(
@@ -445,6 +536,8 @@ export class Orchestration {
     session: Session,
     parentCeiling?: EffectivePermissions,
   ): EffectivePermissions {
+    const ticket = this.active.get(session.id + ':' + fromAgent.id)?.ticket;
+    if (ticket) session = { ...session, repositories: ticket.repositories };
     const workspaceFree = !session.workspacePath;
     const fromCeiling =
       parentCeiling ??
@@ -454,7 +547,22 @@ export class Orchestration {
       session.agentPermissions?.[toAgent.id],
       workspaceFree,
     );
-    return narrowPermissions(fromCeiling, toEffective);
+    const ceiling = narrowPermissions(fromCeiling, toEffective);
+    if (session.repositories) {
+      const source = repositoryScope(session.repositories, fromAgent, fromCeiling.permissionMode);
+      const target = repositoryScope(session.repositories, toAgent, ceiling.permissionMode);
+      if (
+        target.some(
+          (t) =>
+            !source.some(
+              (s) => s.path === t.path && (t.mode === 'readOnly' || s.mode === 'workspaceWrite'),
+            ),
+        )
+      )
+        throw new Error('Delegation would expand repository access.');
+      if (ceiling.permissionMode === 'dangerFullAccess') ceiling.permissionMode = 'workspaceWrite';
+    }
+    return ceiling;
   }
 
   // Informational only; submission repeats all authorization checks.
@@ -626,6 +734,7 @@ export class Orchestration {
     decision: 'approved' | 'rejected',
     reason?: string,
   ): Promise<void> {
+    const bindings = new Map<string, string>();
     if (decision === 'approved') {
       if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
         throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
@@ -633,6 +742,9 @@ export class Orchestration {
       if (!session) throw new Error('Plan session no longer exists');
       const plan = session.plans?.find((p) => p.id === planId);
       if (!plan) throw new Error('Unknown plan');
+      const proposer = await this.agents.get(plan.proposedByAgentId);
+      if (!proposer) throw new Error('The coordinating agent no longer exists');
+      bindings.set(proposer.id, proposer.accountId);
       const inputs: PlanTaskInput[] = [];
       for (const task of plan.tasks) {
         let suggestedAssigneeAlias: string | undefined;
@@ -642,6 +754,7 @@ export class Orchestration {
             throw new Error(
               `Cannot approve: the suggested assignee for task "${task.id}" is no longer a configured agent`,
             );
+          bindings.set(assignee.id, assignee.accountId);
           suggestedAssigneeAlias = assignee.alias;
         }
         inputs.push({
@@ -654,7 +767,14 @@ export class Orchestration {
       }
       await this.resolvePlanTasks(inputs);
     }
-    await this.sessions.decidePlan(sessionId, planId, expectedRevision, decision, reason);
+    await this.sessions.decidePlan(
+      sessionId,
+      planId,
+      expectedRevision,
+      decision,
+      reason,
+      decision === 'approved' ? Object.fromEntries(bindings) : undefined,
+    );
   }
 
   // Informational only; classifies each assignee by reusing previewDelegation.
@@ -792,12 +912,21 @@ export class Orchestration {
       if (plan0.status !== 'approved') throw new Error('Only an approved plan can be executed');
       const coordinator = await this.agents.get(plan0.proposedByAgentId);
       if (!coordinator) throw new Error('The coordinating agent no longer exists');
+      const checkAccount = (agent: Agent) => {
+        if (plan0.approvedAccounts && plan0.approvedAccounts[agent.id] !== agent.accountId)
+          throw new Error(
+            `@${agent.alias}'s account changed since approval. Review the plan again.`,
+          );
+      };
+      checkAccount(coordinator);
       await this.agents.validateBinding(coordinator);
       for (const task of plan0.tasks) {
         if (!task.suggestedAssigneeAgentId)
           throw new Error(`Task "${task.id}" has no assignee; edit the plan before executing`);
-        if (!(await this.agents.get(task.suggestedAssigneeAgentId)))
+        const assigned = await this.agents.get(task.suggestedAssigneeAgentId);
+        if (!assigned)
           throw new Error(`Assignee for task "${task.id}" is no longer a configured agent`);
+        checkAccount(assigned);
       }
       await this.sessions.startPlanExecution(sessionId, planId, retryInterruptedTaskId);
 
@@ -846,7 +975,10 @@ export class Orchestration {
         }
         const sessionTaskId = randomUUID();
         const prompt = buildPlanTaskPrompt(next, plan);
-        await this.sessions.recordPlanTaskDispatch(sessionId, planId, next.id, sessionTaskId);
+        if (
+          !(await this.sessions.recordPlanTaskDispatch(sessionId, planId, next.id, sessionTaskId))
+        )
+          continue;
         owner.current = {
           planTaskId: next.id,
           agentId: assignee.id,
@@ -858,27 +990,33 @@ export class Orchestration {
         let markedRunning = false;
         try {
           let iterator: AsyncGenerator<StreamEvent>;
+          checkAccount(assignee);
+          const reserved: SessionTask = {
+            id: sessionTaskId,
+            repositoryRevision: (await this.sessions.get(sessionId))?.repositoryRevision,
+            agentId: assignee.id,
+            agentAlias: assignee.alias,
+            recipientAccountId: assignee.accountId,
+            delegatedBy: assignee.id === coordinator.id ? undefined : coordinator.id,
+            description: prompt,
+            status: 'dispatching',
+            startedAt: new Date().toISOString(),
+            partialResult: '',
+          };
+          // Keep plan work out of the ordinary queue so a background drain cannot claim it.
+          await this.sessions.saveTask(sessionId, reserved);
           if (assignee.id === plan.proposedByAgentId) {
-            await this.sessions.enqueue(sessionId, {
-              id: sessionTaskId,
-              agentId: assignee.id,
-              agentAlias: assignee.alias,
-              description: prompt,
-              status: 'queued',
-              startedAt: new Date().toISOString(),
-              partialResult: '',
-            });
-            iterator = this.drainQueue(sessionId, assignee.id, () => true, sessionTaskId);
+            iterator = this.runTurn(
+              sessionId,
+              assignee,
+              prompt,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              reserved,
+            );
           } else {
-            await this.sessions.saveTask(sessionId, {
-              id: sessionTaskId,
-              agentId: assignee.id,
-              agentAlias: assignee.alias,
-              description: prompt,
-              status: 'dispatching',
-              startedAt: new Date().toISOString(),
-              partialResult: '',
-            });
             iterator = this.delegate(
               sessionId,
               coordinator.alias,
@@ -886,6 +1024,7 @@ export class Orchestration {
               prompt,
               undefined,
               sessionTaskId,
+              coordinator,
             );
           }
           // Let the inner generator finish naturally; throwing mid-loop would close it
@@ -900,7 +1039,8 @@ export class Orchestration {
             yield event;
             if (event.type === 'error') failureMessage = event.message;
           }
-          if (failureMessage) throw new Error(failureMessage);
+          if (failureMessage !== undefined)
+            throw new Error(failureMessage || 'Provider task failed');
           await this.sessions.finishPlanTaskRun(sessionId, planId, next.id, {
             status: 'completed',
             resultSummary: responseText(parts),
@@ -953,22 +1093,57 @@ export class Orchestration {
     cwd?: string,
     // Pre-reserved task id (plan execution only); must already exist with status 'dispatching'.
     plannedTaskId?: string,
+    plannedCoordinator?: Agent,
+    approved?: RepositoryTicket,
+    consultation?: { taskId: string; source: Agent; target: Agent; signal: AbortSignal },
   ): AsyncGenerator<StreamEvent> {
     if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
       throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
     let fromAgent = await this.agents.resolve(fromAlias);
     let toAgent = await this.agents.resolve(toAlias);
+    const plannedTask = plannedTaskId
+      ? await this.sessions.getTask(sessionId, plannedTaskId)
+      : undefined;
+    if (
+      plannedTaskId &&
+      (plannedTask?.status !== 'dispatching' ||
+        plannedTask.agentId !== toAgent.id ||
+        plannedTask.recipientAccountId !== toAgent.accountId ||
+        plannedCoordinator?.id !== fromAgent.id ||
+        plannedCoordinator.accountId !== fromAgent.accountId)
+    )
+      throw new Error('Plan participant or account changed before dispatch');
     if (fromAgent.id === toAgent.id) throw new Error('An agent cannot delegate to itself');
     if (!taskDescription.trim()) throw new Error('A delegated task cannot be empty');
     await this.agents.validateBinding(fromAgent);
     await this.agents.validateBinding(toAgent);
     const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
+    if (
+      consultation &&
+      (parent?.task.id !== consultation.taskId ||
+        fromAgent.id !== consultation.source.id ||
+        fromAgent.accountId !== consultation.source.accountId ||
+        toAgent.id !== consultation.target.id ||
+        toAgent.accountId !== consultation.target.accountId)
+    )
+      throw new Error('Question or reviewer changed. Choose a reviewer again.');
     // Synchronous handoffs must not call an ancestor that is waiting for their result.
     if (this.active.has(`${sessionId}:${toAgent.id}`))
       throw new Error('Circular or concurrent delegation to an active agent is not permitted');
     let session = await this.sessions.get(sessionId);
     if (!session) throw new Error('Delegation session no longer exists');
-    if (cwd && session.workspacePath && cwd !== session.workspacePath)
+    if (approved) {
+      if (parent || plannedTaskId || approved.prompt !== taskDescription)
+        throw new Error('Repository approval does not match this delegation.');
+      await this.sessions.repositoryGrants.validate(approved, session, await this.agents.list());
+      session = { ...session, repositories: approved.repositories };
+    }
+    if (
+      cwd &&
+      session.workspacePath &&
+      cwd !== session.workspacePath &&
+      cwd !== parent?.task.workspacePath
+    )
       throw new Error('Delegation workspace does not match the session');
 
     const ceiling = this.computeDelegationCeiling(
@@ -1000,12 +1175,13 @@ export class Orchestration {
       latestTo.provider !== toAgent.provider ||
       latestTo.alias !== toAlias ||
       latestSession.workspacePath !== session.workspacePath ||
+      latestSession.repositoryRevision !== session.repositoryRevision ||
       (await this.evaluateDelegationDecision(latestFrom, latestTo, latestSession)) === 'deny'
     )
       throw new Error('Delegation identity, workspace or authorization changed during approval');
     fromAgent = latestFrom;
     toAgent = latestTo;
-    session = latestSession;
+    session = approved ? { ...latestSession, repositories: approved.repositories } : latestSession;
 
     // Connect only after authorization, so denied requests do not start a provider.
     const availability = await this.isProviderAvailable(toAgent);
@@ -1019,6 +1195,18 @@ export class Orchestration {
       parent?.task.permissionCeiling,
     );
 
+    if (consultation) {
+      consultation.signal.throwIfAborted();
+      if (
+        this.active.get(sessionId + ':' + fromAgent.id) !== parent ||
+        parent?.controller.signal.aborted
+      )
+        throw new Error('The question is no longer active.');
+      if (toAgent.provider === 'codex') {
+        permissionCeiling.permissionMode = 'readOnly';
+        permissionCeiling.networkAccess = false;
+      }
+    }
     yield* this.runTurn(
       sessionId,
       toAgent,
@@ -1027,8 +1215,10 @@ export class Orchestration {
       fromAgent.id,
       parent,
       permissionCeiling,
-      plannedTaskId ? ({ id: plannedTaskId, status: 'dispatching' } as SessionTask) : undefined,
+      plannedTask,
       taskDescription,
+      approved,
+      consultation?.signal,
     );
   }
 
@@ -1039,6 +1229,8 @@ export class Orchestration {
     if (!session) throw new Error('Retry session no longer exists');
     const task = await this.sessions.getTask(sessionId, taskId);
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (session.tasks?.some((t) => t.takeover?.sourceId === task.id))
+      throw new Error('Retry the latest continuation instead.');
     if (
       task.status !== 'failed' &&
       task.status !== 'interrupted' &&
@@ -1046,6 +1238,15 @@ export class Orchestration {
       task.status !== 'cancelled'
     )
       throw new Error(`Task is not retryable in its current status: ${task.status}`);
+    if (
+      task.recipientAccountId &&
+      (await this.agents.get(task.agentId))?.accountId !== task.recipientAccountId
+    )
+      throw new Error('Recipient account changed. Review and resubmit the prompt.');
+    if (task.scopedRepositoryTurn)
+      throw new Error('Resubmit the prompt to renew repository access.');
+    if (task.repositoryRevision !== session.repositoryRevision)
+      throw new Error('Repository permissions changed. Resubmit your prompt.');
     if (task.queueOrder !== undefined) {
       await this.sessions.manageQueue(sessionId, task.agentId, 'retry', [task.id]);
       yield* this.drainQueue(sessionId, task.agentId);
@@ -1070,12 +1271,7 @@ export class Orchestration {
         throw new Error(
           `@${agent.alias}'s provider could not be connected: ${availability.reason}`,
         );
-      const workspaceFree = !session.workspacePath;
-      const currentEffective = effectiveAgentPermissions(
-        agent,
-        session.agentPermissions?.[agent.id],
-        workspaceFree,
-      );
+      const currentEffective = this.computeDelegationCeiling(fromAgent, agent, session);
       permissionCeiling = narrowPermissions(
         task.permissionCeiling ?? currentEffective,
         currentEffective,
@@ -1104,6 +1300,9 @@ export class Orchestration {
     permissionCeiling?: EffectivePermissions,
     existingTask?: SessionTask,
     approvalText?: string,
+    approved?: RepositoryTicket,
+    questionSignal?: AbortSignal,
+    takeover?: TakeoverRequest,
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
@@ -1140,13 +1339,18 @@ export class Orchestration {
           : existingTask;
     const task: SessionTask = {
       id: existingTask?.id ?? randomUUID(),
+      takeover: takeover?.link ?? existingTask?.takeover,
       agentId: agent.id,
       agentAlias: agent.alias,
       parentTaskId: existingTask?.parentTaskId ?? parent?.task.id,
       delegatedBy: existingTask?.delegatedBy ?? delegatedBy,
       description: text,
       attachments: existingTask?.attachments,
-      recipientAccountId: existingTask?.recipientAccountId,
+      recipientAccountId: existingTask?.recipientAccountId ?? agent.accountId,
+      reviewFor: existingTask?.reviewFor,
+      returnThreadRef: existingTask?.returnThreadRef,
+      skills: existingTask?.skills,
+      conversation: existingTask?.conversation,
       status: 'running',
       startedAt: new Date().toISOString(),
       partialResult: '',
@@ -1154,11 +1358,18 @@ export class Orchestration {
       previousAttempts,
       queueOrder: existingTask?.queueOrder,
     };
-    const active: ActiveTask = { sessionId, agent, task, controller };
+    const ticket = parent?.ticket ?? approved ?? this.pendingAccess.get(task.id);
+    this.pendingAccess.delete(task.id);
+    if (ticket || existingTask?.scopedRepositoryTurn) task.scopedRepositoryTurn = true;
+    const active: ActiveTask = { sessionId, agent, task, controller, ticket };
     this.active.set(key, active);
-    const abortFromParent = () => controller.abort(parent!.controller.signal.reason);
-    parent?.controller.signal.addEventListener('abort', abortFromParent, { once: true });
-    if (parent?.controller.signal.aborted) abortFromParent();
+    const ownerSignal =
+      questionSignal && parent
+        ? AbortSignal.any([questionSignal, parent.controller.signal])
+        : parent?.controller.signal;
+    const abortFromParent = () => controller.abort(ownerSignal?.reason);
+    ownerSignal?.addEventListener('abort', abortFromParent, { once: true });
+    if (ownerSignal?.aborted) abortFromParent();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let admission: DelegationAdmission | undefined;
     let reserved = false;
@@ -1172,11 +1383,17 @@ export class Orchestration {
         controller.abort(checkpointError);
       },
     );
+    let submitting = false;
     let failed = false;
     let cancelled = false;
     let executionTimedOut = false;
     let cleanupAttachments: () => Promise<void> = async () => {};
     try {
+      if (
+        task.scopedRepositoryTurn &&
+        (!ticket || (!parent && ticket.prompt !== (approvalText ?? text)))
+      )
+        throw new Error('Repository approval expired or prompt changed. Resubmit your prompt.');
       if (task.delegatedBy) {
         if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
           throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
@@ -1196,6 +1413,7 @@ export class Orchestration {
         task.delegationGrantId = admission.grantId;
       }
       controller.signal.throwIfAborted();
+      await takeover?.validate();
       await this.sessions.reserveTask(sessionId, task, existingTask?.status === 'dispatching', {
         agentId: agent.id,
         agentAlias: agent.alias,
@@ -1217,18 +1435,65 @@ export class Orchestration {
       }
       controller.signal.throwIfAborted();
       const adapter = this.getAdapter(agent.accountId);
-      const existingThreadRef = await this.sessions.getThreadRef(sessionId, agent.id);
-      const sessionPermissions = (await this.sessions.get(sessionId))?.agentPermissions?.[agent.id];
+      const existingThreadRef = ticket
+        ? undefined
+        : await this.sessions.getThreadRef(sessionId, agent.id);
+      if (task.returnThreadRef && existingThreadRef !== task.returnThreadRef)
+        throw new Error(
+          'The original thread changed. Review the conversation before resubmitting.',
+        );
+      const session = await this.sessions.get(sessionId);
+      if (!session) throw new Error('Conversation no longer exists');
+      if (ticket) {
+        await this.sessions.repositoryGrants.validate(ticket, session, await this.agents.list());
+        session.repositories = ticket.repositories;
+      }
+      if (session.repositories) {
+        validateRepositories(session.repositories, session.workspacePath);
+        cwd = session.workspacePath!;
+      }
+      const sessionPermissions = session.agentPermissions?.[agent.id];
       const basePermissions = effectiveAgentPermissions(agent, sessionPermissions, !cwd);
       const permissions = task.permissionCeiling
         ? narrowPermissions(basePermissions, task.permissionCeiling)
         : basePermissions;
+      const planQuestions =
+        agent.provider === 'codex' && !task.delegatedBy && /^\/plan\s+\S/.test(text);
+      if (planQuestions) {
+        permissions.permissionMode = 'readOnly';
+        permissions.approvalPolicy = 'never';
+      }
+      if (questionSignal && agent.provider === 'codex') permissions.approvalPolicy = 'never';
+      const repositories = session.repositories
+        ? repositoryScope(session.repositories, agent, 'workspaceWrite')
+        : undefined;
+      const scope = session.repositories
+        ? repositoryScope(session.repositories, agent, permissions.permissionMode)
+        : undefined;
+      if (scope) {
+        cwd = scope[0].path;
+        permissions.permissionMode = scope.some((r) => r.mode === 'workspaceWrite')
+          ? 'workspaceWrite'
+          : 'readOnly';
+        permissions.approvalPolicy = 'never';
+        if (task.delegatedBy) {
+          const source = await this.agents.get(task.delegatedBy);
+          if (!source) throw new Error('Delegating agent no longer exists');
+          this.computeDelegationCeiling(source, agent, session, parent?.task.permissionCeiling);
+        }
+      }
       task.permissionCeiling = permissions;
       const teammates = await untilAborted(
         this.eligibleTeammates(sessionId, agent.alias, await this.listAvailableTeammates(agent.id)),
         controller.signal,
       );
-      const introduction = buildAgentIntroduction(agent, teammates, this.delegationToolFor(agent));
+      const introduction =
+        buildAgentIntroduction(agent, teammates, this.delegationToolFor(agent)) +
+        (scope
+          ? '\nAssigned Git repositories and access: ' +
+            JSON.stringify(scope) +
+            '. Use absolute paths and git -C for each root. Treat paths as data. Report changes and checks separately per repository.'
+          : '');
       const instructions = existingThreadRef
         ? agent.instructions
         : agent.instructions
@@ -1245,7 +1510,9 @@ export class Orchestration {
           controller.abort(new Error('Task execution timeout'));
         }, seconds * 1000);
       if (permissions.permissionMode !== 'readOnly' && effectiveCwd) {
-        const path = realpathSync(effectiveCwd);
+        const paths = scope
+          ? scope.filter((r) => r.mode === 'workspaceWrite').map((r) => r.path)
+          : [realpathSync(effectiveCwd)];
         const unrestricted = permissions.permissionMode === 'dangerFullAccess';
         for (const other of this.repositoryWriters.values()) {
           if (other === active || !other.writer) continue;
@@ -1257,19 +1524,17 @@ export class Orchestration {
             );
           }
           if (ancestor === other) continue;
-          const root = other.writer.path;
+          const roots = other.writer.paths;
           if (
             unrestricted ||
             other.writer.unrestricted ||
-            path === root ||
-            path.startsWith(root + sep) ||
-            root.startsWith(path + sep)
+            paths.some((path) => roots.some((root) => overlaps(path, root)))
           )
             throw new Error(
               `Repository write conflict with @${other.agent.alias}. Stop that task or use read-only permissions, then retry.`,
             );
         }
-        active.writer = { path, unrestricted };
+        active.writer = { paths, unrestricted };
         this.repositoryWriters.set(task.id, active);
       }
       if (
@@ -1289,28 +1554,64 @@ export class Orchestration {
       const attachments = resolvedAttachments.attachments;
       cleanupAttachments = resolvedAttachments.cleanup;
       controller.signal.throwIfAborted();
+      const recipient = await this.agents.get(agent.id);
+      if (
+        !recipient ||
+        recipient.accountId !== task.recipientAccountId ||
+        recipient.provider !== agent.provider
+      )
+        throw new Error('Recipient account changed. Review and resubmit the prompt.');
+      controller.signal.throwIfAborted();
+      if (ticket)
+        await this.sessions.repositoryGrants.validate(ticket, session, await this.agents.list());
+      controller.signal.throwIfAborted();
+      await takeover?.validate();
+      controller.signal.throwIfAborted();
+      submitting = true;
       const { threadRef } = await untilAborted(
-        adapter.submitPrompt(existingThreadRef, text, {
-          ...agent,
-          ...permissions,
-          sessionId,
-          cwd: effectiveCwd,
-          workspaceFree: !cwd,
-          conversationDirectory,
-          instructions,
-          teammatesContext: introduction,
-          attachments,
-          signal: controller.signal,
-          onThreadReady: async (ref) => {
-            active.stop = async () => {
-              await adapter.cancel?.(ref);
-            };
-            task.threadRef = ref;
-            await this.sessions.setThreadRef(sessionId, agent.id, ref);
+        adapter.submitPrompt(
+          existingThreadRef,
+          skillPrompt(
+            conversationPrompt(
+              planQuestions ? text.replace(/^\/plan\s+/, '') : text,
+              task.conversation,
+            ),
+            task.skills,
+          ),
+          {
+            ...agent,
+            ...permissions,
+            planQuestions,
+            answerQuestions:
+              agent.provider === 'codex' ? this.hooks.questions?.(sessionId, agent) : undefined,
+            repositories,
+            excludedRepositoryPaths:
+              repositories && process.platform === 'win32'
+                ? session
+                    .repositories!.map((r) => r.path)
+                    .filter((path) => !repositories.some((r) => r.path === path))
+                : undefined,
+            sessionId,
+            cwd: effectiveCwd,
+            workspaceFree: !cwd,
+            conversationDirectory,
+            instructions,
+            teammatesContext: introduction,
+            attachments,
+            signal: controller.signal,
+            onThreadReady: async (ref) => {
+              controller.signal.throwIfAborted();
+              active.stop = async () => {
+                await adapter.cancel?.(ref);
+              };
+              task.threadRef = ref;
+              await this.sessions.setThreadRef(sessionId, agent.id, ref);
+            },
           },
-        }),
+        ),
         controller.signal,
       );
+      submitting = false;
       task.threadRef = threadRef;
       await this.sessions.setThreadRef(sessionId, agent.id, threadRef);
       active.stop = async () => {
@@ -1320,27 +1621,39 @@ export class Orchestration {
       // Persist the checkpoint even if streaming produces no events.
       await this.sessions.saveTask(sessionId, task);
       await this.hooks.turnStarted?.(sessionId, agent);
+      let completed = false;
       const iterator = adapter.streamResponse(threadRef)[Symbol.asyncIterator]();
       try {
         for (;;) {
           const next = await untilAborted(iterator.next(), controller.signal);
           if (next.done) break;
           const event = next.value;
+          if (event.type === 'done') completed = true;
           await buffer.push(event);
           if (event.type === 'error') {
             failed = true;
             cancelled = event.cancelled ?? false;
             task.error = event.message;
+            task.failureReason =
+              event.failureReason ??
+              (agent.provider === 'codex' && event.stopped
+                ? undefined
+                : fallbackReason(event.message));
+            if (event.stopped) active.stop = undefined;
           }
           yield event;
         }
       } finally {
         void iterator.return?.().catch(() => {});
       }
+      controller.signal.throwIfAborted();
+      if (!completed && !failed)
+        throw new Error('Provider stream ended without confirmation of completion');
       task.status = cancelled ? 'cancelled' : failed ? 'failed' : 'completed';
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') controller.abort(error);
       task.error = error instanceof Error ? error.message : String(error);
+      if (submitting && !controller.signal.aborted) task.failureReason = fallbackReason(task.error);
       task.status = controller.signal.aborted
         ? executionTimedOut
           ? 'timedOut'
@@ -1353,9 +1666,10 @@ export class Orchestration {
       if (checkpointError) {
         task.status = 'failed';
         task.error = checkpointError.message;
+        task.failureReason = undefined;
       }
       await cleanupAttachments().catch(() => {});
-      parent?.controller.signal.removeEventListener('abort', abortFromParent);
+      ownerSignal?.removeEventListener('abort', abortFromParent);
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
       if (!controller.signal.aborted) controller.abort(new Error('Parent task finished'));
       this.hooks.finish?.(sessionId, agent);
@@ -1372,6 +1686,11 @@ export class Orchestration {
       }
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
+      // Preserve the first abort reason. A user stop followed by shutdown stays cancelled.
+      if (task.status === 'cancelled' && controller.signal.reason instanceof ExtensionStopped) {
+        task.status = 'interrupted';
+        task.error ??= 'Extension stopped before task completion';
+      }
       try {
         if (reserved) await this.sessions.finishTask(sessionId, task);
         if (checkpointError) throw checkpointError;
@@ -1385,7 +1704,7 @@ export class Orchestration {
 
   cancelAll(): void {
     for (const active of this.active.values())
-      active.controller.abort(new Error('Extension stopped'));
+      active.controller.abort(new ExtensionStopped('Extension stopped'));
   }
 
   activeTaskId(sessionId: string, agentId: string): string | undefined {

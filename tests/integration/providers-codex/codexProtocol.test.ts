@@ -94,6 +94,8 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
   const home = join(dir, 'runtime');
   const conversation = join(dir, 'conversation');
   const privateRepo = join(dir, 'private-repo');
+  const writable = join(dir, 'second repository');
+  await mkdir(join(writable, '.git'), { recursive: true });
   await Promise.all([home, conversation, privateRepo].map((path) => mkdir(path)));
   await writeFile(join(conversation, 'allowed.txt'), 'allowed');
   const opensslConfig = join(conversation, 'openssl.cnf');
@@ -109,8 +111,8 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
   const reads = [conversation, binary, process.execPath];
   const filesystem =
     process.platform === 'win32'
-      ? `{":root"="read",${JSON.stringify(privateRepo)}="deny"}`
-      : `{":minimal"="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
+      ? `{":root"="read",${JSON.stringify(privateRepo)}="deny",${JSON.stringify(writable)}="write",${JSON.stringify(join(writable, '.git'))}="read"}`
+      : `{":minimal"="read",${JSON.stringify(writable)}="write",${JSON.stringify(join(writable, '.git'))}="read",${reads.map((path) => `${JSON.stringify(path)}="read"`).join(',')}}`;
   client.spawn(
     binary,
     [
@@ -135,6 +137,26 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
     client.notify('initialized');
     await setupWindowsSandbox(client);
     if (process.platform === 'win32') {
+      await client.request('thread/start', {
+        cwd: conversation,
+        ephemeral: true,
+        approvalPolicy: 'never',
+        permissions: 'orpheus-repos-write-offline',
+        config: {
+          'windows.sandbox': 'elevated',
+          default_permissions: 'orpheus-repos-write-offline',
+          'permissions.orpheus-repos-write-offline': {
+            filesystem: {
+              ':root': 'read',
+              [privateRepo]: 'deny',
+              [conversation]: 'read',
+              [writable]: 'write',
+              [join(writable, '.git')]: 'read',
+            },
+            network: { enabled: false },
+          },
+        },
+      });
       // The pinned elevated sandbox rejects default-deny reads; verify it fails closed.
       await assert.rejects(
         client.request('thread/start', {
@@ -168,6 +190,34 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
     );
     assert.equal(allowed.exitCode, 0, allowed.stderr);
     assert.equal(allowed.stdout, 'allowed');
+    const write = async (path: string) =>
+      client.request<{ exitCode: number; stderr: string }>('command/exec', {
+        cwd: conversation,
+        command: [
+          process.execPath,
+          `--openssl-config=${opensslConfig}`,
+          '-e',
+          'require("node:fs").writeFileSync(process.argv[1],"ok")',
+          path,
+        ],
+      });
+    const changed = await write(join(writable, 'result.txt'));
+    assert.equal(changed.exitCode, 0, changed.stderr);
+    assert.equal(await readFile(join(writable, 'result.txt'), 'utf8'), 'ok');
+    for (const path of [join(conversation, 'denied.txt'), join(writable, '.git', 'denied.txt')]) {
+      if (process.platform === 'win32') {
+        await assert.rejects(
+          write(path),
+          (error) =>
+            error instanceof JsonRpcError &&
+            /EPERM|EACCES/.test(error.message) &&
+            error.message.includes(path),
+        );
+      } else {
+        assert.notEqual((await write(path)).exitCode, 0);
+      }
+      await assert.rejects(readFile(path), { code: 'ENOENT' });
+    }
     const deniedFile = join(privateRepo, 'denied.txt');
     const denied = client.request<{ exitCode: number; stdout: string }>('command/exec', {
       command: read(deniedFile),
@@ -425,7 +475,7 @@ test('pinned native runtime streams and resumes with retained credential-protect
 // a "mention" item, which was found live (2026-12-22) to never be read by the model at all
 // (it only discovers files via its own cwd exploration; a mentioned path outside cwd, true
 // of every Orpheus-managed attachment, silently goes unread). See docs/provider-capabilities.md.
-test('pinned native runtime sends localImage and inlines non-image attachment content, never via a dead mention reference', async () => {
+test('pinned native runtime delivers attachments inline and returns structured user answers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'orpheus-attachment-protocol-'));
   const home = join(root, 'native');
   const conversation = join(root, 'conversation');
@@ -479,6 +529,10 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     },
     (req, res) => {
       if (req.url?.includes('/responses')) {
+        if (req.method === 'GET') {
+          res.writeHead(426).end();
+          return;
+        }
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(chunk));
         req.on('end', () => {
@@ -491,12 +545,33 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
           );
           responses++;
           res.setHeader('content-type', 'text/event-stream');
-          const item = {
-            type: 'message',
-            id: 'fixture-message',
-            role: 'assistant',
-            content: [{ type: 'output_text', text: 'fixture reply' }],
-          };
+          const item =
+            responses === 1
+              ? {
+                  type: 'function_call',
+                  name: 'request_user_input',
+                  call_id: 'ask-context',
+                  id: 'fixture-question',
+                  arguments: JSON.stringify({
+                    questions: [
+                      {
+                        id: 'context',
+                        header: 'Policy',
+                        question: 'Which context?',
+                        options: [
+                          { label: 'Optional', description: 'Default' },
+                          { label: 'Required', description: 'Always explicit' },
+                        ],
+                      },
+                    ],
+                  }),
+                }
+              : {
+                  type: 'message',
+                  id: 'fixture-message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: 'fixture reply' }],
+                };
           for (const event of [
             { type: 'response.created', response: { id: 'fixture-response' } },
             { type: 'response.output_item.done', item },
@@ -550,6 +625,8 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
       'features.plugins=false',
       '-c',
       'features.apps=false',
+      '-c',
+      'features.default_mode_request_user_input=true',
       ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : []),
     ],
   }));
@@ -567,6 +644,13 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     const result = await adapter.submitPrompt(undefined, 'fixture prompt', {
       cwd: conversation,
       permissionMode: 'readOnly',
+      planQuestions: true,
+      answerQuestions: async (questions, _signal, blocking) => {
+        assert.equal(blocking, true);
+        return {
+          [questions[0].id]: { answers: ['fixture selected context'] },
+        };
+      },
       attachments: [
         { path: imagePath, originalName: 'swatch.png', mimeType: 'image/png', kind: 'image' },
         { path: textPath, originalName: 'notes.txt', mimeType: 'text/plain', kind: 'text' },
@@ -581,6 +665,14 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     );
     assert.ok(responses >= 1);
     const sent = requestBodies.join('\n');
+    const reply = JSON.parse(requestBodies.at(-1)!).input.find(
+      (item: { type: string; call_id: string }) =>
+        item.type === 'function_call_output' && item.call_id === 'ask-context',
+    );
+    assert.ok(reply, 'Missing request_user_input result');
+    assert.deepEqual(JSON.parse(reply.output), {
+      answers: { context: { answers: ['fixture selected context'] } },
+    });
     assert.match(sent, /fixture attachment text/, 'attachment content must be inlined verbatim');
     assert.doesNotMatch(
       sent,

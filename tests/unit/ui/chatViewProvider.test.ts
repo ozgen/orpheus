@@ -1,3 +1,5 @@
+import { RepositoryGrants, promptRoots } from '../../../src/permissions/repositoryGrants.ts';
+import { ClaudeFileGrants } from '../../../src/providers/claude/claudeFileGrants.ts';
 import {
   ClaudeAdapterRegistry,
   CLAUDE_UNAVAILABLE_REASON,
@@ -34,6 +36,7 @@ async function setup(
   claudeAdapters: ClaudeAdapterRegistry | Record<string, unknown> = new ClaudeAdapterRegistry(),
   claudeAvailable: () => boolean = () => false,
   withAttachments = false,
+  fileGrants?: ClaudeFileGrants,
 ) {
   const adapter = createFakeCodexAdapter(
     withAttachments ? { attachments: { images: true, text: true } } : undefined,
@@ -44,7 +47,19 @@ async function setup(
   const storage = new FileStorage(dir);
   const accounts = new AccountStore(storage);
   const agents = new AgentStore(storage, accounts);
-  const sessions = new SessionStore(storage);
+  const grants = new Map<string, string>();
+  const sessions = new SessionStore(
+    storage,
+    new RepositoryGrants({
+      get: async (k) => grants.get(k),
+      store: async (k, v) => {
+        grants.set(k, v);
+      },
+      delete: async (k) => {
+        grants.delete(k);
+      },
+    }),
+  );
   await accounts.create({
     id: 'account',
     label: 'Account',
@@ -56,7 +71,7 @@ async function setup(
   const clipboardWrites: string[] = [];
   const clipboardReplies: HostMessage[] = [];
   const picks: Record<string, unknown>[] = [];
-  const openDialogPicks: { fsPath: string }[][] = [];
+  const openDialogPicks: { fsPath: string; scheme?: string }[][] = [];
   const menus: unknown[][] = [];
   const warnings: { message: string; detail?: string }[] = [];
   let warningChoice = 'Delete';
@@ -115,7 +130,14 @@ async function setup(
       },
       showQuickPick: async (items: unknown[]) => {
         menus.push(items);
-        return picks.shift() ?? { mode: 'conversation' };
+        const pick = picks.shift();
+        if (pick?.all) return items;
+        if (typeof pick?.prefix === 'string')
+          return items.find((item) =>
+            (item as { label: string }).label.startsWith(String(pick.prefix)),
+          );
+        if (typeof pick?.row === 'number') return items[pick.row];
+        return pick ?? { mode: 'conversation' };
       },
       showOpenDialog: async () => openDialogPicks.shift() ?? undefined,
       showInformationMessage: async () => undefined,
@@ -149,6 +171,8 @@ async function setup(
     async () => [],
     approveDelegation,
     {
+      questions: (id, agent) => (questions, signal, blocking) =>
+        provider.answerQuestions(id, agent, questions, signal, blocking),
       prepare: async () => {
         await provider.refresh();
         const cwd = await provider.prepareWorkspace('default');
@@ -183,6 +207,16 @@ async function setup(
     claudeAvailable,
     undefined,
     attachmentStorage,
+    fileGrants,
+    {
+      get: async (k) => grants.get(k),
+      store: async (k, v) => {
+        grants.set(k, v);
+      },
+      delete: async (k) => {
+        grants.delete(k);
+      },
+    },
   );
   const host = provider as unknown as {
     view: unknown;
@@ -208,6 +242,7 @@ async function setup(
     sessions,
     agents,
     provider,
+    orchestration,
     host,
     registry,
     states,
@@ -285,6 +320,32 @@ test('selecting a configured Claude agent automatically revalidates native authe
     assert.deepEqual(refreshed, ['claude']);
   } finally {
     await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('a new chat previews the actual workspace before Send and respects general conversation', async () => {
+  const { dir, repo, api, host, provider, states, sessions } = await setup();
+  try {
+    await provider.newChat();
+    const id = states.at(-1)!.sessionId;
+    assert.ok(id);
+    assert.equal(states.at(-1)?.workspaceLabel, 'Repo');
+    assert.equal(states.at(-1)?.workspaceFree, false);
+    assert.equal((await sessions.get(id))?.workspacePath, undefined);
+
+    api.workspace.workspaceFolders = [{ uri: { fsPath: join(repo, 'src') }, name: 'Source' }];
+    await provider.refresh();
+    assert.equal(states.at(-1)?.workspaceLabel, repo);
+    api.workspace.workspaceFolders.push({ uri: { fsPath: dir }, name: 'Other' });
+    await provider.refresh();
+    assert.match(states.at(-1)?.workspaceLabel ?? '', /Choose a workspace/);
+
+    await host.selectWorkspace();
+    assert.equal(states.at(-1)?.workspaceFree, true);
+    assert.match(states.at(-1)?.workspaceLabel ?? '', /No workspace/);
+    assert.equal(await provider.prepareWorkspace(id), undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -715,15 +776,19 @@ test('T042 Account layer: a cross-account delegation approval names both account
       'Share this diff',
       'default',
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const approval = states.at(-1)?.pendingApprovals.find((a) => a.agentAlias === 'reviewer');
-    assert.match(approval?.summary ?? '', /Cross-account delegation/);
-    assert.match(approval?.summary ?? '', /Account/);
-    assert.match(approval?.summary ?? '', /Secondary Account/);
-    assert.match(approval?.summary ?? '', /Share this diff/);
+    const reviewerApproval = () =>
+      states.at(-1)?.pendingApprovals.find((a) => a.agentAlias === 'reviewer');
+    for (let i = 0; i < 500 && !reviewerApproval(); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const approval = reviewerApproval();
+    assert.ok(approval, 'the reviewer approval did not appear');
+    assert.match(approval.summary, /Cross-account delegation/);
+    assert.match(approval.summary, /Account/);
+    assert.match(approval.summary, /Secondary Account/);
+    assert.match(approval.summary, /Share this diff/);
     await host.handleMessage({
       type: 'resolveApproval',
-      requestId: approval!.requestId,
+      requestId: approval.requestId,
       decision: 'deny',
     });
     assert.equal(await pending, false);
@@ -2266,7 +2331,7 @@ test('a mention cannot silently drop another agent’s draft', async () => {
 });
 for (const mode of ['run', 'plan'] as const)
   test('follow-up drains after ' + mode, async () => {
-    const { dir, sessions, host, adapter } = await setup(false);
+    const { dir, sessions, host, adapter, states } = await setup(false);
     try {
       await sessions.create('default');
       const q = { type: 'queueAction', sessionId: 'default', agentId: 'coder' } as const;
@@ -2300,12 +2365,16 @@ for (const mode of ['run', 'plan'] as const)
           sessionId: 'default',
           planId: 'plan-1',
         });
-      for (
-        let i = 0;
-        i < 100 && (await sessions.get('default'))?.tasks?.[1]?.status !== 'completed';
-        i++
-      )
-        await new Promise((r) => setTimeout(r, 5));
+      // The task can appear completed while the queue worker is still active.
+      // Wait for the settled view before removing the session directory.
+      const settled = () => {
+        const state = states.at(-1);
+        return (
+          state?.tasks?.[1]?.status === 'completed' && !state.busy && !state.agentExecution?.coder
+        );
+      };
+      for (let i = 0; i < 500 && !settled(); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(settled(), 'follow-up did not reach an idle view');
       assert.equal((await sessions.get('default'))?.tasks?.[1]?.status, 'completed');
       assert.equal(adapter.calls.length, 2);
     } finally {
@@ -2402,7 +2471,7 @@ test('discussion keeps user guidance and shares only the edited quote with the s
       agentId: 'coder',
       role: 'assistant',
       content: 'private notes and suggestion',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:00Z',
     });
     const message = {
       type: 'submitPrompt',
@@ -2413,6 +2482,7 @@ test('discussion keeps user guidance and shares only the edited quote with the s
       text: '@coder prefers 1. Check 2.',
       discussion: {
         sourceId: 'coder',
+        sourceTimestamp: '2026-12-27T14:00:00Z',
         sourceAlias: 'coder',
         accountId: 'other',
         quote: 'suggestion',
@@ -2425,6 +2495,22 @@ test('discussion keeps user guidance and shares only the edited quote with the s
           discussion: { ...message.discussion, accountId: 'account' },
         }),
       /recipient/,
+    );
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, sourceTimestamp: 'stale' },
+        }),
+      /quoted agent/,
+    );
+    await assert.rejects(
+      () =>
+        host.handleMessage({
+          ...message,
+          discussion: { ...message.discussion, sourceTaskId: 'missing' },
+        }),
+      /quoted agent/,
     );
     await host.handleMessage(message);
     const tasks = (await sessions.get('default'))!.tasks!;
@@ -2476,7 +2562,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       agentId: 'claude',
       role: 'assistant',
       content: 'Use A or B',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:01Z',
     });
     await host.handleMessage({
       type: 'submitPrompt',
@@ -2487,6 +2573,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       text: 'Verify option B',
       discussion: {
         sourceId: 'claude',
+        sourceTimestamp: '2026-12-27T14:00:01Z',
         sourceAlias: 'claude',
         accountId: 'account',
         quote: 'Use A or B',
@@ -2498,7 +2585,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       agentId: 'coder',
       role: 'assistant',
       content: 'Check B with a benchmark',
-      timestamp: new Date().toISOString(),
+      timestamp: '2026-12-27T14:00:02Z',
     });
     await host.handleMessage({
       type: 'submitPrompt',
@@ -2509,6 +2596,7 @@ test('Claude to Codex and back requires separate user submissions and preserves 
       text: 'I agree on A. Reconsider B.',
       discussion: {
         sourceId: 'coder',
+        sourceTimestamp: '2026-12-27T14:00:02Z',
         sourceAlias: 'coder',
         accountId: 'anthropic',
         quote: 'Check B with a benchmark',
@@ -2525,6 +2613,892 @@ test('Claude to Codex and back requires separate user submissions and preserves 
     });
     assert.deepEqual(connections, ['anthropic']);
     assert.equal(adapter.calls.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('review survives reopening, returns only on user request and ends after the recommendation', async () => {
+  const { dir, sessions, host, agents, adapter } = await setup(false);
+  try {
+    await agents.create({ id: 'peer', alias: 'peer', provider: 'codex', accountId: 'account' });
+    await agents.create({ id: 'third', alias: 'third', provider: 'codex', accountId: 'account' });
+    await sessions.create('default');
+    await host.submitPrompt('coder', 'Propose a design');
+    const original = (await sessions.get('default'))!.tasks![0];
+    assert.equal(original.status, 'completed');
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'peer' });
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'peer',
+      agentAlias: 'peer',
+      text: 'Challenge this',
+      discussion: {
+        sourceId: 'coder',
+        sourceAlias: 'coder',
+        sourceTaskId: original.id,
+        sourceTimestamp: original.finishedAt,
+        accountId: 'account',
+        quote: 'Option A',
+      },
+    });
+    const reopened = new SessionStore(new FileStorage(dir));
+    const review = (await reopened.get('default'))!.tasks![1];
+    assert.equal(review.status, 'completed', review.error);
+    assert.deepEqual(review.reviewFor, {
+      agentId: 'coder',
+      accountId: 'account',
+      threadRef: original.threadRef,
+    });
+    assert.equal(adapter.calls.length, 2);
+    const reply = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      text: 'Explain the tradeoffs',
+      discussion: {
+        returning: true,
+        sourceId: 'peer',
+        sourceAlias: 'peer',
+        sourceTaskId: review.id,
+        sourceTimestamp: review.finishedAt,
+        accountId: 'account',
+        quote: 'Only edited critique',
+      },
+    } as const;
+    await assert.rejects(
+      host.handleMessage({ ...reply, agentId: 'third', agentAlias: 'third' }),
+      /participants changed/,
+    );
+    await host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'coder' });
+    await sessions.setThreadRef('default', 'coder', 'replacement');
+    await assert.rejects(host.handleMessage(reply), /original thread/i);
+    assert.equal(adapter.calls.length, 2);
+    await sessions.setThreadRef('default', 'coder', original.threadRef!);
+    await host.handleMessage(reply);
+    assert.equal(adapter.calls.length, 3);
+    assert.match(adapter.calls[2].prompt, /revised recommendation/);
+    assert.match(adapter.calls[2].prompt, /Only edited critique/);
+    assert.doesNotMatch(adapter.calls[2].prompt, /Hello from fake Codex/);
+    assert.equal(adapter.calls[2].threadRef, original.threadRef);
+    assert.notEqual(review.threadRef, original.threadRef);
+    assert.equal((await reopened.get('default'))!.tasks![2].reviewFor, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('skill picker checks trust, account and revision and freezes only the selected instructions for a queued turn', async () => {
+  const { dir, api, host, clipboardReplies, sessions, adapter, states } = await setup(false);
+  const original = process.env.CODEX_HOME;
+  try {
+    process.env.CODEX_HOME = dir;
+    const path = join(dir, 'skills', 'fixture');
+    await mkdir(path, { recursive: true });
+    const file = join(path, 'SKILL.md');
+    await writeFile(file, '---\nname: fixture-it\ndescription: Test\n---\nFirst instructions');
+    api.workspace.isTrusted = false;
+    await assert.rejects(host.handleMessage({ type: 'listSkills' }), /Trust/);
+    api.workspace.isTrusted = true;
+    await host.handleMessage({ type: 'listSkills' });
+    const catalog = clipboardReplies.at(-1)!;
+    assert.ok(catalog.type === 'skillList');
+    const choice = catalog.skills.find((s) => s.name === 'fixture-it')!;
+    assert.ok(choice);
+    assert.ok(!JSON.stringify(choice).includes('First instructions'));
+    await host.handleMessage({ type: 'previewSkill', choice });
+    assert.equal(clipboardReplies.at(-1)?.type, 'skillPreview');
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'coder', true);
+    const message = {
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      skillAccountId: 'account',
+      skills: [choice],
+      text: '$fixture-it check',
+    } as const;
+    const request = { ...message, skills: [choice] };
+    await assert.rejects(host.handleMessage({ ...request, skillAccountId: 'other' }), /recipient/);
+    await assert.rejects(host.handleMessage({ ...request, mode: 'steer' }), /separate turn/);
+    await host.handleMessage(request);
+    const task = (await sessions.get('default'))!.tasks![0];
+    assert.equal(task.description, request.text);
+    assert.equal(task.skills?.[0].instructions, 'First instructions');
+    assert.ok(!JSON.stringify(states.at(-1)).includes('First instructions'));
+    await writeFile(file, '---\nname: fixture-it\n---\nNew instructions');
+    await assert.rejects(host.handleMessage(request), /changed/);
+    await host.handleMessage({
+      type: 'queueAction',
+      sessionId: 'default',
+      agentId: 'coder',
+      action: 'run',
+      ids: [task.id],
+    });
+    assert.equal(adapter.calls.length, 1);
+    assert.match(adapter.calls[0].prompt, /First instructions/);
+    assert.doesNotMatch(adapter.calls[0].prompt, /New instructions/);
+    assert.equal((await sessions.get('default'))?.history[0].content, request.text);
+  } finally {
+    if (original === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = original;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+for (const action of [
+  'approve',
+  'deny',
+  'stop',
+  'disconnect',
+  'rebind',
+  'task-change',
+  'untrusted',
+]) {
+  test(
+    'Claude approvals stay bound to the active chat and task: ' + action,
+    { timeout: 10000 },
+    async () => {
+      const t = await setup(false, undefined, undefined, new ClaudeAdapterRegistry(), () => true);
+      try {
+        await t.accounts.create({
+          id: 'claude',
+          provider: 'claude',
+          label: 'Claude',
+          credentialHandle: {},
+        });
+        await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+        await t.sessions.create('default');
+        await t.sessions.setWorkspacePath('default', t.repo);
+        await t.sessions.setThreadRef('default', 'c', 'native');
+        const controller = new AbortController();
+        const request = {
+          sessionId: 'default',
+          threadId: 'native',
+          cwd: t.repo,
+          tool: 'Write',
+          input: { file_path: 'decision.md', content: 'example' },
+          signal: controller.signal,
+        };
+        assert.equal(await t.provider.requestClaudeApproval('claude', request), false);
+        let task = 'task1';
+        t.orchestration.activeTaskId = () => task;
+        t.orchestration.isActive = () => true;
+        assert.equal(await t.provider.requestClaudeApproval('account', request), false);
+        assert.equal(
+          await t.provider.requestClaudeApproval('claude', { ...request, cwd: 'other' }),
+          false,
+        );
+        const posted = new Promise<PendingApproval>((resolve) => {
+          t.host.view = {
+            webview: {
+              postMessage: (message: HostMessage) => {
+                if (message.type === 'state' && message.state.pendingApprovals[0])
+                  resolve(message.state.pendingApprovals[0]);
+              },
+            },
+          };
+        });
+        const pending = t.provider.requestClaudeApproval('claude', request);
+        const approval = await posted;
+        assert.equal(approval.taskId, 'task1');
+        assert.equal(approval.summary, 'Write');
+        assert.deepEqual(approval.context?.input, request.input);
+        assert.deepEqual(
+          Array.from(approval.options ?? [], (o) => o.id),
+          ['approve', 'deny'],
+        );
+        if (action === 'stop') controller.abort();
+        if (action === 'disconnect') t.provider.rejectApprovalsForAccount('claude');
+        if (action === 'rebind') await t.sessions.setThreadRef('default', 'c', 'other');
+        if (action === 'task-change') task = 'other';
+        if (action === 'untrusted') t.api.workspace.isTrusted = false;
+        await t.host.handleMessage({
+          type: 'resolveApproval',
+          requestId: approval.requestId,
+          decision: action === 'deny' ? 'deny' : 'approve',
+        });
+        assert.equal(await pending, action === 'approve');
+      } finally {
+        await rm(t.dir, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+for (const choice of ['workspace', 'conversation'] as const) {
+  test(
+    'Claude ' + choice + ' approval is offered and reused only for direct eligible requests',
+    { timeout: 10000 },
+    async () => {
+      let value: string | undefined;
+      const grants = new ClaudeFileGrants({
+        get: async () => value,
+        store: async (_, raw) => {
+          value = raw;
+        },
+        delete: async () => {
+          value = undefined;
+        },
+      });
+      const t = await setup(
+        false,
+        undefined,
+        undefined,
+        {
+          isConnected: () => false,
+          statusFor: () => ({
+            inferenceReady: true,
+            configDirectory: 'config',
+            executable: '/claude',
+            version: '1',
+          }),
+        },
+        () => true,
+        false,
+        grants,
+      );
+      try {
+        await t.accounts.create({
+          id: 'claude',
+          provider: 'claude',
+          label: 'Claude',
+          credentialHandle: {},
+        });
+        await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+        await t.sessions.create('default');
+        await t.sessions.setWorkspacePath('default', t.repo);
+        await t.sessions.setThreadRef('default', 'c', 'native');
+        const task = {
+          id: 'task1',
+          agentId: 'c',
+          description: 'edit',
+          startedAt: 'now',
+          status: 'running' as const,
+          partialResult: '',
+        };
+        await t.sessions.saveTask('default', task);
+        t.orchestration.activeTaskId = () => task.id;
+        t.orchestration.isActive = () => true;
+        const request = {
+          sessionId: 'default',
+          threadId: 'native',
+          cwd: t.repo,
+          tool: 'Write',
+          input: { file_path: join(t.repo, 'decision.md'), content: 'example' },
+          signal: new AbortController().signal,
+        };
+        let decision: string = choice;
+        const cards: string[][] = [];
+        t.host.view = {
+          webview: {
+            postMessage: (message: HostMessage) => {
+              if (message.type !== 'state') return;
+              const approval = message.state.pendingApprovals[0];
+              if (!approval) return;
+              cards.push(Array.from(approval.options ?? [], (o) => o.id));
+              void t.host.handleMessage({
+                type: 'resolveApproval',
+                requestId: approval.requestId,
+                decision,
+              });
+            },
+          },
+        };
+        const ask = (tool = 'Write') =>
+          t.provider.requestClaudeApproval('claude', { ...request, tool });
+        assert.equal(await ask(), true);
+        assert.deepEqual(cards, [['approve', 'conversation', 'workspace', 'deny']]);
+        decision = 'deny';
+        assert.equal(await ask(), true);
+        assert.equal(cards.length, 1);
+        assert.equal(await ask('Bash'), false);
+        assert.deepEqual(cards.at(-1), ['approve', 'deny']);
+        await t.sessions.saveTask('default', { ...task, delegatedBy: 'coder' });
+        assert.equal(await ask(), false);
+        assert.deepEqual(cards.at(-1), ['approve', 'deny']);
+        await t.sessions.saveTask('default', task);
+        await grants.revoke((await grants.list())[0].id);
+        assert.equal(await ask(), false);
+        t.orchestration.activeTaskId = () => undefined;
+        t.orchestration.isActive = () => false;
+        const configure = () =>
+          t.host.handleMessage({
+            type: 'configurePermissions',
+            sessionId: 'default',
+            agentAlias: 'cla',
+          });
+        await configure();
+        const writeOption = () =>
+          (t.menus.at(-1) as { label: string }[]).find((option) => option.label === 'Write')!;
+        t.picks.push(writeOption(), { id: choice });
+        t.setWarningChoice('Allow');
+        await configure();
+        assert.equal((await grants.list())[0].tool, 'Write');
+        await configure();
+        t.picks.push(writeOption(), { id: 'ask' });
+        await configure();
+        assert.deepEqual(await grants.list(), []);
+      } finally {
+        await rm(t.dir, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+test('repository picker attaches unopened local roots only on confirmation and supports reset', async () => {
+  const t = await setup(false);
+  try {
+    const extra = join(t.dir, 'external');
+    await mkdir(join(extra, '.git'), { recursive: true });
+    const manage = () => t.host.handleMessage({ type: 'manageRepositories', sessionId: 'default' });
+    for (const choice of ['Cancel', 'Apply']) {
+      t.openDialogPicks.push([{ scheme: 'file', fsPath: extra }]);
+      t.picks.push({ action: 'add' }, { action: 'save' });
+      t.setWarningChoice(choice);
+      await manage();
+      assert.equal(
+        (await t.sessions.get('default'))?.repositories?.length,
+        choice === 'Apply' ? 2 : undefined,
+      );
+    }
+    assert.deepEqual((await t.sessions.get('default'))?.repositories?.[1].access, []);
+    t.picks.push({ row: 2 }, { row: 2 }, { action: 'save' });
+    await manage();
+    assert.equal(
+      (await t.sessions.get('default'))?.repositories?.[1].access[0].mode,
+      'workspaceWrite',
+    );
+    const coder = t.states.at(-1)?.agents.find((a) => a.alias === 'coder');
+    assert.match(coder?.repositoryAccess ?? '', /external \(read only\)/);
+    t.picks.push({ action: 'mode' }, { value: 'workspaceWrite' });
+    await t.host.handleMessage({
+      type: 'configurePermissions',
+      sessionId: 'default',
+      agentAlias: 'coder',
+    });
+    assert.match(
+      t.states.at(-1)?.agents.find((a) => a.alias === 'coder')?.repositoryAccess ?? '',
+      /external \(write\)/,
+    );
+    t.picks.push({ action: 'reset' });
+    await manage();
+    assert.equal((await t.sessions.get('default'))?.repositories, undefined);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('prompted repository approvals deny, expire, remember and revoke without broadening the next turn', async () => {
+  const t = await setup(false);
+  try {
+    const path = join(t.dir, 'web client');
+    await mkdir(join(path, '.git'), { recursive: true });
+    const request = 'Update "' + path + '"';
+    const send = () => t.host.submitPrompt('coder', request);
+    t.setWarningChoice('Deny');
+    await assert.rejects(send(), /denied/);
+    assert.equal(t.adapter.calls.length, 0);
+    await t.sessions.setAgentPermissions('default', 'coder', {
+      permissionMode: 'workspaceWrite',
+    });
+    await assert.rejects(send(), /denied/);
+    assert.equal(t.adapter.calls.length, 0);
+    t.setWarningChoice('Allow once');
+    await send();
+    assert.equal(t.adapter.calls[0]?.options?.repositories?.[1].mode, 'workspaceWrite');
+    assert.equal(await t.sessions.getThreadRef('default', 'coder'), undefined);
+    assert.equal((await t.sessions.get('default'))?.repositories, undefined);
+    await t.host.submitPrompt('coder', 'hello');
+    assert.equal(t.adapter.calls[1]?.options?.repositories, undefined);
+    t.setWarningChoice('Always allow');
+    await send();
+    const count = t.warnings.length;
+    t.setWarningChoice('Deny');
+    await send();
+    assert.equal(t.warnings.length, count);
+    const [grant] = await t.sessions.repositoryGrants.list();
+    assert.equal(grant.agentId, 'coder');
+    await t.sessions.repositoryGrants.remove((g) => g.id === grant.id);
+    await assert.rejects(send(), /denied/);
+    t.setWarningChoice('Allow for this conversation');
+    await send();
+    assert.equal((await t.sessions.get('default'))?.repositories?.length, 2);
+    await t.host.submitPrompt('coder', 'now review the changes');
+    assert.equal(t.adapter.calls.at(-1)?.options?.repositories?.length, 2);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('prompt root matching ignores links, shell expressions and relative paths', async () => {
+  const t = await setup(false);
+  try {
+    assert.deepEqual(promptRoots('https://example.com' + t.repo + ' ./repo $(pwd) unrelated'), []);
+    assert.equal(promptRoots(t.repo + ' and `' + t.repo + '`').length, 1);
+    if (process.platform === 'win32') {
+      const second = join(t.dir, 'frontend client');
+      await mkdir(join(second, '.git'), { recursive: true });
+      assert.deepEqual(
+        promptRoots('Review "' + second.replaceAll('\\', '/') + '"'),
+        promptRoots('Review "' + second + '"'),
+      );
+      t.setWarningChoice('Deny');
+      await assert.rejects(t.host.submitPrompt('coder', 'Review "' + second + '"'), /denied/);
+      assert.match(t.warnings.at(-1)?.detail ?? '', /read files outside/);
+      assert.equal(t.adapter.calls.length, 0);
+    }
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('delegated path requests approve both agents while preserving the independent delegation gate', async () => {
+  let handoffs = 0;
+  const t = await setup(false, undefined, async () => {
+    handoffs++;
+    return true;
+  });
+  try {
+    const path = join(t.dir, 'frontend');
+    await mkdir(join(path, '.git'), { recursive: true });
+    await t.agents.create({
+      id: 'web',
+      alias: 'frontend',
+      provider: 'codex',
+      accountId: 'account',
+    });
+    await t.sessions.create('default');
+    for (const id of ['coder', 'web'])
+      await t.sessions.setAgentPermissions('default', id, { permissionMode: 'workspaceWrite' });
+    t.setWarningChoice('Allow once');
+    await t.host.handleMessage({ type: 'composerAgentSelected', agentAlias: 'frontend' });
+    const result = await t.provider.requestDelegation('coder', 'frontend', 'Update ' + path);
+    assert.equal(result.error, undefined);
+    assert.match(t.warnings[0].detail!, /@coder.*Read and write/);
+    assert.match(t.warnings[0].detail!, /@frontend.*Read and write/);
+    assert.equal(handoffs, 1);
+    assert.equal(t.adapter.calls[0].options?.repositories?.[1].mode, 'workspaceWrite');
+    assert.equal(await t.sessions.getThreadRef('default', 'web'), undefined);
+    t.setWarningChoice('Deny');
+    await assert.rejects(
+      t.host.submitPrompt('coder', 'delegate to @frontend to update ' + path),
+      /denied/,
+    );
+    assert.match(t.warnings.at(-1)?.detail ?? '', /@frontend/);
+    assert.equal(t.adapter.calls.length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('revocation after queuing prevents provider submission', async () => {
+  const t = await setup(false);
+  try {
+    const path = join(t.dir, 'external');
+    await mkdir(join(path, '.git'), { recursive: true });
+    await t.sessions.create('default');
+    await t.sessions.setQueuePaused('default', 'coder', true);
+    t.setWarningChoice('Always allow');
+    await t.host.submitPrompt('coder', 'Review ' + path);
+    const [grant] = await t.sessions.repositoryGrants.list();
+    assert.equal(grant.mode, 'readOnly');
+    await t.sessions.repositoryGrants.remove((g) => g.id === grant.id);
+    await t.sessions.setQueuePaused('default', 'coder', false);
+    await assert.rejects(t.orchestration.drainQueue('default', 'coder').next(), /access changed/);
+    assert.equal(t.adapter.calls.length, 0);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('pending question consults reviewers without answering, excludes secrets and waits for user selection', async () => {
+  const t = await setup(
+    false,
+    async () => ({ available: true }),
+    async () => true,
+  );
+  try {
+    t.registry.ensureConnected = async () => t.adapter as never;
+    for (const alias of ['reviewer', 'architect'])
+      await t.agents.create({ id: alias, alias, provider: 'codex', accountId: 'account' });
+    let result: unknown;
+    t.adapter.streamResponse = async function* () {
+      if (t.adapter.calls.length === 1) {
+        result = await t.adapter.calls[0].options!.answerQuestions!(
+          [
+            {
+              id: 'context',
+              header: 'Policy',
+              question: 'Which context?',
+              isSecret: false,
+              options: [
+                { label: 'Optional', description: 'Use default' },
+                { label: 'Required', description: 'Always explicit' },
+              ],
+            },
+            {
+              id: 'token',
+              header: 'Secret',
+              question: 'Never forward this',
+              isSecret: true,
+              options: null,
+            },
+            {
+              id: 'reason',
+              header: 'Reason',
+              question: 'Which constraints?',
+              isSecret: false,
+              options: null,
+            },
+          ],
+          new AbortController().signal,
+          true,
+        );
+      }
+      yield { type: 'delta', text: 'Choice 2\nAvoid ambiguity.' };
+      yield { type: 'done' };
+    };
+    await t.sessions.create('default');
+    await t.sessions.setAgentPermissions('default', 'coder', { permissionMode: 'workspaceWrite' });
+    const submit = t.host.submitPrompt('coder', '/plan Ask me about contexts');
+    const current = () => t.states.at(-1)?.questions?.[0];
+    const wait = async (index: number) => {
+      for (let i = 0; i < 300 && current()?.index !== index; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      assert.equal(current()?.index, index);
+      return current()!.id;
+    };
+    const id = await wait(0);
+    assert.equal(t.adapter.calls[0].options?.planQuestions, true);
+    assert.equal(t.adapter.calls[0].options?.permissionMode, 'readOnly');
+    assert.equal(t.adapter.calls[0].options?.approvalPolicy, 'never');
+    assert.equal(t.adapter.calls[0].prompt, 'Ask me about contexts');
+    t.picks.push({ all: true });
+    t.setWarningChoice('Review all listed questions');
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'discuss' });
+    assert.equal(current()?.error, undefined);
+    assert.equal(current()?.reviews.length, 2, JSON.stringify(current()));
+    assert.equal(current()?.reviews[0].recommendation, undefined);
+    for (const call of t.adapter.calls.slice(1)) {
+      assert.equal(call.options?.permissionMode, 'readOnly');
+      assert.match(call.prompt, /Which constraints/);
+      assert.doesNotMatch(call.prompt, /Never forward/);
+    }
+    t.picks.push({ row: 0 });
+    t.setWarningChoice('Share this question');
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'consult' });
+    assert.equal(current()?.reviews.at(-1)?.recommendation, 1);
+    assert.match(t.adapter.calls.at(-1)!.prompt, /Prior review/);
+    assert.equal(result, undefined);
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'option', index: 1 });
+    const secret = await wait(1);
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'skip' });
+    await t.host.handleMessage({ type: 'questionAction', id: secret, action: 'consult' });
+    assert.equal(t.adapter.calls.length, 4);
+    await t.host.handleMessage({ type: 'questionAction', id: secret, action: 'skip' });
+    await t.host.handleMessage({ type: 'questionAction', id: await wait(2), action: 'custom' });
+    await submit;
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      context: { answers: ['Required'] },
+      reason: { answers: ['Renamed'] },
+    });
+    assert.equal(current(), undefined);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+async function takeoverFixture() {
+  const t = await setup(
+    false,
+    async () => ({ available: true }),
+    async () => true,
+  );
+  t.registry.ensureConnected = async () => t.adapter as never;
+  for (const alias of ['backup', 'last'])
+    await t.agents.create({ id: alias, alias, provider: 'codex', accountId: 'account' });
+  t.adapter.streamResponse = async function* () {
+    const n = t.adapter.calls.length;
+    if (n < 3) {
+      yield { type: 'delta', text: 'Progress ' + n };
+      yield {
+        type: 'error',
+        message: 'Usage limit reached',
+        failureReason: 'quota',
+        stopped: true,
+      };
+    } else {
+      yield { type: 'delta', text: 'Finished' };
+      yield { type: 'done' };
+    }
+  };
+  return t;
+}
+
+test('manual takeover previews an editable draft and leaves the original attempt and queue intact', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.host.submitPrompt('coder', 'Implement API');
+    const source = (await t.sessions.get('default'))!.tasks![0];
+    assert.equal(t.adapter.calls.length, 1);
+    assert.equal(source.status, 'failed');
+    assert.ok(t.states.at(-1)?.takeoverTasks?.includes(source.id));
+    t.picks.push({ row: 0 });
+    await t.host.handleMessage({ type: 'takeoverTask', sessionId: 'default', taskId: source.id });
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.text, /Implement API/);
+    assert.match(draft.text, /Progress 1/);
+    t.setWarningChoice('Cancel');
+    const send = () =>
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: 'Edited handover',
+      });
+    await send();
+    assert.equal(t.adapter.calls.length, 1);
+    t.setWarningChoice('Continue');
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'done' };
+    };
+    await send();
+    await send();
+    const after = (await t.sessions.get('default'))!;
+    assert.equal(t.adapter.calls.length, 2);
+    assert.equal(t.adapter.calls[1].prompt, 'Edited handover');
+    assert.equal(after.tasks![0].partialResult, 'Progress 1');
+    assert.equal(after.tasks![1].takeover?.sourceId, source.id);
+    assert.equal(after.queuePaused?.coder, true);
+    await assert.rejects(t.orchestration.retry('default', source.id).next(), /latest continuation/);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('opt-in fallback handles a chain once per agent and preserves independent threads', async () => {
+  const t = await takeoverFixture();
+  try {
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 0 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Implement API');
+    const after = (await t.sessions.get('default'))!;
+    assert.equal(t.adapter.calls.length, 3, JSON.stringify(t.states.at(-1)?.error));
+    assert.deepEqual(
+      after.tasks?.map((task) => task.status),
+      ['failed', 'failed', 'completed'],
+    );
+    assert.deepEqual(after.tasks?.at(-1)?.takeover?.visited, ['coder', 'backup', 'last']);
+    assert.match(t.adapter.calls[2].prompt, /Progress 1/);
+    assert.match(t.adapter.calls[2].prompt, /Progress 2/);
+    assert.equal(new Set(Object.values(after.providerThreadRefs)).size, 3);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback refuses to silently expand permissions or send a cancelled task', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.sessions.create('default');
+    await t.sessions.setAgentPermissions('default', 'backup', { permissionMode: 'workspaceWrite' });
+    t.picks.push({ row: 2 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Implement API');
+    assert.equal(t.adapter.calls.length, 1);
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.recipient, /workspaceWrite/);
+    await t.host.handleMessage({ type: 'sendHandover', sessionId: 'default', id: draft.id });
+    assert.equal(t.states.at(-1)?.handover, undefined);
+    assert.equal(t.adapter.calls.length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex quota before first output requires explicit consent for native Claude takeover', async () => {
+  const t = await setup(false, undefined, undefined, { isConnected: () => false }, () => true);
+  try {
+    await t.accounts.create({
+      id: 'claude',
+      provider: 'claude',
+      label: 'Claude account',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'c', alias: 'cla', provider: 'claude', accountId: 'claude' });
+    t.registry.ensureConnected = async () => t.adapter as never;
+    t.adapter.streamResponse = async function* () {
+      if (t.adapter.calls.length === 1)
+        yield { type: 'error', message: 'Limit reached', failureReason: 'quota', stopped: true };
+      else yield { type: 'done' };
+    };
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { row: 0 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    await t.host.submitPrompt('coder', 'Fix the tests');
+    assert.equal(t.adapter.calls.length, 1);
+    const draft = t.states.at(-1)!.handover!;
+    assert.match(draft.recipient, /@cla .*Claude account/);
+    assert.match(draft.text, /Fix the tests/);
+    const send = () =>
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: draft.text,
+      });
+    t.setWarningChoice('Continue');
+    await send();
+    assert.equal(t.adapter.calls.length, 1);
+    assert.match(t.warnings.at(-1)!.detail!, /without a verified filesystem sandbox/);
+    t.setWarningChoice('Authorize and continue');
+    await send();
+    assert.equal(t.adapter.calls.length, 2);
+    assert.equal(t.adapter.calls[1].threadRef, undefined);
+    assert.equal((await t.sessions.get('default'))!.tasks!.at(-1)?.recipientAccountId, 'claude');
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback handles rejected turn start and skips unrelated missing accounts', async () => {
+  const t = await takeoverFixture();
+  try {
+    await t.accounts.create({
+      id: 'obsolete',
+      provider: 'codex',
+      label: 'Old',
+      credentialHandle: {},
+    });
+    await t.agents.create({ id: 'old', alias: 'old', provider: 'codex', accountId: 'obsolete' });
+    await t.accounts.remove('obsolete');
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    let attempts = 0;
+    const submit = t.adapter.submitPrompt;
+    t.adapter.submitPrompt = async (...args) => {
+      if (attempts++ === 0)
+        throw new Error('Codex app-server error -32603: HTTP 429 Too Many Requests');
+      return submit(...args);
+    };
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'done' };
+    };
+    await t.host.submitPrompt('coder', 'Recover before the first token');
+    const tasks = (await t.sessions.get('default'))!.tasks!;
+    assert.equal(attempts, 2);
+    assert.equal(tasks[0].failureReason, 'quota');
+    assert.equal(tasks[1].agentId, 'backup');
+    assert.equal(tasks[1].status, 'completed');
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('authorization failures never trigger fallback and stale drafts cannot be sent', async () => {
+  const t = await takeoverFixture();
+  try {
+    t.picks.push({ row: 1 }, { prefix: '@coder ' }, { prefix: '@backup ' }, { row: 1 });
+    t.setWarningChoice('Enable fallback');
+    await t.host.handleMessage({ type: 'configureFallback', sessionId: 'default' });
+    t.adapter.streamResponse = async function* () {
+      yield { type: 'error', message: 'Permission denied', stopped: true };
+    };
+    await t.host.submitPrompt('coder', 'Check the workspace');
+    assert.equal(t.adapter.calls.length, 1);
+    t.picks.push({ prefix: '@backup ' });
+    const taskId = (await t.sessions.get('default'))!.tasks![0].id;
+    await t.host.handleMessage({ type: 'takeoverTask', sessionId: 'default', taskId });
+    const draft = t.states.at(-1)!.handover!;
+    await t.sessions.setAgentPermissions('default', 'backup', { permissionMode: 'workspaceWrite' });
+    t.setWarningChoice('Continue');
+    await assert.rejects(
+      t.host.handleMessage({
+        type: 'sendHandover',
+        sessionId: 'default',
+        id: draft.id,
+        text: draft.text,
+      }),
+      /changed/,
+    );
+    assert.equal(t.adapter.calls.length, 1);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('conversation context reaches the intended provider while stored prompts remain unexpanded', async () => {
+  const { dir, host, sessions, states, adapter } = await setup(false);
+  try {
+    await host.submitPrompt('coder', 'Earlier payment question');
+    await sessions.finishTask('default', {
+      id: 'proposal',
+      agentId: 'cla',
+      agentAlias: 'cla',
+      status: 'completed',
+      startedAt: 'start',
+      finishedAt: 'finish',
+      description: 'Design a URL shortener',
+      partialResult: 'progress and URL design',
+      responseParts: [
+        { type: 'text', id: 'progress', text: 'private progress' },
+        {
+          type: 'text',
+          id: 'final',
+          text: 'URL shortener with expiration and aliases',
+          finalAnswer: true,
+        },
+      ],
+    });
+    const set = (mode: 'shared' | 'selected' | 'independent') =>
+      host.handleMessage({ type: 'setContextMode', sessionId: 'default', mode });
+    await set('selected');
+    const proposal = states.at(-1)!.contextMessages!.at(-1)!;
+    assert.equal(proposal.author, '@cla');
+    assert.equal(proposal.text, 'URL shortener with expiration and aliases');
+    const submit = (mode: 'shared' | 'selected', ids: string[], accountId = 'account') =>
+      host.handleMessage({
+        type: 'submitPrompt',
+        sessionId: 'default',
+        agentId: 'coder',
+        agentAlias: 'coder',
+        mode: 'queue',
+        text: 'Review the proposed architecture',
+        contextSelection: { mode, accountId, ids },
+      });
+    await assert.rejects(submit('selected', [proposal.id], 'other'), /recipient changed/);
+    await assert.rejects(submit('selected', []), /Select at least/);
+    await submit('selected', [proposal.id]);
+    assert.match(adapter.calls.at(-1)!.prompt, /@cla\n> URL shortener/);
+    assert.doesNotMatch(adapter.calls.at(-1)!.prompt, /payment|private progress/);
+    const stored = await new SessionStore(new FileStorage(dir)).get('default');
+    assert.equal(stored?.contextMode, 'selected');
+    assert.equal(stored?.history.at(-2)?.content, 'Review the proposed architecture');
+    assert.equal(stored?.tasks?.at(-1)?.conversation?.messages.length, 1);
+    await set('shared');
+    const ids = states
+      .at(-1)!
+      .contextMessages!.slice(-6)
+      .map((m) => m.id);
+    await assert.rejects(submit('shared', ids.slice(1)), /context or recipient changed/);
+    await submit('shared', ids);
+    assert.match(adapter.calls.at(-1)!.prompt, /Earlier payment question[\s\S]*URL shortener/);
+    await assert.rejects(submit('shared', ids), /context or recipient changed/);
+    await set('independent');
+    await assert.rejects(submit('selected', [proposal.id]), /context or recipient changed/);
+    await host.submitPrompt('coder', 'Independent request');
+    assert.equal(adapter.calls.at(-1)!.prompt, 'Independent request');
+    assert.equal(adapter.calls.at(-1)!.threadRef, adapter.calls[1].threadRef);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

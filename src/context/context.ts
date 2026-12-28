@@ -10,6 +10,11 @@ export interface TeammateInfo {
 // undefined means no delegation mechanism is active for this connection.
 export type DelegationTool = 'delegate_to_agent' | 'delegate_task';
 
+export const delegationTaskGuidance =
+  'Preserve the user’s constraints. Separate literal output from work the teammate must perform. ' +
+  'Use exact-output wording only for text the user explicitly requires verbatim. ' +
+  'For a marker plus a reason, ask the teammate to include the marker and explain the reason in their own words.';
+
 // Injected once per thread to avoid repeating the introduction on every turn.
 export function buildAgentIntroduction(
   self: Agent,
@@ -33,7 +38,7 @@ export function buildAgentIntroduction(
   );
   lines.push(
     delegationTool
-      ? `Use ${delegationTool} for Orpheus handoffs.`
+      ? `Use ${delegationTool} for Orpheus handoffs. ${delegationTaskGuidance}`
       : 'Delegation to Orpheus teammates is not available on this connection right now.',
   );
   if (teammates.length === 0)
