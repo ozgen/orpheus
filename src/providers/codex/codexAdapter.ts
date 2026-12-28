@@ -606,14 +606,15 @@ export class CodexAdapter implements ProviderAdapter {
     if (
       repositories &&
       (!this.experimentalApi ||
-        process.platform === 'win32' ||
         options.workspaceFree ||
         options.permissionMode === 'dangerFullAccess' ||
         !repositories.length ||
         options.cwd !== repositories[0].path)
     )
       throw new Error('Cannot enforce repository permissions for this turn.');
-    const scopeKey = JSON.stringify(repositories ?? null);
+    const windowsRepositories = repositories && process.platform === 'win32';
+    const excluded = windowsRepositories ? (options.excludedRepositoryPaths ?? []) : [];
+    const scopeKey = repositories ? JSON.stringify([repositories, excluded]) : 'null';
     if (
       threadRef &&
       this.loadedThreads.has(threadRef) &&
@@ -633,7 +634,7 @@ export class CodexAdapter implements ProviderAdapter {
     const repositoryProfiles: Record<string, unknown> = {};
     if (repositories) {
       const roots: string[] = [];
-      for (const { path } of repositories) {
+      for (const path of [...repositories.map((r) => r.path), ...excluded]) {
         if (
           repositoryRoot(path) !== path ||
           [...this.protectedPaths, ...roots].some((root) => overlaps(root, path))
@@ -642,7 +643,10 @@ export class CodexAdapter implements ProviderAdapter {
         roots.push(path);
       }
       for (const mode of ['read', 'write']) {
-        const filesystem: Record<string, string> = { ':minimal': 'read' };
+        const filesystem: Record<string, string> = {
+          [windowsRepositories ? ':root' : ':minimal']: 'read',
+        };
+        for (const path of excluded) filesystem[path] = 'deny';
         if (process.platform === 'linux' && this.runtimeCommand)
           filesystem[this.runtimeCommand] = 'read';
         for (const repo of repositories) {
@@ -695,6 +699,7 @@ export class CodexAdapter implements ProviderAdapter {
           network: { enabled: false },
         },
         ...this.protectedProfiles(),
+        ...(windowsRepositories ? { 'windows.sandbox': 'elevated' } : {}),
         ...repositoryProfiles,
       },
       // Advertise one delegation mechanism only, with an available handler.

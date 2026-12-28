@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { SecretStore } from '../accounts/secretStore.types.ts';
 import type { Agent } from '../agents/agents.types.ts';
 import type { Session } from '../sessions/sessions.types.ts';
 import { effectiveAgentPermissions } from './agentPermissions.ts';
-import { type Repository, repositoryRoot, validateRepositories } from './repositories.ts';
+import {
+  type Repository,
+  isDrivePath,
+  repositoryRoot,
+  validateRepositories,
+} from './repositories.ts';
 
 type Access = Repository['access'][number];
 export type RequestAccess = Access & { path: string; identity: string; alias: string };
@@ -52,6 +57,7 @@ export function promptRoots(text: string) {
     )
       continue;
     const path = value.startsWith('~/') ? join(homedir(), value.slice(2)) : value;
+    if (process.platform === 'win32' && !isDrivePath(path)) continue;
     if (isAbsolute(path) && existsSync(join(path, '.git'))) paths.add(repositoryRoot(path));
   }
   return [...paths];
@@ -88,7 +94,7 @@ export function buildRequest(
 ) {
   if (!session.workspacePath)
     throw new Error('Choose a primary Git workspace before requesting repository access.');
-  const primary = realpathSync(session.workspacePath);
+  const primary = repositoryRoot(session.workspacePath);
   const external = paths.filter((p) => p !== primary);
   if (!external.length) return;
   const participants = [sender];
@@ -104,8 +110,8 @@ export function buildRequest(
       if (!participants.some((p) => p.id === recipient.id)) participants.push(recipient);
     }
   }
-  if (process.platform === 'win32' || participants.some((a) => a.provider !== 'codex'))
-    throw new Error('Multiple repositories require Codex agents on macOS or Linux.');
+  if (participants.some((a) => a.provider !== 'codex'))
+    throw new Error('Multiple repositories require Codex agents.');
   const repositories = initialRepositories(session, agents);
   const requested: RequestAccess[] = [];
   const write =
@@ -203,7 +209,7 @@ export class RepositoryGrants {
     if (
       session.id !== ticket.sessionId ||
       !session.workspacePath ||
-      realpathSync(session.workspacePath) !== ticket.primary ||
+      repositoryRoot(session.workspacePath) !== ticket.primary ||
       session.repositoryRevision !== ticket.revision ||
       ticket.requested.some(
         (r) =>

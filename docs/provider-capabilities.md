@@ -303,7 +303,9 @@ inference remain pending live-provider validation.
 
 Codex on macOS and Linux uses named profiles with minimal system reads, per-root read/write rules, protected credential paths, and read-only Git and agent configuration directories. The agent shield caps write access. Full access never overrides repository boundaries. Approval escalation is disabled. A delegated recipient must fit within the sender's repository permissions. The runtime starts in the first assigned root.
 
-Claude, Copilot, Gemini and Windows Codex cannot currently enforce this default-deny filesystem policy through the Orpheus adapters. They remain available in single-workspace conversations. Native sandbox permissions do not constrain independent MCP servers or prevent information sharing via prompts and results.
+Native Windows uses the elevated sandbox with root reads, explicit denials for unassigned attached roots and protected paths, and the same write limits. The manual and prompt approval dialogs disclose broader reads. An unrelated directory outside the attached set can be readable. Choose Linux under WSL for minimal reads.
+
+Claude, Copilot and Gemini lack multi-root support in Orpheus. They remain available in single-workspace conversations. Native sandbox permissions do not constrain independent MCP servers or prevent information sharing via prompts and results.
 
 ### Repository approvals in chat
 

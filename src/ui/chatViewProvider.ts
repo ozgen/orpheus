@@ -40,7 +40,7 @@ import {
   promptRoots,
   type RepositoryTicket,
 } from '../permissions/repositoryGrants.ts';
-import { pickRepositories } from './repositoryPicker.ts';
+import { pickRepositories, repositoryWarning } from './repositoryPicker.ts';
 import {
   containsRoot,
   repositoryScope,
@@ -835,7 +835,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 )
                 .join(' · ');
             } catch (error) {
-              if (a.provider === 'codex' && process.platform !== 'win32')
+              if (a.provider === 'codex')
                 repositoryAccess =
                   'No access yet. Include a local repository path to request access.';
               else executionBlockedReason = (error as Error).message;
@@ -1325,6 +1325,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           {
             modal: true,
             detail:
+              repositoryWarning +
               details +
               '\n\n' +
               text.slice(0, 350) +

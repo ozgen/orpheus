@@ -355,3 +355,7 @@ Use a native folder picker and confirmed session snapshot. Validate canonical ro
 ## Accepted decision for prompted access
 
 Match literal Git roots in user text only. Use conversation assignments for conversation approval. Bind one-turn access to a queued task and its delegated work in memory. Keep persistent grants in SecretStorage, activated only for explicitly referenced roots. Check grants again before dispatch. Isolate scoped provider threads and retain native sandbox enforcement.
+
+### Windows repository permissions (accepted design)
+
+Use the pinned elevated native sandbox for Windows drive paths. Require explicit selection in the repository approval dialog with a broader-read warning. Deny unassigned attached roots and protected paths. Restrict writes to assigned writable roots with metadata exceptions. Bind thread reuse to both assigned and excluded paths. Keep the default-deny read profile on Linux, including WSL, and macOS. Never fall back to unrestricted execution.

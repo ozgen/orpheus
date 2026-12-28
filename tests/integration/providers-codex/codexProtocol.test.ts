@@ -137,6 +137,26 @@ test('pinned native filesystem policy reads its directory and denies an unrelate
     client.notify('initialized');
     await setupWindowsSandbox(client);
     if (process.platform === 'win32') {
+      await client.request('thread/start', {
+        cwd: conversation,
+        ephemeral: true,
+        approvalPolicy: 'never',
+        permissions: 'orpheus-repos-write-offline',
+        config: {
+          'windows.sandbox': 'elevated',
+          default_permissions: 'orpheus-repos-write-offline',
+          'permissions.orpheus-repos-write-offline': {
+            filesystem: {
+              ':root': 'read',
+              [privateRepo]: 'deny',
+              [conversation]: 'read',
+              [writable]: 'write',
+              [join(writable, '.git')]: 'read',
+            },
+            network: { enabled: false },
+          },
+        },
+      });
       // The pinned elevated sandbox rejects default-deny reads; verify it fails closed.
       await assert.rejects(
         client.request('thread/start', {

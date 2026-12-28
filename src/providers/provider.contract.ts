@@ -40,6 +40,7 @@ export interface PromptAttachment {
 }
 
 export interface PromptOptions {
+  excludedRepositoryPaths?: string[];
   repositories?: import('../permissions/repositories.ts').RepositoryScope[];
   model?: string;
   reasoningEffort?: string;

@@ -786,84 +786,33 @@ test('writer reservation stays held until provider interruption is acknowledged'
   }
 });
 
-test(
-  'repository permissions follow account, restrict cwd and delegation and expire on edits',
-  { skip: process.platform === 'win32' },
-  async () => {
-    const { dir, sessions, agents } = await setupTwoAgentsOneAccount();
-    try {
-      const { mkdir, realpath } = await import('node:fs/promises');
-      const paths = await Promise.all(
-        ['api', 'web'].map(async (name) => {
-          const path = join(dir, name);
-          await mkdir(join(path, '.git'), { recursive: true });
-          return realpath(path);
-        }),
-      );
-      const grant = (agentId: string) => ({
-        agentId,
-        accountId: 'acc-1',
-        mode: 'workspaceWrite' as const,
-      });
-      const repos = [
-        { path: paths[0], access: [grant('agent-2')] },
-        { path: paths[1], access: [grant('agent-1'), grant('agent-2')] },
-      ];
-      const id = 'session-1';
-      await sessions.setWorkspacePath(id, paths[0]);
-      await assert.rejects(
-        sessions.setRepositories(id, paths[0], undefined, [repos[0], repos[0]]),
-        /Duplicate/,
-      );
-      await sessions.setRepositories(id, paths[0], undefined, repos);
-      const adapter = createFakeCodexAdapter();
-      const o = new Orchestration(
-        agents,
-        sessions,
-        () => adapter,
-        async () => [],
-      );
-      const run = async () => {
-        for await (const event of o.handlePrompt(id, 'cox', 'test')) void event;
-      };
-      await run();
-      assert.equal(adapter.calls[0].options?.cwd, paths[1]);
-      assert.equal(adapter.calls[0].options?.permissionMode, 'readOnly');
-      assert.equal(adapter.calls[0].options?.instructions?.includes(paths[0]), false);
-      assert.match(
-        JSON.stringify(await o.previewDelegation(id, 'cox', 'reviewer')),
-        /expand repository/,
-      );
-      const revision = (await sessions.get(id))!.repositoryRevision;
-      await assert.rejects(sessions.setWorkspacePath(id, null), /Disconnect/);
-      await assert.rejects(sessions.setRepositories(id, paths[0], undefined, repos), /changed/);
-      repos[0].access.push(grant('agent-1'));
-      await sessions.setRepositories(id, paths[0], revision, repos);
-      assert.equal(await sessions.getThreadRef(id, 'agent-1'), undefined);
-      await sessions.setAgentPermissions(id, 'agent-1', { permissionMode: 'workspaceWrite' });
-      await run();
-      assert.deepEqual(
-        adapter.calls[1].options?.repositories?.map((r) => r.path),
-        paths,
-      );
-      assert.equal(adapter.calls[1].options?.permissionMode, 'workspaceWrite');
-      const { repositoryScope } = await import('../../../src/permissions/repositories.ts');
-      const awaitAgent = await agents.resolve('cox');
-      assert.throws(
-        () => repositoryScope(repos, { ...awaitAgent, accountId: 'other' }, 'workspaceWrite'),
-        /Assign repository/,
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  'secondary repository lock excludes a writer in a different conversation',
-  { skip: process.platform === 'win32' },
-  async () => {
-    const { dir, sessions, agents } = await setupTwoAgentsOneAccount();
+test('repository permissions follow account, restrict cwd and delegation and expire on edits', async () => {
+  const { dir, sessions, agents } = await setupTwoAgentsOneAccount();
+  try {
+    const { mkdir, realpath } = await import('node:fs/promises');
+    const paths = await Promise.all(
+      ['api', 'web'].map(async (name) => {
+        const path = join(dir, name);
+        await mkdir(join(path, '.git'), { recursive: true });
+        return realpath(path);
+      }),
+    );
+    const grant = (agentId: string) => ({
+      agentId,
+      accountId: 'acc-1',
+      mode: 'workspaceWrite' as const,
+    });
+    const repos = [
+      { path: paths[0], access: [grant('agent-2')] },
+      { path: paths[1], access: [grant('agent-1'), grant('agent-2')] },
+    ];
+    const id = 'session-1';
+    await sessions.setWorkspacePath(id, paths[0]);
+    await assert.rejects(
+      sessions.setRepositories(id, paths[0], undefined, [repos[0], repos[0]]),
+      /Duplicate/,
+    );
+    await sessions.setRepositories(id, paths[0], undefined, repos);
     const adapter = createFakeCodexAdapter();
     const o = new Orchestration(
       agents,
@@ -871,41 +820,86 @@ test(
       () => adapter,
       async () => [],
     );
-    const first = o.handlePrompt('session-1', 'cox', 'modify both');
-    try {
-      const { mkdir, realpath } = await import('node:fs/promises');
-      const repos = await Promise.all(
-        ['api', 'web'].map(async (name) => {
-          const path = join(dir, name);
-          await mkdir(join(path, '.git'), { recursive: true });
-          return {
-            path: await realpath(path),
-            access: [{ agentId: 'agent-1', accountId: 'acc-1', mode: 'workspaceWrite' as const }],
-          };
-        }),
-      );
-      await sessions.setWorkspacePath('session-1', repos[0].path);
-      await sessions.setRepositories('session-1', repos[0].path, undefined, repos);
-      await sessions.setAgentPermissions('session-1', 'agent-1', {
-        permissionMode: 'workspaceWrite',
-      });
-      await sessions.create('other');
-      await sessions.setAgentPermissions('other', 'agent-2', { permissionMode: 'workspaceWrite' });
-      await first.next();
-      const rev = (await sessions.get('session-1'))!.repositoryRevision;
-      await assert.rejects(
-        sessions.setRepositories('session-1', repos[0].path, rev, undefined),
-        /Finish active/,
-      );
-      await assert.rejects(
-        o.handlePrompt('other', 'reviewer', 'conflict', repos[1].path).next(),
-        /write conflict/,
-      );
-      assert.equal(adapter.calls.length, 1);
-      for await (const event of first) void event;
-    } finally {
-      await first.return(undefined);
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
+    const run = async () => {
+      for await (const event of o.handlePrompt(id, 'cox', 'test')) void event;
+    };
+    await run();
+    assert.equal(adapter.calls[0].options?.cwd, paths[1]);
+    if (process.platform === 'win32')
+      assert.deepEqual(adapter.calls[0].options?.excludedRepositoryPaths, [paths[0]]);
+    assert.equal(adapter.calls[0].options?.permissionMode, 'readOnly');
+    assert.equal(adapter.calls[0].options?.instructions?.includes(paths[0]), false);
+    assert.match(
+      JSON.stringify(await o.previewDelegation(id, 'cox', 'reviewer')),
+      /expand repository/,
+    );
+    const revision = (await sessions.get(id))!.repositoryRevision;
+    await assert.rejects(sessions.setWorkspacePath(id, null), /Disconnect/);
+    await assert.rejects(sessions.setRepositories(id, paths[0], undefined, repos), /changed/);
+    repos[0].access.push(grant('agent-1'));
+    await sessions.setRepositories(id, paths[0], revision, repos);
+    assert.equal(await sessions.getThreadRef(id, 'agent-1'), undefined);
+    await sessions.setAgentPermissions(id, 'agent-1', { permissionMode: 'workspaceWrite' });
+    await run();
+    assert.deepEqual(
+      adapter.calls[1].options?.repositories?.map((r) => r.path),
+      paths,
+    );
+    assert.equal(adapter.calls[1].options?.permissionMode, 'workspaceWrite');
+    const { repositoryScope } = await import('../../../src/permissions/repositories.ts');
+    const awaitAgent = await agents.resolve('cox');
+    assert.throws(
+      () => repositoryScope(repos, { ...awaitAgent, accountId: 'other' }, 'workspaceWrite'),
+      /Assign repository/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('secondary repository lock excludes a writer in a different conversation', async () => {
+  const { dir, sessions, agents } = await setupTwoAgentsOneAccount();
+  const adapter = createFakeCodexAdapter();
+  const o = new Orchestration(
+    agents,
+    sessions,
+    () => adapter,
+    async () => [],
+  );
+  const first = o.handlePrompt('session-1', 'cox', 'modify both');
+  try {
+    const { mkdir, realpath } = await import('node:fs/promises');
+    const repos = await Promise.all(
+      ['api', 'web'].map(async (name) => {
+        const path = join(dir, name);
+        await mkdir(join(path, '.git'), { recursive: true });
+        return {
+          path: await realpath(path),
+          access: [{ agentId: 'agent-1', accountId: 'acc-1', mode: 'workspaceWrite' as const }],
+        };
+      }),
+    );
+    await sessions.setWorkspacePath('session-1', repos[0].path);
+    await sessions.setRepositories('session-1', repos[0].path, undefined, repos);
+    await sessions.setAgentPermissions('session-1', 'agent-1', {
+      permissionMode: 'workspaceWrite',
+    });
+    await sessions.create('other');
+    await sessions.setAgentPermissions('other', 'agent-2', { permissionMode: 'workspaceWrite' });
+    await first.next();
+    const rev = (await sessions.get('session-1'))!.repositoryRevision;
+    await assert.rejects(
+      sessions.setRepositories('session-1', repos[0].path, rev, undefined),
+      /Finish active/,
+    );
+    await assert.rejects(
+      o.handlePrompt('other', 'reviewer', 'conflict', repos[1].path).next(),
+      /write conflict/,
+    );
+    assert.equal(adapter.calls.length, 1);
+    for await (const event of first) void event;
+  } finally {
+    await first.return(undefined);
+    await rm(dir, { recursive: true, force: true });
+  }
+});

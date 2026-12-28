@@ -10,12 +10,16 @@ import {
   validateRepositories,
 } from '../permissions/repositories.ts';
 
+export const repositoryWarning =
+  process.platform === 'win32'
+    ? 'Windows Codex can read files outside these repositories. Unassigned attached repositories are denied. Writes are limited to approved roots. Use a WSL workspace for stricter read isolation.\n\n'
+    : '';
+
 export async function pickRepositories(session: Session, agents: Agent[]) {
   const primary = session.workspacePath;
   if (!primary) throw new Error('Choose a primary Git workspace using Change first.');
   const eligible = agents.filter((a) => a.provider === 'codex');
-  if (process.platform === 'win32' || !eligible.length)
-    throw new Error('Multiple repositories require a Codex agent on macOS or Linux.');
+  if (!eligible.length) throw new Error('Multiple repositories require a Codex agent.');
   const ceiling = (a: Agent) =>
     effectiveAgentPermissions(a, session.agentPermissions?.[a.id]).permissionMode;
   const draft = initialRepositories(session, eligible);
@@ -114,7 +118,8 @@ export async function pickRepositories(session: Session, agents: Agent[]) {
         }
       }
       const detail = repositories
-        ? repositories
+        ? repositoryWarning +
+          repositories
             .map(
               (r) =>
                 r.path +

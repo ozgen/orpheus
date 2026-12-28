@@ -1464,6 +1464,12 @@ export class Orchestration {
           ...agent,
           ...permissions,
           repositories,
+          excludedRepositoryPaths:
+            repositories && process.platform === 'win32'
+              ? session
+                  .repositories!.map((r) => r.path)
+                  .filter((path) => !repositories.some((r) => r.path === path))
+              : undefined,
           sessionId,
           cwd: effectiveCwd,
           workspaceFree: !cwd,

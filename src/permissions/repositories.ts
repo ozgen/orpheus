@@ -21,9 +21,16 @@ export function overlaps(a: string, b: string) {
   return containsRoot(a, b) || containsRoot(b, a);
 }
 
+export function isDrivePath(path: string) {
+  return /^[a-zA-Z]:[\\/]/.test(path) && !path.slice(2).includes(':');
+}
+
 export function repositoryRoot(path: string) {
-  const root = realpathSync(path);
+  if (process.platform === 'win32' && !isDrivePath(path))
+    throw new Error('Choose a local Git repository with a drive letter.');
+  const root = process.platform === 'win32' ? realpathSync.native(path) : realpathSync(path);
   if (
+    (process.platform === 'win32' && !isDrivePath(root)) ||
     !statSync(root).isDirectory() ||
     root === parse(root).root ||
     containsRoot(root, realpathSync(homedir()))
@@ -40,7 +47,7 @@ export function repositoryRoot(path: string) {
 }
 
 export function validateRepositories(repos: Repository[], primary?: string | null) {
-  if (!primary || repos.length < 2 || repos[0].path !== realpathSync(primary))
+  if (!primary || repos.length < 2 || repos[0].path !== repositoryRoot(primary))
     throw new Error('Select a primary repository and at least one additional repository.');
   const seen: string[] = [];
   for (const repo of repos) {
@@ -57,8 +64,7 @@ export function repositoryScope(
   agent: Agent,
   mode: string,
 ): RepositoryScope[] {
-  if (agent.provider !== 'codex' || process.platform === 'win32')
-    throw new Error('Multiple repositories require Codex on macOS or Linux.');
+  if (agent.provider !== 'codex') throw new Error('Multiple repositories require Codex.');
   const scope: RepositoryScope[] = [];
   for (const repo of repos) {
     const grant = repo.access.find(

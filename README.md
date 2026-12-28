@@ -29,9 +29,11 @@ Watch Orpheus in the VS Code Extension Development Host. The walkthrough covers 
 
 ## Work across local repositories
 
+**Native Windows** requires the Codex elevated sandbox. Use drive paths such as `@coder Update "C:\Projects\web client" and run its tests.` Both approval dialogs warn that Codex can read files outside attached repositories. Unassigned attached roots are denied. Writes require an approved writable root and the agent's write permission. For stricter read isolation open a Linux checkout in VS Code via WSL.
+
 ### Request access in a prompt
 
-In a trusted Git workspace on macOS or Linux, give a Codex agent the full local path of another Git root. Quote paths containing spaces. For example, try `@coder Read the backend API and delegate to @frontend to update "~/Projects/web client" and its tests.` Both aliases must be configured Codex agents.
+In a trusted Git workspace on Windows, macOS or Linux, give a Codex agent the full local path of another Git root. Quote paths containing spaces. For example, try `@coder Read the backend API and delegate to @frontend to update "~/Projects/web client" and its tests.` Both aliases must be configured Codex agents.
 
 Orpheus checks the paths you type before sending. Review each agent, path and access level. For edits, a read-only shield prompts you to review **Permission mode → Workspace write** separately. This changes the conversation shield until you reset it.
 
@@ -46,7 +48,7 @@ One-time and remembered requests use fresh agent threads. The transcript stays v
 
 ### Configure access manually
 
-On macOS or Linux, choose a primary Git root with **Change**. In a trusted conversation, select **Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
+On Windows, macOS or Linux, choose a primary Git root with **Change**. In a trusted conversation, select **Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
 
 1. Select each repository and Codex alias row to set **No access**, **Read only** or **Read and write**. Added folders start with no access. The primary starts with the agent's current access.
 2. Select **Save repository access → Apply**. Verify the paths and aliases. Saving starts fresh provider threads and keeps visible chat history. Set the agent shield to workspace write if you want edits.
