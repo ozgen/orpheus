@@ -979,6 +979,12 @@ test('Markdown questions support review, back, custom answers and refresh withou
       descendants(panel, (n) => n.tagName === 'button' && n.textContent === label)[0];
     assert.equal(panel.hidden, false);
     assert.equal(button('Next').disabled, true);
+    const [header, choices, actions] = panel.children;
+    assert.equal(header.className, 'choice-header');
+    assert.equal(choices.className, 'choice-body');
+    assert.equal(button('At shipment').parentElement, choices);
+    assert.equal(button('Next').parentElement?.parentElement, actions);
+    assert.equal(actions.className, 'choice-actions');
     prompt.value = 'Existing draft';
     button('At shipment').dispatch('click');
     ui.state(state);
@@ -1072,6 +1078,10 @@ test('live Markdown choices preserve selections as more questions arrive and res
     assert.equal(button('One').attributes.get('aria-pressed'), 'true');
     button('Next').dispatch('click');
     button('EU').dispatch('click');
+    assert.equal(
+      button('Review answers').parentElement?.parentElement?.className,
+      'choice-actions',
+    );
     ui.doc.getElementById('agent-select').value = 'reviewer';
     button('Review answers').dispatch('click');
     assert.equal(ui.doc.getElementById('prompt').value, '');

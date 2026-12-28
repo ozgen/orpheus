@@ -516,7 +516,8 @@
       choiceState.page = page;
       const question = questions[page];
       panel.replaceChildren();
-      panel.scrollTop = 0;
+      const body = document.createElement('div');
+      body.className = 'choice-body';
       const header = document.createElement('div');
       header.className = 'choice-header';
       const progress = document.createElement('strong');
@@ -539,7 +540,8 @@
       });
       const title = document.createElement('strong');
       title.textContent = question.title;
-      panel.append(header, title);
+      body.appendChild(title);
+      panel.append(header, body);
       const input = document.createElement('input');
       input.placeholder = 'Write your own answer';
       input.setAttribute('aria-label', input.placeholder);
@@ -572,9 +574,9 @@
       next.className = '';
       const hint = document.createElement('div');
       hint.className = 'execution-context';
-      hint.textContent = 'Review in the composer before sending.';
+      hint.setAttribute('role', 'status');
       const buttons = question.options.map((option, i) => {
-        const control = button(panel, option, () => {
+        const control = button(body, option, () => {
           input.value = '';
           select(option);
         });
@@ -592,7 +594,10 @@
       if (!question.options.includes(answers[page])) input.value = answers[page];
       input.addEventListener('input', () => select(input.value.trim()));
       select(answers[page]);
-      panel.append(input, controls, hint);
+      const actions = document.createElement('div');
+      actions.className = 'choice-actions';
+      actions.append(input, hint, controls);
+      panel.appendChild(actions);
     }
     show();
     panel.hidden = false;
