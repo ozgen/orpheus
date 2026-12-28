@@ -359,3 +359,7 @@ Match literal Git roots in user text only. Use conversation assignments for conv
 ### Windows repository permissions (accepted design)
 
 Use the pinned elevated native sandbox for Windows drive paths. Require explicit selection in the repository approval dialog with a broader-read warning. Deny unassigned attached roots and protected paths. Restrict writes to assigned writable roots with metadata exceptions. Bind thread reuse to both assigned and excluded paths. Keep the default-deny read profile on Linux, including WSL, and macOS. Never fall back to unrestricted execution.
+
+### Pending Codex questions (accepted design)
+
+Route item/tool/requestUserInput through the originating turn, independently of native approvals. Keep the question and draft answers in memory. Users may preview a question or batch and send it to eligible reviewers via existing, authorized delegation. Require a human decision for each answer. Never forward secret questions or resolve permission requests through consultation. Abort pending UI work on turn termination.

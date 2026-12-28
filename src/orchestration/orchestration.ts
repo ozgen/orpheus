@@ -96,6 +96,10 @@ export interface PlanPreview {
 }
 
 export interface ExecutionHooks {
+  questions?: (
+    sessionId: string,
+    agent: Agent,
+  ) => import('../providers/codex/userInput.ts').AnswerQuestions;
   delegationCeilingSupported?: (agent: Agent, permissions: EffectivePermissions) => boolean;
   prepare?: (
     sessionId: string,
@@ -1031,6 +1035,7 @@ export class Orchestration {
     plannedTaskId?: string,
     plannedCoordinator?: Agent,
     approved?: RepositoryTicket,
+    consultation?: { taskId: string; source: Agent; target: Agent },
   ): AsyncGenerator<StreamEvent> {
     if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
       throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
@@ -1053,6 +1058,15 @@ export class Orchestration {
     await this.agents.validateBinding(fromAgent);
     await this.agents.validateBinding(toAgent);
     const parent = this.active.get(`${sessionId}:${fromAgent.id}`);
+    if (
+      consultation &&
+      (parent?.task.id !== consultation.taskId ||
+        fromAgent.id !== consultation.source.id ||
+        fromAgent.accountId !== consultation.source.accountId ||
+        toAgent.id !== consultation.target.id ||
+        toAgent.accountId !== consultation.target.accountId)
+    )
+      throw new Error('Question or reviewer changed. Choose a reviewer again.');
     // Synchronous handoffs must not call an ancestor that is waiting for their result.
     if (this.active.has(`${sessionId}:${toAgent.id}`))
       throw new Error('Circular or concurrent delegation to an active agent is not permitted');
@@ -1121,6 +1135,17 @@ export class Orchestration {
       parent?.task.permissionCeiling,
     );
 
+    if (consultation) {
+      if (
+        this.active.get(sessionId + ':' + fromAgent.id) !== parent ||
+        parent?.controller.signal.aborted
+      )
+        throw new Error('The question is no longer active.');
+      if (toAgent.provider === 'codex') {
+        permissionCeiling.permissionMode = 'readOnly';
+        permissionCeiling.networkAccess = false;
+      }
+    }
     yield* this.runTurn(
       sessionId,
       toAgent,
@@ -1463,6 +1488,8 @@ export class Orchestration {
         adapter.submitPrompt(existingThreadRef, skillPrompt(text, task.skills), {
           ...agent,
           ...permissions,
+          answerQuestions:
+            agent.provider === 'codex' ? this.hooks.questions?.(sessionId, agent) : undefined,
           repositories,
           excludedRepositoryPaths:
             repositories && process.platform === 'win32'

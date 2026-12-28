@@ -1651,3 +1651,25 @@ button[data-copy-state='copied'] {
 #selected-skills small {
   color: var(--vscode-descriptionForeground);
 }
+
+.question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-wrap: anywhere;
+  border-color: var(--vscode-focusBorder);
+}
+.question-card .approval-option {
+  white-space: pre-wrap;
+  text-align: left;
+  height: auto;
+  padding: 6px 9px;
+}
+.question-review {
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow: auto;
+}
+.question-error {
+  color: var(--vscode-errorForeground);
+}

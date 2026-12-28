@@ -541,12 +541,33 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
           );
           responses++;
           res.setHeader('content-type', 'text/event-stream');
-          const item = {
-            type: 'message',
-            id: 'fixture-message',
-            role: 'assistant',
-            content: [{ type: 'output_text', text: 'fixture reply' }],
-          };
+          const item =
+            responses === 1
+              ? {
+                  type: 'function_call',
+                  name: 'request_user_input',
+                  call_id: 'ask-context',
+                  id: 'fixture-question',
+                  arguments: JSON.stringify({
+                    questions: [
+                      {
+                        id: 'context',
+                        header: 'Policy',
+                        question: 'Which context?',
+                        options: [
+                          { label: 'Optional', description: 'Default' },
+                          { label: 'Required', description: 'Always explicit' },
+                        ],
+                      },
+                    ],
+                  }),
+                }
+              : {
+                  type: 'message',
+                  id: 'fixture-message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: 'fixture reply' }],
+                };
           for (const event of [
             { type: 'response.created', response: { id: 'fixture-response' } },
             { type: 'response.output_item.done', item },
@@ -600,6 +621,8 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
       'features.plugins=false',
       '-c',
       'features.apps=false',
+      '-c',
+      'features.default_mode_request_user_input=true',
       ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : []),
     ],
   }));
@@ -617,6 +640,9 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     const result = await adapter.submitPrompt(undefined, 'fixture prompt', {
       cwd: conversation,
       permissionMode: 'readOnly',
+      answerQuestions: async (questions) => ({
+        [questions[0].id]: { answers: ['fixture selected context'] },
+      }),
       attachments: [
         { path: imagePath, originalName: 'swatch.png', mimeType: 'image/png', kind: 'image' },
         { path: textPath, originalName: 'notes.txt', mimeType: 'text/plain', kind: 'text' },
@@ -631,6 +657,10 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     );
     assert.ok(responses >= 1);
     const sent = requestBodies.join('\n');
+    assert.ok(
+      sent.includes('fixture selected context'),
+      JSON.stringify(JSON.parse(requestBodies.at(-1)!).input.slice(-1)).slice(-600),
+    );
     assert.match(sent, /fixture attachment text/, 'attachment content must be inlined verbatim');
     assert.doesNotMatch(
       sent,

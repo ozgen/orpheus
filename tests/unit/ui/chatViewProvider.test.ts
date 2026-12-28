@@ -131,6 +131,7 @@ async function setup(
       showQuickPick: async (items: unknown[]) => {
         menus.push(items);
         const pick = picks.shift();
+        if (pick?.all) return items;
         if (typeof pick?.row === 'number') return items[pick.row];
         return pick ?? { mode: 'conversation' };
       },
@@ -166,6 +167,8 @@ async function setup(
     async () => [],
     approveDelegation,
     {
+      questions: (id, agent) => (questions, signal, blocking) =>
+        provider.answerQuestions(id, agent, questions, signal, blocking),
       prepare: async () => {
         await provider.refresh();
         const cwd = await provider.prepareWorkspace('default');
@@ -3097,6 +3100,97 @@ test('revocation after queuing prevents provider submission', async () => {
     await t.sessions.setQueuePaused('default', 'coder', false);
     await assert.rejects(t.orchestration.drainQueue('default', 'coder').next(), /access changed/);
     assert.equal(t.adapter.calls.length, 0);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});
+
+test('pending question consults reviewers without answering, excludes secrets and waits for user selection', async () => {
+  const t = await setup(
+    false,
+    async () => ({ available: true }),
+    async () => true,
+  );
+  try {
+    t.registry.ensureConnected = async () => t.adapter as never;
+    for (const alias of ['reviewer', 'architect'])
+      await t.agents.create({ id: alias, alias, provider: 'codex', accountId: 'account' });
+    let result: unknown;
+    t.adapter.streamResponse = async function* () {
+      if (t.adapter.calls.length === 1) {
+        result = await t.adapter.calls[0].options!.answerQuestions!(
+          [
+            {
+              id: 'context',
+              header: 'Policy',
+              question: 'Which context?',
+              isSecret: false,
+              options: [
+                { label: 'Optional', description: 'Use default' },
+                { label: 'Required', description: 'Always explicit' },
+              ],
+            },
+            {
+              id: 'token',
+              header: 'Secret',
+              question: 'Never forward this',
+              isSecret: true,
+              options: null,
+            },
+            {
+              id: 'reason',
+              header: 'Reason',
+              question: 'Which constraints?',
+              isSecret: false,
+              options: null,
+            },
+          ],
+          new AbortController().signal,
+          true,
+        );
+      }
+      yield { type: 'delta', text: 'Choice 2\nAvoid ambiguity.' };
+      yield { type: 'done' };
+    };
+    const submit = t.host.submitPrompt('coder', 'Ask me about contexts');
+    const current = () => t.states.at(-1)?.questions?.[0];
+    const wait = async (index: number) => {
+      for (let i = 0; i < 300 && current()?.index !== index; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      assert.equal(current()?.index, index);
+      return current()!.id;
+    };
+    const id = await wait(0);
+    t.picks.push({ all: true });
+    t.setWarningChoice('Review all listed questions');
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'discuss' });
+    assert.equal(current()?.error, undefined);
+    assert.equal(current()?.reviews.length, 2, JSON.stringify(current()));
+    assert.equal(current()?.reviews[0].recommendation, undefined);
+    for (const call of t.adapter.calls.slice(1)) {
+      assert.equal(call.options?.permissionMode, 'readOnly');
+      assert.match(call.prompt, /Which constraints/);
+      assert.doesNotMatch(call.prompt, /Never forward/);
+    }
+    t.picks.push({ row: 0 });
+    t.setWarningChoice('Share this question');
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'consult' });
+    assert.equal(current()?.reviews.at(-1)?.recommendation, 1);
+    assert.match(t.adapter.calls.at(-1)!.prompt, /Prior review/);
+    assert.equal(result, undefined);
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'option', index: 1 });
+    const secret = await wait(1);
+    await t.host.handleMessage({ type: 'questionAction', id, action: 'skip' });
+    await t.host.handleMessage({ type: 'questionAction', id: secret, action: 'consult' });
+    assert.equal(t.adapter.calls.length, 4);
+    await t.host.handleMessage({ type: 'questionAction', id: secret, action: 'skip' });
+    await t.host.handleMessage({ type: 'questionAction', id: await wait(2), action: 'custom' });
+    await submit;
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      context: { answers: ['Required'] },
+      reason: { answers: ['Renamed'] },
+    });
+    assert.equal(current(), undefined);
   } finally {
     await rm(t.dir, { recursive: true, force: true });
   }

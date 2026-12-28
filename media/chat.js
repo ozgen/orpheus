@@ -451,6 +451,70 @@
     if (full) line.title = full;
     return line;
   }
+  function renderQuestion(entry) {
+    const card = document.createElement('section');
+    card.className = 'approval question-card';
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', 'Question from @' + entry.alias);
+    const line = (text, cls = '') => {
+      const node = document.createElement('div');
+      node.className = cls;
+      node.textContent = text;
+      card.appendChild(node);
+    };
+    const controls = [];
+    const button = (label, action, index) => {
+      const control = document.createElement('button');
+      control.className = 'approval-option quiet';
+      control.textContent = label;
+      control.disabled = !!entry.working;
+      controls.push(control);
+      control.addEventListener('click', () => {
+        for (const other of controls) other.disabled = true;
+        vscode.postMessage({ type: 'questionAction', id: entry.id, action, index });
+      });
+      card.appendChild(control);
+    };
+    const q = entry.question;
+    line(
+      '@' +
+        entry.alias +
+        ' · ' +
+        (q.header || 'Question') +
+        ' · ' +
+        (entry.index + 1) +
+        ' of ' +
+        entry.count,
+      'approval-title',
+    );
+    if (!entry.blocking) line('The agent may continue while you decide.', 'execution-context');
+    line(q.question);
+    for (const [index, option] of (q.options || []).entries())
+      button(
+        index + 1 + '. ' + option.label + (option.description ? '\n' + option.description : ''),
+        'option',
+        index,
+      );
+    for (const review of entry.reviews) {
+      line('@' + review.alias + ' · Advice', 'approval-title');
+      line(review.text, 'question-review');
+      if (review.recommendation !== undefined)
+        button(
+          'Accept recommendation · ' + q.options[review.recommendation].label,
+          'option',
+          review.recommendation,
+        );
+    }
+    if (entry.error) line(entry.error, 'question-error');
+    if (entry.working) line('Waiting for input or advice…', 'execution-context');
+    button('Write my own answer', 'custom');
+    if (!q.isSecret) {
+      button(entry.reviews.length ? 'Discuss further' : 'Ask another agent', 'consult');
+      button('Discuss with multiple agents', 'discuss');
+    }
+    button('Skip question', 'skip');
+    return card;
+  }
   function renderApproval(approval) {
     const cached = approvalCache.get(approval.requestId);
     if (cached) return cached;
@@ -1508,6 +1572,7 @@
       );
       rows.push(row.node);
     }
+    for (const question of currentState.questions || []) rows.push(renderQuestion(question));
     for (const approval of pending)
       if (!used.has(approval.requestId)) rows.push(renderApproval(approval));
     reconcile(historyEl, rows);
@@ -1593,6 +1658,7 @@
     )
       byId('submit-mode').value = currentState.defaultSubmitMode || 'queue';
     const hasConversation =
+      (currentState.questions || []).length > 0 ||
       currentState.history.length > 0 ||
       currentState.busy ||
       (currentState.pendingApprovals || []).length > 0;

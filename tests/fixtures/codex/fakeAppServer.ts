@@ -334,6 +334,34 @@ rl.on('line', (line) => {
         send({ id: req.id, result: { turn: { id: `fake-turn-${threadId}` } } });
         break;
       }
+      if (input[0].text.startsWith('question:')) {
+        const turnId = 'fake-turn-' + threadId;
+        send({ id: req.id, result: { turn: { id: turnId } } });
+        notify('turn/started', { threadId, turn: { id: turnId } });
+        const id = nextServerId--;
+        pendingResponses.set(id, { threadId, tool: false });
+        send({
+          id,
+          method: 'item/tool/requestUserInput',
+          params: {
+            threadId,
+            turnId: input[0].text === 'question:stale' ? 'stale' : turnId,
+            itemId: 'q',
+            isBlocking: true,
+            questions: [
+              {
+                id: 'color',
+                header: 'Design',
+                question: 'Which color?',
+                isSecret: false,
+                isOther: true,
+                options: [{ label: 'Blue', description: 'Default' }],
+              },
+            ],
+          },
+        });
+        break;
+      }
       if (input[0].text.startsWith('approval:')) {
         const serverId = nextServerId--;
         pendingResponses.set(serverId, { threadId, tool: false });

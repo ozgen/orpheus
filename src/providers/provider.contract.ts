@@ -40,6 +40,7 @@ export interface PromptAttachment {
 }
 
 export interface PromptOptions {
+  answerQuestions?: import('./codex/userInput.ts').AnswerQuestions;
   excludedRepositoryPaths?: string[];
   repositories?: import('../permissions/repositories.ts').RepositoryScope[];
   model?: string;

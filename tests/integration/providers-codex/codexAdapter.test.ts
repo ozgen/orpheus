@@ -1215,3 +1215,31 @@ test('multi-repo native profiles enforce mixed access and a tighter subsequent t
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const stale of [false, true])
+  test('interactive Codex question binds to its turn, stale=' + stale, async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      let calls = 0;
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        stale ? 'question:stale' : 'question:active',
+        {
+          answerQuestions: async (questions, signal, blocking) => {
+            calls++;
+            assert.equal(signal.aborted, false);
+            assert.equal(blocking, true);
+            assert.equal(questions[0].id, 'color');
+            return { color: { answers: ['Blue'] } };
+          },
+        },
+      );
+      let text = '';
+      for await (const e of adapter.streamResponse(threadRef))
+        if (e.type === 'delta') text += e.text;
+      assert.equal(calls, stale ? 0 : 1);
+      if (!stale) assert.deepEqual(JSON.parse(text), { answers: { color: { answers: ['Blue'] } } });
+    } finally {
+      adapter.dispose();
+    }
+  });

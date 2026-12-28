@@ -122,6 +122,46 @@ test('inline approvals follow their own activity, use numbered native choices an
     assert.equal(command.open, true);
     assert.equal(descendants(history, (node) => node.className === 'approval')[0], approvals[0]);
     assert.equal(descendants(history, (node) => node.className === 'message user').length, 1);
+    const question = {
+      id: 'ask',
+      alias: 'coder',
+      index: 0,
+      count: 1,
+      blocking: true,
+      question: {
+        header: 'Context',
+        question: 'Which?',
+        options: [{ label: 'Optional', description: 'Default' }],
+      },
+      reviews: [{ alias: 'rev', text: 'Choice 1', recommendation: 0 }],
+    };
+    receive({ data: { type: 'state', state: { ...state, questions: [question] } } });
+    const action = (prefix: string) =>
+      descendants(
+        history,
+        (node) => node.tagName === 'button' && node.textContent.startsWith(prefix),
+      )[0];
+    assert.ok(action('Discuss with multiple'));
+    action('Accept recommendation').dispatch('click');
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
+      type: 'questionAction',
+      id: 'ask',
+      action: 'option',
+      index: 0,
+    });
+    receive({
+      data: {
+        type: 'state',
+        state: {
+          ...state,
+          questions: [
+            { ...question, reviews: [], question: { isSecret: true, question: 'Secret' } },
+          ],
+        },
+      },
+    });
+    assert.equal(action('Ask another agent'), undefined);
+    assert.equal(action('Discuss with multiple'), undefined);
   } finally {
     globalThis.document = previous;
   }

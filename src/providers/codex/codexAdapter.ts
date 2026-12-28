@@ -1,3 +1,4 @@
+import { validQuestions } from './userInput.ts';
 import { SteeringRejectedError } from '../provider.contract.ts';
 import { codexActivity } from './codexActivity.ts';
 import { quotaRead, quotaUpdate } from './codexQuota.ts';
@@ -108,6 +109,10 @@ function isFastServiceTier(tier: { id: string; name: string }): boolean {
   return tier.id === 'priority' && tier.name?.trim().toLowerCase() === 'fast';
 }
 interface TurnStream {
+  answerQuestions?: PromptOptions['answerQuestions'];
+  questions?: AbortController;
+  questionId?: string | number;
+  signal?: AbortSignal;
   queue: StreamEvent[];
   wake?: () => void;
   done: boolean;
@@ -144,6 +149,8 @@ const defaultProcessSpec = (native = false): CodexProcessSpec => ({
   command: resolveCodexBinaryPathForCurrentPlatform(),
   args: [
     'app-server',
+    '-c',
+    'features.default_mode_request_user_input=true',
     '-c',
     'cli_auth_credentials_store="file"',
     '-c',
@@ -400,6 +407,13 @@ export class CodexAdapter implements ProviderAdapter {
         }
       },
     );
+    client.on(
+      'serverRequest/resolved',
+      (event: { threadId: string; requestId: number | string }) => {
+        const stream = this.streams.get(event.threadId);
+        if (stream && stream.questionId === event.requestId) stream.questions?.abort();
+      },
+    );
     client.on('serverRequest', (request: ServerRequest) => {
       void this.handleApproval(request).catch((error: unknown) => {
         this.log(
@@ -559,7 +573,10 @@ export class CodexAdapter implements ProviderAdapter {
     const stream = this.streams.get(threadId);
     if (!stream || stream.done) return;
     stream.queue.push(event);
-    if (event.type === 'done' || event.type === 'error') stream.done = true;
+    if (event.type === 'done' || event.type === 'error') {
+      stream.done = true;
+      stream.questions?.abort();
+    }
     stream.wake?.();
   }
 
@@ -756,7 +773,13 @@ export class CodexAdapter implements ProviderAdapter {
     options?.signal?.throwIfAborted();
     if (this.streams.has(threadId)) throw new Error('This Codex thread already has an active turn');
     // Subscribe before turn/start: notifications can precede its response.
-    const stream: TurnStream = { queue: [], done: false, lastActivityAt: Date.now() };
+    const stream: TurnStream = {
+      answerQuestions: options?.answerQuestions,
+      signal: options?.signal,
+      queue: [],
+      done: false,
+      lastActivityAt: Date.now(),
+    };
     this.streams.set(threadId, stream);
     try {
       const attachmentItems: Record<string, unknown>[] = [];
@@ -816,6 +839,7 @@ export class CodexAdapter implements ProviderAdapter {
       }
       return { threadRef: threadId };
     } catch (error) {
+      stream.questions?.abort();
       this.streams.delete(threadId);
       this.log(
         `[bootstrap] turn/start failed: ${bootstrapContext()} error=${error instanceof Error ? error.message : String(error)}`,
@@ -842,7 +866,12 @@ export class CodexAdapter implements ProviderAdapter {
                   (request) => (request.params as { threadId?: string })?.threadId === threadRef,
                 );
                 const elapsed = Date.now() - stream.lastActivityAt;
-                if (waitingForTool || waitingForApproval || elapsed < this.inactivityTimeoutMs) {
+                if (
+                  stream.questions ||
+                  waitingForTool ||
+                  waitingForApproval ||
+                  elapsed < this.inactivityTimeoutMs
+                ) {
                   timer = setTimeout(checkInactivity, this.inactivityTimeoutMs);
                   return;
                 }
@@ -864,6 +893,7 @@ export class CodexAdapter implements ProviderAdapter {
         if (event) yield event;
       }
     } finally {
+      stream.questions?.abort();
       this.streams.delete(threadRef);
     }
   }
@@ -990,6 +1020,43 @@ export class CodexAdapter implements ProviderAdapter {
   }
   private async handleApproval(request: ServerRequest): Promise<void> {
     const client = this.requireClient();
+    if (request.method === 'item/tool/requestUserInput') {
+      const p = request.params as {
+        threadId: string;
+        turnId: string;
+        questions: unknown;
+        isBlocking?: boolean;
+      };
+      const stream = this.streams.get(p?.threadId);
+      if (
+        !stream?.answerQuestions ||
+        stream.done ||
+        !p.turnId ||
+        stream.turnId !== p.turnId ||
+        stream.questions ||
+        !validQuestions(p.questions)
+      ) {
+        client.rejectRequest(request.id);
+        return;
+      }
+      const pending = new AbortController();
+      stream.questions = pending;
+      stream.questionId = request.id;
+      const signal = stream.signal
+        ? AbortSignal.any([pending.signal, stream.signal])
+        : pending.signal;
+      try {
+        const answers = await stream.answerQuestions(p.questions, signal, p.isBlocking !== false);
+        if (!signal.aborted && !stream.done) client.respond(request.id, { answers });
+      } catch {
+        if (!signal.aborted) client.rejectRequest(request.id);
+      } finally {
+        stream.questions = undefined;
+        stream.questionId = undefined;
+        stream.lastActivityAt = Date.now();
+      }
+      return;
+    }
     if (request.method === 'item/tool/call') {
       await this.handleDynamicToolCall(request);
       return;

@@ -586,6 +586,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
         signal,
       ),
     {
+      questions: (sessionId, agent) => (questions, signal, blocking) =>
+        chatViewProvider.answerQuestions(sessionId, agent, questions, signal, blocking),
       delegationCeilingSupported: (agent, permissions) => {
         switch (agent.provider) {
           case 'codex':

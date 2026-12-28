@@ -56,6 +56,7 @@ export interface ChatRenderState {
   activeAlias?: string;
   error?: string;
   warning?: string;
+  questions?: import('./questions.ts').QuestionCard[];
   pendingApprovals: PendingApproval[];
   plans?: CollaborationPlan[];
   // Fetched on demand when a pending plan card is opened.
@@ -90,6 +91,7 @@ export type HostMessage =
   | { type: 'attachmentRejected'; requestId?: string; name: string; reason: string };
 
 export type WebviewMessage =
+  | import('./questions.ts').QuestionAction
   | { type: 'listSkills' }
   | { type: 'previewSkill'; choice: SkillChoice }
   | { type: 'ready' }
