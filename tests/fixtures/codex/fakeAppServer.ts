@@ -360,6 +360,10 @@ rl.on('line', (line) => {
             ],
           },
         });
+        if (input[0].text === 'question:expired') {
+          notify('serverRequest/resolved', { threadId, requestId: id });
+          notify('turn/completed', { threadId, turn: { status: 'completed' } });
+        }
         break;
       }
       if (input[0].text.startsWith('approval:')) {

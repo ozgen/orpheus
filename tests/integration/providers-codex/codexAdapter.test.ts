@@ -1243,3 +1243,40 @@ for (const stale of [false, true])
       adapter.dispose();
     }
   });
+
+for (const expired of [true, false])
+  test('question closes on ' + (expired ? 'provider expiry' : 'user cancellation'), async () => {
+    const adapter = await createConnectedAdapter();
+    try {
+      let notify!: () => void;
+      const opened = new Promise<void>((ok) => {
+        notify = ok;
+      });
+      let closed = false;
+      const { threadRef } = await adapter.submitPrompt(
+        undefined,
+        expired ? 'question:expired' : 'question:active',
+        {
+          answerQuestions: async (_, signal) => {
+            notify();
+            return new Promise((_, reject) =>
+              signal.addEventListener(
+                'abort',
+                () => {
+                  closed = true;
+                  reject(signal.reason);
+                },
+                { once: true },
+              ),
+            );
+          },
+        },
+      );
+      await opened;
+      if (!expired) await adapter.cancel(threadRef);
+      for await (const event of adapter.streamResponse(threadRef)) assert.equal(event.type, 'done');
+      assert.equal(closed, true);
+    } finally {
+      adapter.dispose();
+    }
+  });

@@ -1035,7 +1035,7 @@ export class Orchestration {
     plannedTaskId?: string,
     plannedCoordinator?: Agent,
     approved?: RepositoryTicket,
-    consultation?: { taskId: string; source: Agent; target: Agent },
+    consultation?: { taskId: string; source: Agent; target: Agent; signal: AbortSignal },
   ): AsyncGenerator<StreamEvent> {
     if (this.hooks.delegationEnabled && !this.hooks.delegationEnabled())
       throw new Error('Agent-to-agent delegation is disabled in Orpheus settings');
@@ -1136,6 +1136,7 @@ export class Orchestration {
     );
 
     if (consultation) {
+      consultation.signal.throwIfAborted();
       if (
         this.active.get(sessionId + ':' + fromAgent.id) !== parent ||
         parent?.controller.signal.aborted
@@ -1157,6 +1158,7 @@ export class Orchestration {
       plannedTask,
       taskDescription,
       approved,
+      consultation?.signal,
     );
   }
 
@@ -1237,6 +1239,7 @@ export class Orchestration {
     existingTask?: SessionTask,
     approvalText?: string,
     approved?: RepositoryTicket,
+    questionSignal?: AbortSignal,
   ): AsyncGenerator<StreamEvent> {
     const key = `${sessionId}:${agent.id}`;
     if (this.active.has(key))
@@ -1295,9 +1298,13 @@ export class Orchestration {
     if (ticket || existingTask?.scopedRepositoryTurn) task.scopedRepositoryTurn = true;
     const active: ActiveTask = { sessionId, agent, task, controller, ticket };
     this.active.set(key, active);
-    const abortFromParent = () => controller.abort(parent!.controller.signal.reason);
-    parent?.controller.signal.addEventListener('abort', abortFromParent, { once: true });
-    if (parent?.controller.signal.aborted) abortFromParent();
+    const ownerSignal =
+      questionSignal && parent
+        ? AbortSignal.any([questionSignal, parent.controller.signal])
+        : parent?.controller.signal;
+    const abortFromParent = () => controller.abort(ownerSignal?.reason);
+    ownerSignal?.addEventListener('abort', abortFromParent, { once: true });
+    if (ownerSignal?.aborted) abortFromParent();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let admission: DelegationAdmission | undefined;
     let reserved = false;
@@ -1383,6 +1390,7 @@ export class Orchestration {
       const permissions = task.permissionCeiling
         ? narrowPermissions(basePermissions, task.permissionCeiling)
         : basePermissions;
+      if (questionSignal && agent.provider === 'codex') permissions.approvalPolicy = 'never';
       const repositories = session.repositories
         ? repositoryScope(session.repositories, agent, 'workspaceWrite')
         : undefined;
@@ -1565,7 +1573,7 @@ export class Orchestration {
         task.error = checkpointError.message;
       }
       await cleanupAttachments().catch(() => {});
-      parent?.controller.signal.removeEventListener('abort', abortFromParent);
+      ownerSignal?.removeEventListener('abort', abortFromParent);
       // Termination invalidates outstanding child handoffs, approvals and native tool calls.
       if (!controller.signal.aborted) controller.abort(new Error('Parent task finished'));
       this.hooks.finish?.(sessionId, agent);

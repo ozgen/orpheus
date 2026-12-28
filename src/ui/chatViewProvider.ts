@@ -2102,7 +2102,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               undefined,
               undefined,
               undefined,
-              { taskId: taskId!, target, source: agent },
+              { taskId: taskId!, target, source: agent, signal },
             )) {
               check();
               if (event.type === 'error') throw new Error(event.message);

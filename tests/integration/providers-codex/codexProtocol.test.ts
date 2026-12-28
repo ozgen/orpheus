@@ -475,7 +475,7 @@ test('pinned native runtime streams and resumes with retained credential-protect
 // a "mention" item, which was found live (2026-12-22) to never be read by the model at all
 // (it only discovers files via its own cwd exploration; a mentioned path outside cwd, true
 // of every Orpheus-managed attachment, silently goes unread). See docs/provider-capabilities.md.
-test('pinned native runtime sends localImage and inlines non-image attachment content, never via a dead mention reference', async () => {
+test('pinned native runtime delivers attachments inline and returns structured user answers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'orpheus-attachment-protocol-'));
   const home = join(root, 'native');
   const conversation = join(root, 'conversation');
@@ -529,6 +529,10 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     },
     (req, res) => {
       if (req.url?.includes('/responses')) {
+        if (req.method === 'GET') {
+          res.writeHead(426).end();
+          return;
+        }
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(chunk));
         req.on('end', () => {
@@ -657,10 +661,14 @@ test('pinned native runtime sends localImage and inlines non-image attachment co
     );
     assert.ok(responses >= 1);
     const sent = requestBodies.join('\n');
-    assert.ok(
-      sent.includes('fixture selected context'),
-      JSON.stringify(JSON.parse(requestBodies.at(-1)!).input.slice(-1)).slice(-600),
+    const reply = JSON.parse(requestBodies.at(-1)!).input.find(
+      (item: { type: string; call_id: string }) =>
+        item.type === 'function_call_output' && item.call_id === 'ask-context',
     );
+    assert.ok(reply, 'Missing request_user_input result');
+    assert.deepEqual(JSON.parse(reply.output), {
+      answers: { context: { answers: ['fixture selected context'] } },
+    });
     assert.match(sent, /fixture attachment text/, 'attachment content must be inlined verbatim');
     assert.doesNotMatch(
       sent,
