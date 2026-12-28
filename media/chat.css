@@ -381,7 +381,6 @@ header {
 }
 #history {
   padding: 8px 0;
-  overflow-anchor: none;
 }
 .message {
   margin-bottom: 12px;
@@ -630,7 +629,16 @@ summary:hover {
 #context-usage {
   max-width: 50%;
 }
+#jump-latest {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 6px;
+  border-radius: 14px;
+  padding: 4px 10px;
+  z-index: 2;
+}
 footer {
+  position: relative;
   padding: 4px 0 6px;
 }
 #composer-controls #permissions {
@@ -659,9 +667,19 @@ footer {
   height: 26px;
 }
 .message {
-  margin-bottom: 8px;
-  padding-top: 7px;
-  padding-bottom: 7px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.message.assistant {
+  padding: 4px;
+  line-height: 1.6;
+}
+.message.user {
+  width: fit-content;
+  max-width: 92%;
+  box-sizing: border-box;
+  margin-left: auto;
+  border-radius: 12px;
 }
 .message .author {
   margin-bottom: 4px;
@@ -727,6 +745,7 @@ footer {
 }
 .code-block:hover .copy-code,
 .code-block:focus-within .copy-code,
+.message.assistant:last-child > .response-actions,
 .message:hover > .response-actions,
 .message:focus-within > .response-actions {
   opacity: 1;

@@ -115,6 +115,14 @@ test('inline approvals follow their own activity, use numbered native choices an
     command.dispatch('toggle');
     history.scrollHeight = 1000;
     history.clientHeight = 100;
+    history.scrollTop = 860;
+    history.dispatch('scroll');
+    receive({ data: { type: 'state', state } });
+    assert.equal(history.scrollTop, 860);
+    const latest = doc.getElementById('jump-latest');
+    assert.equal(latest.hidden, false);
+    latest.dispatch('click');
+    assert.equal(latest.hidden, true);
     history.scrollTop = 25;
     state.tasks[0].responseParts[1] = { ...activity('command-2'), command: 'echo updated' };
     receive({ data: { type: 'state', state } });
@@ -903,6 +911,12 @@ test('return action previews only final text, uses the original account and wait
       (n) => n.className.includes('return-review') && !n.hidden,
     )[0];
     assert.match(action.textContent, /Return to @reviewer/);
+    assert.ok(
+      descendants(
+        ui.doc.getElementById('history'),
+        (n) => n.className === 'author' && n.textContent.includes('Reviewing @reviewer'),
+      ).length,
+    );
     action.dispatch('click');
     assert.equal(ui.doc.getElementById('discussion-preview').open, true);
     const quote = ui.doc.getElementById('discussion-quote');

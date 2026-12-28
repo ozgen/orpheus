@@ -1583,6 +1583,12 @@
         (a) => a.id === source.reviewFor?.agentId && a.accountId === source.reviewFor.accountId,
       );
       const reviewer = currentState.agents.find((a) => a.id === source.agentId);
+      if (recipient && source.reviewFor?.threadRef)
+        row.label.textContent =
+          '@' +
+          (source.agentAlias || reviewer?.alias || 'Agent') +
+          ' · Reviewing @' +
+          recipient.alias;
       row.revise.hidden =
         source.status !== 'completed' ||
         !row.quote?.trim() ||
@@ -1801,21 +1807,31 @@
   const liveRows = new Map();
   let framePending = false;
   const changedTasks = new Set();
+  const latest = byId('jump-latest');
+  const atLatest = () => historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight <= 4;
+  function showLatest() {
+    latest.hidden = historyEl.hidden || atLatest();
+  }
+  function followLatest(follow) {
+    if (follow) historyEl.scrollTop = historyEl.scrollHeight;
+    showLatest();
+  }
+  latest.addEventListener('click', () => followLatest(true));
+  historyEl.addEventListener('scroll', showLatest);
+  if (typeof ResizeObserver !== 'undefined')
+    new ResizeObserver(() => followLatest(latest.hidden)).observe(historyEl);
   function paintUpdates() {
     framePending = false;
-    const nearBottom = historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
-    const top = historyEl.scrollTop;
+    const nearBottom = atLatest();
     for (const id of changedTasks) liveRows.get(id)?.();
     changedTasks.clear();
-    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : top;
+    followLatest(nearBottom);
   }
   function renderConversation() {
     liveRows.clear();
     changedTasks.clear();
     const changing = renderedSession !== currentState.sessionId;
-    const nearBottom =
-      changing || historyEl.scrollHeight - historyEl.scrollTop - historyEl.clientHeight < 60;
-    const scrollTop = historyEl.scrollTop;
+    const nearBottom = changing || atLatest();
     if (changing) {
       rowCache.clear();
       partCache.clear();
@@ -1880,6 +1896,7 @@
                 : 'You'
           : `@${agent?.alias || entry.agentAlias || 'Agent'}`,
       );
+      row.node.dataset.provider = agent?.provider || '';
       row.node.dataset.key = key;
       row.taskId = entry.taskId;
       if (entry.role === 'user' && task?.conversation && !entry.steered)
@@ -1926,6 +1943,7 @@
         'assistant',
         `@${agent?.alias || task.agentAlias || 'Agent'}`,
       );
+      row.node.dataset.provider = agent?.provider || '';
       row.node.dataset.key = `reply:${task.id}`;
       if (
         task.status === 'running' &&
@@ -1978,7 +1996,7 @@
     reconcile(historyEl, rows);
     for (const id of approvalCache.keys())
       if (!pending.some((entry) => entry.requestId === id)) approvalCache.delete(id);
-    historyEl.scrollTop = nearBottom ? historyEl.scrollHeight : scrollTop;
+    followLatest(nearBottom);
   }
   setInterval(() => {
     for (const node of document.querySelectorAll('[data-elapsed-start]'))
