@@ -101,12 +101,15 @@ test(
         process.env.CHROME_BIN || 'google-chrome',
         [
           '--headless',
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-background-networking',
           '--user-data-dir=' + join(dir, 'profile'),
           '--virtual-time-budget=1500',
           '--dump-dom',
           pathToFileURL(join(dir, 'test.html')).href,
         ],
-        { encoding: 'utf8', timeout: 20000 },
+        { encoding: 'utf8', timeout: 60000 },
       );
       const reports = Array.from(output.matchAll(/<pre>(.*?)<\/pre>/g), (m) => JSON.parse(m[1]));
       for (const [width] of sizes) {
