@@ -475,22 +475,45 @@
     return questions;
   }
 
-  let choiceKey;
+  const replyPanel = document.createElement('section');
+  replyPanel.id = 'reply-choices';
+  replyPanel.className = 'approval question-card';
+  replyPanel.setAttribute('aria-label', 'Reply to questions');
+  replyPanel.hidden = true;
+  const composer = byId('composer');
+  composer.parentElement.insertBefore(replyPanel, composer);
+  let choiceState;
+  let liveChoiceRow;
   function renderReplyChoices(row) {
-    const panel = byId('reply-choices');
-    const key =
-      row &&
-      JSON.stringify([currentState.sessionId, row.node.dataset.key, row.sourceId, row.markdown]);
-    if (key === choiceKey) return;
-    choiceKey = key;
+    const panel = replyPanel;
+    if (!row) {
+      choiceState = undefined;
+      panel.hidden = true;
+      panel.replaceChildren();
+      return;
+    }
+    const key = JSON.stringify([currentState.sessionId, row.node.dataset.key, row.sourceId]);
+    const previous = choiceState?.key === key ? choiceState : undefined;
+    if (previous?.dismissed) return;
+    const questions = replyQuestions(row.body);
+    const signature = JSON.stringify(questions);
+    if (previous?.signature === signature) return;
+    const answers = questions.map((question, i) =>
+      JSON.stringify(previous?.questions[i]) === JSON.stringify(question)
+        ? previous.answers[i]
+        : '',
+    );
+    const unanswered = answers.findIndex((a) => !a);
+    let page = Math.min(
+      Math.max(0, previous?.page || 0),
+      unanswered < 0 ? questions.length - 1 : unanswered,
+    );
+    choiceState = { key, signature, questions, answers, page };
     panel.hidden = true;
     panel.replaceChildren();
-    if (!row) return;
-    const questions = replyQuestions(row.body);
     if (!questions.length) return;
-    const answers = questions.map(() => '');
-    let page = 0;
     function show() {
+      choiceState.page = page;
       const question = questions[page];
       panel.replaceChildren();
       panel.scrollTop = 0;
@@ -511,6 +534,7 @@
         return control;
       }
       button(header, 'Dismiss', () => {
+        choiceState.dismissed = true;
         panel.hidden = true;
       });
       const title = document.createElement('strong');
@@ -541,6 +565,7 @@
         promptEl.value = promptEl.value ? promptEl.value + '\n\n' + reply : reply;
         resizePrompt();
         save();
+        choiceState.dismissed = true;
         panel.hidden = true;
         promptEl.focus?.();
       });
@@ -1436,6 +1461,7 @@
     if (task?.status === 'running') {
       liveRows.set(task.id, () => {
         renderResponse(row, task.responseParts || [], task, approvals, new Set(), delegations);
+        if (row === liveChoiceRow) renderReplyChoices(row);
         if (task.delegatedBy) renderResponseActions(row, task.partialResult);
       });
       const progressKey = JSON.stringify([
@@ -1629,6 +1655,7 @@
       (index.children.get(taskId) || []).map((task) =>
         renderDelegation(task, index, pending, used),
       );
+    liveChoiceRow = undefined;
     let choiceRow;
     for (const [position, entry] of currentState.history.entries()) {
       const task = index.byId.get(entry.taskId);
@@ -1702,6 +1729,16 @@
         `@${agent?.alias || task.agentAlias || 'Agent'}`,
       );
       row.node.dataset.key = `reply:${task.id}`;
+      if (
+        task.status === 'running' &&
+        !pending.length &&
+        !currentState.questions?.length &&
+        currentState.history.at(-1)?.taskId === task.id
+      ) {
+        row.sourceId = task.agentId;
+        row.sourceAlias = agent?.alias || task.agentAlias;
+        liveChoiceRow = row;
+      }
       renderResponse(
         row,
         task.responseParts || [],
@@ -1739,7 +1776,7 @@
     for (const question of currentState.questions || []) rows.push(renderQuestion(question));
     for (const approval of pending)
       if (!used.has(approval.requestId)) rows.push(renderApproval(approval));
-    renderReplyChoices(choiceRow);
+    renderReplyChoices(liveChoiceRow || choiceRow);
     reconcile(historyEl, rows);
     for (const id of approvalCache.keys())
       if (!pending.some((entry) => entry.requestId === id)) approvalCache.delete(id);

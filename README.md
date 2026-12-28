@@ -60,9 +60,9 @@ Only attach trusted code. The restrictions govern Codex sandbox filesystem opera
 
 ## Answer multiple-choice questions
 
-When the latest completed agent reply contains a question ending in `?` followed by a Markdown list of two or more choices, Orpheus shows a picker above the composer. Choose an option or write your own answer. Use **Back** and **Next** to navigate, then **Review answers** to append your choices to the draft. Check the recipient and press **Send**. Dismiss the picker to reply normally.
+When the latest agent reply contains a question ending in `?` followed by a Markdown list of two or more choices, Orpheus shows a picker above the composer. Choose an option or write your own answer. Use **Back** and **Next** to navigate, then **Review answers** to append your choices to the draft. Check the recipient and press **Send**. Dismiss the picker to reply normally.
 
-These choices prepare a follow-up message. Native provider questions and permission requests keep their own controls.
+These choices prepare a follow-up message. If the agent is still working, normal queue or steering behavior applies. Native provider questions and permission requests keep their own controls.
 
 ## Continue a stopped task with another agent
 

@@ -970,7 +970,10 @@ test('Markdown questions support review, back, custom answers and refresh withou
     state.history.at(-1)!.content =
       '**When to capture?**\n\n- At checkout\n- At shipment\n\nWhich region?\n\n1. Single\n2. Multiple';
     ui.state(state);
-    const panel = ui.doc.getElementById('reply-choices');
+    const panel = descendants(
+      ui.doc.body,
+      (node) => node.attributes.get('aria-label') === 'Reply to questions',
+    )[0];
     const prompt = ui.doc.getElementById('prompt');
     const button = (label: string) =>
       descendants(panel, (n) => n.tagName === 'button' && n.textContent === label)[0];
@@ -1004,7 +1007,10 @@ test('reply choices ignore examples, ordinary lists, active turns and earlier me
   globalThis.document = ui.doc as unknown as Document;
   try {
     const state = delegatedState();
-    const panel = ui.doc.getElementById('reply-choices');
+    const panel = descendants(
+      ui.doc.body,
+      (node) => node.attributes.get('aria-label') === 'Reply to questions',
+    )[0];
     for (const content of [
       'Options\n- A\n- B',
       '~~~\nChoose?\n- A\n- B\n~~~',
@@ -1025,6 +1031,51 @@ test('reply choices ignore examples, ordinary lists, active turns and earlier me
       history: [...state.history, { role: 'user', agentId: 'coder', content: 'B' }],
     });
     assert.equal(panel.hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('live Markdown choices preserve selections as more questions arrive and respect the selected agent', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    state.history = state.history.slice(0, 1);
+    state.tasks = state.tasks!.slice(0, 1);
+    const task = state.tasks[0];
+    task.status = 'running';
+    task.responseParts = [];
+    state.busy = true;
+    ui.deliver({ type: 'state', sequence: 1, state });
+    const push = (sequence: number, text: string) =>
+      ui.deliver({
+        type: 'responseUpdate',
+        sequence,
+        sessionId: state.sessionId,
+        taskId: task.id,
+        startedAt: task.startedAt,
+        parts: [{ type: 'text', id: 'part', text }],
+      });
+    const panel = descendants(
+      ui.doc.body,
+      (node) => node.attributes.get('aria-label') === 'Reply to questions',
+    )[0];
+    const button = (label: string) =>
+      descendants(panel, (n) => n.tagName === 'button' && n.textContent === label)[0];
+    const first = 'Which provider?\n- One\n- Many';
+    push(2, first);
+    assert.equal(panel.hidden, false);
+    button('One').dispatch('click');
+    push(3, first + '\n\nWhere?\n- EU\n- US');
+    assert.equal(button('One').attributes.get('aria-pressed'), 'true');
+    button('Next').dispatch('click');
+    button('EU').dispatch('click');
+    ui.doc.getElementById('agent-select').value = 'reviewer';
+    button('Review answers').dispatch('click');
+    assert.equal(ui.doc.getElementById('prompt').value, '');
+    assert.match(panel.textContent, /Return to @coder/);
   } finally {
     globalThis.document = previous;
   }
