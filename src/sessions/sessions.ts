@@ -157,6 +157,12 @@ export class SessionStore {
       }
       session.tasks ??= [];
       const index = session.tasks.findIndex((entry) => entry.id === task.id);
+      if (
+        task.status === 'interrupted' &&
+        !task.dismissed &&
+        session.tasks[index]?.status !== 'interrupted'
+      )
+        session.queuePaused = { ...session.queuePaused, [task.agentId]: true };
       if (index < 0) session.tasks.push(task);
       else session.tasks[index] = task;
       if (

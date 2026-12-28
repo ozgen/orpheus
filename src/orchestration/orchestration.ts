@@ -198,6 +198,8 @@ interface ActiveTask {
   writer?: { paths: string[]; unrestricted: boolean };
 }
 
+class ExtensionStopped extends Error {}
+
 export class Orchestration {
   private readonly agents: AgentStore;
   private readonly sessions: SessionStore;
@@ -1684,6 +1686,11 @@ export class Orchestration {
       }
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
+      // Preserve the first abort reason. A user stop followed by shutdown stays cancelled.
+      if (task.status === 'cancelled' && controller.signal.reason instanceof ExtensionStopped) {
+        task.status = 'interrupted';
+        task.error ??= 'Extension stopped before task completion';
+      }
       try {
         if (reserved) await this.sessions.finishTask(sessionId, task);
         if (checkpointError) throw checkpointError;
@@ -1697,7 +1704,7 @@ export class Orchestration {
 
   cancelAll(): void {
     for (const active of this.active.values())
-      active.controller.abort(new Error('Extension stopped'));
+      active.controller.abort(new ExtensionStopped('Extension stopped'));
   }
 
   activeTaskId(sessionId: string, agentId: string): string | undefined {

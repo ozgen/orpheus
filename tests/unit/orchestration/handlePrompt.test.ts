@@ -1,3 +1,4 @@
+import { eligibleSource } from '../../../src/orchestration/takeover.ts';
 import { SteeringRejectedError } from '../../../src/providers/provider.contract.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -903,3 +904,54 @@ test('secondary repository lock excludes a writer in a different conversation', 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const stopFirst of [false, true]) {
+  test(
+    'stream shutdown preserves partial reply and ' +
+      (stopFirst ? 'respects user cancellation' : 'allows reviewed takeover'),
+    async () => {
+      const { dir, agents, sessions } = await setup();
+      try {
+        await sessions.setWorkspacePath('session-1', dir);
+        const adapter = createFakeCodexAdapter();
+        adapter.streamResponse = async function* () {
+          yield { type: 'delta', text: 'Partial answer' };
+          await new Promise(() => {});
+        };
+        const runner = new Orchestration(
+          agents,
+          sessions,
+          () => adapter,
+          async () => [],
+        );
+        await assert.rejects(
+          async () => {
+            for await (const event of runner.handlePrompt(
+              'session-1',
+              'cox',
+              'Synthetic task',
+              dir,
+            )) {
+              if (event.type !== 'delta') continue;
+              if (stopFirst) await runner.cancel('session-1', 'cox');
+              runner.cancelAll();
+            }
+          },
+          stopFirst ? /cancelled/ : /Extension stopped/,
+        );
+        await sessions.recoverInterruptedTasks();
+        const session = (await sessions.get('session-1'))!;
+        const task = session.tasks![0];
+        assert.equal(task.status, stopFirst ? 'cancelled' : 'interrupted');
+        assert.equal(eligibleSource(session, task), !stopFirst);
+        if (!stopFirst) assert.equal(session.queuePaused?.['agent-1'], true);
+        assert.deepEqual(
+          session.history.filter((e) => e.role === 'assistant').map((e) => e.content),
+          ['Partial answer'],
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+}
