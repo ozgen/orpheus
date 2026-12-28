@@ -101,3 +101,11 @@ Use two disposable sibling Git roots in a trusted F5 host. Open only the first. 
 The picker, orchestration, adapter and pinned filesystem tests use temporary roots. Run the native sandbox test on a host that permits sandbox creation. Windows requires the elevated sandbox and broader reads. Verify mixed access with the pinned runtime and a separate Windows VS Code smoke test.
 
 Prompted repository permissions are covered by the chat host and orchestration fixtures, including an active delegated child, denial, revocation before dispatch and cleanup. For an offline F5 check, mention an absolute Git root in a Codex review prompt, inspect the displayed path and select **Deny**. Confirm that the draft remains and the provider receives no request. Live provider execution requires separate testing.
+
+## Runtime download experiment
+
+Use the trusted Orpheus checkout with its development dependencies installed. Select **Orpheus runtime checks (signed out)** in Run and Debug and press F5. In the new window run **Orpheus: Test Runtime Downloads (Signed Out)** from the Command Palette. Select **Run checks** for a fresh download of about 500 MB. The Orpheus Runtime Probe output lists each checksum and handshake. The probe uses system tar and temporary directories. It does not send prompts or use the installed extension's accounts.
+
+**Use local archives** skips registry access and repeats verification, extraction and signed-out checks. This mode expects the matching platform archives under `experiments/runtime-poc/.vscode-test/` named `codex.tgz`, `claude.tgz` and `copilot.tgz`. Never commit these files. Cancel a stalled run before retrying.
+
+For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node experiments/runtime-poc/run.cjs`. Manual dispatch of CI runs the Node checks on six native targets. Push and pull request builds keep the regular suite. The experiment is excluded from release packages.

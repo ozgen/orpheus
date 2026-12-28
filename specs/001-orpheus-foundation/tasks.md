@@ -353,3 +353,9 @@ Coordination feasibility results are preserved in [research](research.md). No da
 ## Prompted access checks
 
 - Exercise denial, one-turn expiry, conversation reuse, permanent revocation, agent binding and delegated scope. Verify manual selection remains available.
+
+## Universal package verification
+
+- [ ] Verify on-demand installation, reuse, cancellation and integrity failures.
+- [ ] Exercise the same universal package on macOS, Windows and Linux x64 and arm64.
+- [ ] Verify fresh interactive login and account isolation separately from signed-out CI.

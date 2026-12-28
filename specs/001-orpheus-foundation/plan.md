@@ -369,3 +369,13 @@ Use the optional `/plan` prefix for direct Codex turns that need blocking questi
 ### Task takeover (accepted design)
 
 Keep the stopped task and create a linked continuation on another account or alias. Manual takeover starts a user-reviewed prompt with explicit confirmation of the recipient's permissions. Automatic fallback is opt-in per conversation or workspace, for provider-reported quota and availability errors only. Apply delegation authorization and permission ceilings, require fresh approval for broader access, and never retry actions with an unconfirmed stop. Bind automatic routing to current identities, workspace and permissions. Do not copy native thread references, attachments, raw tool logs or hidden model state. Exclude plans, delegated work and scoped repository turns. Preserve the source queue.
+
+## Accepted — universal runtime migration
+
+Build one desktop VSIX without native provider packages. Keep native dependencies for
+development tests. Resolve the host OS and architecture at runtime. Use a separate Node
+worker for direct npm downloads because the extension host stalled on registry requests.
+Verify the pinned SHA-512 before extracting the full package with system tar to private
+staging. Promote only complete installations into versioned global storage. Share installs
+per provider, never account homes. Keep native authentication and explicit local paths.
+Do not start a download during a passive Claude status check. Publication remains frozen.
