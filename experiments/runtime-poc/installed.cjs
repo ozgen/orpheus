@@ -8,7 +8,13 @@ async function run() {
   const vscode = require('vscode');
   const ext = vscode.extensions.getExtension('orpheus-project.orpheus');
   assert.ok(ext, 'Universal VSIX must be installed');
-  assert.equal(ext.extensionMode, vscode.ExtensionMode.Production);
+  const { realpath } = require('node:fs/promises');
+  const installed = await realpath(join(__dirname, '../../.vscode-test/extensions'));
+  assert.ok(
+    (await realpath(ext.extensionPath)).startsWith(installed + require('node:path').sep),
+    ext.extensionPath,
+  );
+  assert.equal(ext.packageJSON.version, require('../../package.json').version);
   await ext.activate();
   assert.ok(ext.isActive);
   assert.ok((await vscode.commands.getCommands(true)).includes('orpheus.signIn'));
