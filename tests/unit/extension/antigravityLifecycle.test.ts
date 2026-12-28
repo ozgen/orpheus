@@ -320,7 +320,7 @@ else process.exit(4);
       else process.env.HOME = oldHome;
       if (oldProfile === undefined) delete process.env.USERPROFILE;
       else process.env.USERPROFILE = oldProfile;
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   };
 }
