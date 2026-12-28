@@ -15,8 +15,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ClaudeAdapter } from '../../../src/providers/claude/claudeAdapter.ts';
 import {
-  assertClaudeDevelopmentAccess,
-  claudeDevelopmentAvailable,
+  assertClaudeExecutionAccess,
+  claudeExecutionAvailable,
 } from '../../../src/providers/claude/claudeAccess.ts';
 import {
   resolveClaudeExecutable,
@@ -117,16 +117,16 @@ test('version validation refuses unknown programs, unsupported versions and fail
   );
 });
 
-test('execution requires the development host; non-development launches stay blocked', () => {
-  assert.equal(claudeDevelopmentAvailable(false), false);
-  assert.equal(claudeDevelopmentAvailable(true), true);
-  assert.throws(() => assertClaudeDevelopmentAccess(false), /extension development host/);
-  assert.doesNotThrow(() => assertClaudeDevelopmentAccess(true));
-  const launch = createClaudeRuntimeLauncher(() => assertClaudeDevelopmentAccess(false));
+test('execution requires an enabled host and rejects disabled launches', () => {
+  assert.equal(claudeExecutionAvailable(false), false);
+  assert.equal(claudeExecutionAvailable(true), true);
+  assert.throws(() => assertClaudeExecutionAccess(false), /trusted installed or development host/);
+  assert.doesNotThrow(() => assertClaudeExecutionAccess(true));
+  const launch = createClaudeRuntimeLauncher(() => assertClaudeExecutionAccess(false));
   assert.throws(
     () =>
       launch({ executable: '/must-not-execute', configDirectory: '/must-not-create', args: [] }),
-    /extension development host/,
+    /trusted installed or development host/,
   );
 });
 

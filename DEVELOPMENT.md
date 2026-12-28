@@ -2,11 +2,11 @@
 
 Orpheus now allows one active extension host per shared global-storage directory. Other windows show an inactive view and a warning with Retry, which reloads that window. Close the owning window before retrying. Ownership lasts until the extension-host process exits; old boot-epoch records remain ignored without deletion.
 
-## Claude tools in F5
+## Claude tools in the installed preview and F5
 
 In a trusted scratch workspace, use a fresh Claude conversation. Request a short local Markdown file with the Write tool. Review the path and content in the approval card. Deny first and check the file is absent. Repeat and allow once, then verify the exact file. Stop a third request while its card is open and verify the card disappears. Check that the streamed answer appears once even when thinking or tools precede text.
 
-Use **File approvals** to select a conversation or workspace grant for Write. Request another file and check reuse. Restart F5 and check only the workspace grant persists. Revoke in Management and verify the next native request prompts again.
+Use **File approvals** to select a conversation or workspace grant for Write. Request another file and check reuse. Reload the window and check only the workspace grant persists. Revoke in Management and verify the next native request prompts again.
 
 The offline fixture covers the bidirectional stream and simulated decisions. Live confirmation is still pending. Native CLI policy may independently allow or deny tools before a prompt reaches Orpheus.
 
@@ -22,7 +22,7 @@ Completed reviews with a known source thread offer an editable return to the ori
 
 ## Implementation
 
-Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works with inline/native permission prompts, supported session approvals and conversation-level Manual/Assisted/Allow-all controls; the bundled `@github/copilot` CLI is now the production runtime (spawned over its own supported stdio JSON-RPC transport), so no source-only restriction remains. The Copilot SDK's OneAuth-bearing platform packages are permanently excluded regardless. Claude uses the installed native CLI in the development host. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
+Codex uses the pinned app-server with either SIWC or an explicit Native Codex login. Native login and chat are restored with independent account homes and retained credential-protection profiles. Copilot works with inline/native permission prompts, supported session approvals and conversation-level Manual/Assisted/Allow-all controls; the bundled `@github/copilot` CLI is now the production runtime (spawned over its own supported stdio JSON-RPC transport), so no source-only restriction remains. The Copilot SDK's OneAuth-bearing platform packages are permanently excluded regardless. Claude uses the user-installed native CLI in trusted installed and development hosts. Gemini (Antigravity) uses the official ACP SDK, one native Google account and multiple independent conversation-only agents. Native executable tools, production Gemini MCP/delegation, tuning, steering and compaction remain disabled.
 
 ## Known limitations
 

@@ -66,7 +66,7 @@ These choices prepare a follow-up message. If the agent is still working, normal
 
 ## Continue a stopped task with another agent
 
-In a trusted single workspace, select **Continue with another agent** on a failed, timed-out or interrupted direct task. Pick a recipient, edit the handover and choose **Review and send**. Verify the account and permissions. If Codex stops after reaching its limit, for example, you can start a new task with `@cla` in the Claude development host. Native Claude has broader access than a sandboxed Codex turn and requires explicit confirmation. The original task stays visible and its paused queue stays with the original agent.
+In a trusted single workspace, select **Continue with another agent** on a failed, timed-out or interrupted direct task. Pick a recipient, edit the handover and choose **Review and send**. Verify the account and permissions. If Codex stops after reaching its limit, for example, you can start a new task with `@cla` in a trusted workspace. Native Claude has broader access than a sandboxed Codex turn and requires explicit confirmation. The original task stays visible and its paused queue stays with the original agent.
 
 The editable handover includes the prompt, steering messages, partial response, provider-reported changes, failed activity titles and selected skill instructions. It lists current Git filenames when available. They may include unrelated edits. The recipient uses its own thread and checks the working tree. Attachments, private reasoning and raw tool logs are excluded. Review text before sharing across accounts.
 
@@ -115,7 +115,7 @@ For example, after `@cla` proposes a URL shortener, choose **Selected context**,
 
 The return shortcut requires the original agent, account and conversation thread. If the thread changes, use **Ask another agent** and include the context you want to share. Reviews and returns run as separate turns. When Codex identifies one final answer, the preview uses that answer. Otherwise, check the full text in the preview for progress notes before sending.
 
-The recipient receives the edited text and your guidance alongside its own existing thread. Orpheus does not attach the other agent’s transcript, files or tool events. The prompt asks for analysis only. The recipient retains its normal runtime permissions, so select read-only permissions where supported if edits must be prevented. Claude still requires the development host and its native execution authorization.
+The recipient receives the edited text and your guidance alongside its own existing thread. Orpheus does not attach the other agent’s transcript, files or tool events. The prompt asks for analysis only. The recipient retains its normal runtime permissions, so select read-only permissions where supported if edits must be prevented. Claude still requires a trusted workspace and its native execution authorization.
 
 After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
@@ -158,12 +158,12 @@ Gemini initially supports one native Google account with multiple independent ag
 - Automatic, dependency-aware sequential execution of an approved plan, with start/pause/resume/cancel and safe restart recovery.
 - Account quota display, per-agent context usage, persistent prompt queues, and provider-supported compaction and steering.
 - Per-agent Speed selection for Codex (Standard/Fast), mapped to the app-server's `serviceTier`; Fast is offered only when the selected model's live catalog reports support for it, and defaults to Standard.
-- Claude (native CLI, development host only) supports model and reasoning selection from a static CLI catalog. Native execution consent is separate from individual tool approvals. Claude runs under its own policy and billing with no Orpheus filesystem or network sandbox.
+- Claude (user-installed native CLI) supports model and reasoning selection from a static CLI catalog. Native execution consent is separate from individual tool approvals. Claude runs under its own policy and billing with no Orpheus filesystem or network sandbox.
 - Attach files, images and PDFs to a prompt via the composer's attach button, drag-and-drop, or clipboard paste. Images use each provider's own native mechanism; text content is inlined directly for Codex and Claude, and delivered via Copilot's own native path-backed attachment. PDFs use Copilot's native document delivery where confirmed, and fall back to local, text-layer-only extraction (no OCR) for providers without a native PDF mechanism. Attachments survive prompt queuing, editing, reordering, retry and session recovery; unsupported types/sizes, scanned/encrypted/corrupt PDFs are always reported, never silently dropped. Gemini (Antigravity) support is pending verification against its pinned CLI.
 
 ## MCP, discovery and delegation
 
-The **Use experimental MCP instead of dynamic tools for Codex accounts** setting (`orpheus.mcpDelegationEnabled`) selects Codex's collaboration transport. It is off by default; Codex reconnects to apply changes. Copilot already uses MCP, and Claude uses its native MCP bridge in the development host. Gemini's production MCP/delegation support remains disabled.
+The **Use experimental MCP instead of dynamic tools for Codex accounts** setting (`orpheus.mcpDelegationEnabled`) selects Codex's collaboration transport. It is off by default; Codex reconnects to apply changes. Copilot already uses MCP, and Claude uses its native MCP bridge. Gemini's production MCP/delegation support remains disabled.
 
 Enabling MCP does not make every configured agent discoverable or authorize every handoff. **Allow agents to delegate tasks** permits delegation evaluation; caller identity, directed authorization and permission compatibility still apply.
 
@@ -175,9 +175,9 @@ Currently, `list_teammates` returns delegation-compatible candidates, excluding 
 
 ## Current limitations
 
-**Restricted:** Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude is limited to the extension development host and has no quota discovery, no live/account-verified model catalog (a small set of documented CLI aliases is offered instead), and no permission-mode selection — its CLI has no sandbox Orpheus can verify, so only one, fully-unrestricted ceiling is ever used.
+**Restricted:** Codex-to-Copilot delegation requires a receiver-verified full-access/network/never-ask permission profile; Claude has no quota discovery or live account-verified model catalog. File approvals control supported tools — its CLI has no sandbox Orpheus can verify, so only one, fully-unrestricted ceiling is ever used.
 
-**Planned:** packaging Claude support for a non-development build; parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
+**Planned:** parallel task dispatch, replanning, and intelligent agent selection within a plan (today's executor is sequential-only).
 
 ## Install and run (development preview)
 

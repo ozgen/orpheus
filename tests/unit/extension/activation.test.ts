@@ -32,7 +32,7 @@ test('prepared runtime code is guarded and does not bundle Claude Code or the SD
   assert.ok(!inputs.some((name) => name.endsWith('/providers/processCleanup.ts')));
 });
 
-test('bundled composition root registers sidebar and commands without connecting a provider', async () => {
+test('installed extension registers the sidebar and supports native Claude account setup without inference', async () => {
   const commands = new Map<string, (section?: string) => unknown>();
   const views: string[] = [];
   const subscriptions: { dispose: () => void }[] = [];
@@ -79,7 +79,7 @@ test('bundled composition root registers sidebar and commands without connecting
   const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
     fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
     {
-      ExtensionMode: { Development: 2 },
+      ExtensionMode: { Production: 1, Development: 2, Test: 3 },
       Uri: {
         joinPath: (base: { fsPath: string }, ...paths: string[]) => ({
           fsPath: join(base.fsPath, ...paths),
@@ -162,7 +162,7 @@ test('bundled composition root registers sidebar and commands without connecting
     { ...nodeExecutableModules(executable), ...host.modules },
   );
   await activate({
-    extensionMode: 2,
+    extensionMode: 1,
     globalStorageUri: { fsPath: join(runtimeDirectory, 'storage') },
     extensionUri: { fsPath: '/unused-extension' },
     secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
@@ -243,7 +243,7 @@ test('bundled composition root registers sidebar and commands without connecting
   assert.equal(nativeTerminals, 1);
   assert.equal(terminalDisposed, true);
   assert.deepEqual(JSON.parse(await readFile(marker, 'utf8')), ['auth', 'status']);
-  // Authenticated + runtime available + development host: inference is now ready and the
+  // Authenticated + runtime available + installed host: inference is now ready and the
   // agent becomes selectable, even though no turn has run yet to establish a live connection.
   assert.equal(lastState()!.accounts[0].connected, false);
   assert.equal(lastState()!.accounts[0].claude!.inferenceReady, true);
@@ -296,7 +296,7 @@ test('an existing Claude account is checked at activation, before any agent uses
   const { activate, deactivate } = await loadHostModule<typeof import('../../../src/extension.ts')>(
     fileURLToPath(new URL('../../../src/extension.ts', import.meta.url)),
     {
-      ExtensionMode: { Development: 2 },
+      ExtensionMode: { Production: 1, Development: 2, Test: 3 },
       Uri: {
         joinPath: (base: { fsPath: string }, ...paths: string[]) => ({
           fsPath: join(base.fsPath, ...paths),

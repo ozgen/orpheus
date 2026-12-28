@@ -67,7 +67,7 @@ else if (args.join(' ') === 'auth status') {
     await writeFile(join(handle.configDirectory, 'fixture-login'), 'test identity');
   };
   const options = {
-    development: true,
+    hostEnabled: true,
     accounts,
     runtimeRoot: join(dir, 'native'),
     selectExecutable: async () => {
@@ -226,21 +226,24 @@ test('removing an account cancels its pending native authentication without laun
   }
 });
 
-test('inference still refuses outside the development host before account, login, executable or MCP access', async () => {
+test('a disabled host refuses inference before account, login, executable or MCP access', async () => {
   let touched = 0;
   const forbidden = async () => {
     touched++;
     throw new Error('Must not run');
   };
   const registry = new ClaudeAdapterRegistry({
-    development: false,
+    hostEnabled: false,
     runtimeRoot: '/must-not-create',
     accounts: { get: forbidden } as never,
     selectExecutable: forbidden,
     interactiveLogin: forbidden,
   });
-  await assert.rejects(registry.ensureConnected('account'), /extension development host/);
-  assert.throws(() => registry.resolve('account'), /extension development host/);
+  await assert.rejects(
+    registry.ensureConnected('account'),
+    /trusted installed or development host/,
+  );
+  assert.throws(() => registry.resolve('account'), /trusted installed or development host/);
   assert.equal(touched, 0);
 });
 
@@ -280,7 +283,7 @@ else if (args.join(' ') === 'auth status') {
   await chmod(executable, 0o700);
   const accounts = new AccountStore(new FileStorage(join(dir, 'data')));
   const options = {
-    development: true,
+    hostEnabled: true,
     accounts,
     runtimeRoot: join(dir, 'native'),
     selectExecutable: async () => executable,

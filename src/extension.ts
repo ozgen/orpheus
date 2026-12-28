@@ -29,9 +29,9 @@ import {
   nativeExecutionConfiguration,
 } from './providers/claude/nativeExecutionAuthorization.ts';
 import {
-  assertClaudeDevelopmentAccess,
+  assertClaudeExecutionAccess,
   assertClaudeAccountAccess,
-  claudeDevelopmentAvailable,
+  claudeExecutionAvailable,
 } from './providers/claude/claudeAccess.ts';
 import {
   resolveClaudeExecutable,
@@ -173,7 +173,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
           account &&
           (account.provider === 'codex' ||
             account.provider === 'copilot' ||
-            (account.provider === 'claude' && claudeDevelopmentAvailable(claudeDevelopment))) &&
+            (account.provider === 'claude' && claudeExecutionAvailable(claudeHostEnabled))) &&
           account.provider === a.provider
         );
       })
@@ -303,9 +303,12 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
   );
 
-  const claudeDevelopment =
+  const claudeHostEnabled =
+    vscode.workspace.isTrusted &&
     vscode.ExtensionMode !== undefined &&
-    context.extensionMode === vscode.ExtensionMode.Development;
+    context.extensionMode !== undefined &&
+    (context.extensionMode === vscode.ExtensionMode.Development ||
+      context.extensionMode === vscode.ExtensionMode.Production);
   const detectClaude = () =>
     resolveClaudeExecutable({
       executable: vscode.workspace
@@ -315,7 +318,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
       log: (message) => output.appendLine(message),
     });
   const claudeAdapters = new ClaudeAdapterRegistry({
-    development: claudeDevelopment,
+    hostEnabled: claudeHostEnabled,
     runtimeRoot: vscode.Uri.joinPath(context.globalStorageUri, 'claude').fsPath,
     accounts,
     requestTimeoutMs:
@@ -324,7 +327,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
         ?.get<number>('protocolRequestTimeoutSeconds', 0) * 1000 || 0,
     selectExecutable: detectClaude,
     interactiveLogin: async (handle, signal) => {
-      assertClaudeAccountAccess(claudeDevelopment);
+      assertClaudeAccountAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted)
         throw new Error('Trust this workspace before Claude authentication');
       if (
@@ -336,7 +339,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
       )
         throw new Error('Native Claude sign-in was not confirmed');
       signal.throwIfAborted();
-      assertClaudeAccountAccess(claudeDevelopment);
+      assertClaudeAccountAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
       const terminal = vscode.window.createTerminal({
         name: 'Orpheus: native Claude sign-in',
@@ -372,7 +375,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     },
     approveTool: (accountId, request) => chatViewProvider.requestClaudeApproval(accountId, request),
     confirmNativeExecution: async (accountId, promptContext) => {
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before execution');
       const configuration = nativeExecutionConfiguration(claudeAdapters.statusFor(accountId));
       if (
@@ -405,12 +408,12 @@ function activateOwned(context: vscode.ExtensionContext): void {
           configuration,
         );
       else if (choice !== 'Allow Once') return false;
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted) throw new Error('Workspace trust was revoked');
       return true;
     },
     createMcp: async (accountId, threadId) => {
-      assertClaudeDevelopmentAccess(claudeDevelopment);
+      assertClaudeExecutionAccess(claudeHostEnabled);
       const host = createMcpServerHost(
         accountId,
         '',
@@ -596,7 +599,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
             return CopilotAdapter.supportsDelegationCeiling(permissions);
           case 'claude':
             return (
-              claudeDevelopmentAvailable(claudeDevelopment) &&
+              claudeExecutionAvailable(claudeHostEnabled) &&
               ClaudeAdapter.supportsDelegationCeiling(permissions)
             );
           default:
@@ -670,7 +673,7 @@ function activateOwned(context: vscode.ExtensionContext): void {
     ready,
     () => managementProvider.refresh(),
     (message) => output.appendLine(message),
-    () => claudeDevelopmentAvailable(claudeDevelopment),
+    () => claudeExecutionAvailable(claudeHostEnabled),
     antigravityAdapters,
     attachmentStorage,
     fileGrants,
@@ -744,10 +747,10 @@ function activateOwned(context: vscode.ExtensionContext): void {
           provider: 'antigravity' as const,
           description: 'One native Google account; multiple agents. No Gemini API key.',
         },
-        ...(claudeDevelopment
+        ...(claudeHostEnabled
           ? [
               {
-                label: 'Claude (native CLI; development)',
+                label: 'Claude (native CLI)',
                 provider: 'claude' as const,
                 description:
                   'Create a local account; authenticate separately. Inference readiness is checked independently.',
@@ -864,8 +867,8 @@ function activateOwned(context: vscode.ExtensionContext): void {
         release();
       }
     },
-    claudeAccountManagementAvailable: () => claudeDevelopment,
-    claudeAvailable: () => claudeDevelopmentAvailable(claudeDevelopment),
+    claudeAccountManagementAvailable: () => claudeHostEnabled,
+    claudeAvailable: () => claudeExecutionAvailable(claudeHostEnabled),
     credentials,
     buildSignInDeps,
     codexSiwcAuthenticationEnabled: () => SIWC_AUTHENTICATION_ENABLED,

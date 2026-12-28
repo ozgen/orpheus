@@ -10,7 +10,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Local chat with streaming, cancellation, persisted conversations and multiple independent agent aliases per account.
 - Codex integration through the pinned app-server and ChatGPT sign-in.
 - GitHub Copilot device-code authentication, model discovery and quota display, with the official CLI runtime bundled in the packaged extension.
-- Native Claude CLI integration with scoped execution consent, limited to the extension development host. No Orpheus-level sandbox or quota discovery is claimed; model/reasoning-effort selection uses a small set of values documented by the installed CLI itself, not a live, account-verified catalog.
+- Native Claude CLI integration with scoped execution consent, available in trusted installed and development hosts. No Orpheus-level sandbox or quota discovery is claimed; model/reasoning-effort selection uses a small set of values documented by the installed CLI itself, not a live, account-verified catalog.
 - Gemini (Antigravity) through the official ACP SDK and installed native runtime: one Google account, independent sessions, native model/quota discovery and restricted conversation-only chat. The verified profile is CLI 1.5.32 with Starter Quota on macOS; Windows/Ubuntu live acceptance remains open. Executable tools, production MCP/delegation, tuning, steering and compaction remain disabled.
 - Permission-aware delegation, directed authorization grants and user-reviewed collaboration plans with explicit sequential execution controls.
 - Persistent prompt queues and provider-supported context usage, compaction and steering.

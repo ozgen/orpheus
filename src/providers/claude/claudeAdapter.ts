@@ -108,7 +108,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     requestCompaction: false,
     // Confirmed by a live probe (2026-12-22) through --input-format stream-json against
     // the installed 2.1.351 CLI; see docs/provider-capabilities.md. Gated the same as every
-    // other Claude turn by confirmNativeExecution/the development-host execution policy —
+    // other Claude turn by confirmNativeExecution/the native execution policy —
     // not a broader allowance than what already applies to Claude inference generally.
     attachments: { images: true, text: true },
   };

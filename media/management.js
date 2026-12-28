@@ -939,7 +939,7 @@
   });
 
   function mechanismLabel(mechanism) {
-    if (mechanism === 'unavailable') return 'Unavailable outside the extension development host';
+    if (mechanism === 'unavailable') return 'Unavailable in this host';
     if (mechanism === 'mcp') return 'MCP (local server)';
     if (mechanism === 'mcpPending') return 'MCP awaiting session bridge connection';
     if (mechanism === 'dynamicTools') return 'Dynamic tools (experimental)';
@@ -984,7 +984,7 @@
         note.className = 'info-line';
         // Disconnect deletes the account and credentials; restarting preserves them.
         note.textContent =
-          'Setting changed — restart the Extension Development Host to apply it to this account.';
+          'Setting changed — reload the VS Code window to apply it to this account.';
         meta.append(note);
       }
       if (account.mcpFailureReason) {
