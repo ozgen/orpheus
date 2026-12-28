@@ -1691,3 +1691,48 @@ button[data-copy-state='copied'] {
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
 }
+
+#reply-choices {
+  max-height: 42vh;
+  overflow-y: auto;
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--vscode-editorWidget-background);
+}
+#reply-choices > * {
+  flex-shrink: 0;
+}
+.choice-header,
+.choice-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#reply-choices .approval-option {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 7px;
+  font-size: inherit;
+  color: inherit;
+}
+#reply-choices .approval-option::before {
+  content: attr(data-number);
+  color: var(--vscode-descriptionForeground);
+}
+#reply-choices .approval-option[aria-pressed='true'] {
+  border-color: var(--vscode-focusBorder);
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+#reply-choices input {
+  width: 100%;
+  padding: 7px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 6px;
+}

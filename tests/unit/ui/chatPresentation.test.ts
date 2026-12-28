@@ -960,3 +960,72 @@ test('a late send acknowledgement preserves edits to either part of a discussion
     globalThis.document = previous;
   }
 });
+
+test('Markdown questions support review, back, custom answers and refresh without sending', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    state.history.at(-1)!.content =
+      '**When to capture?**\n\n- At checkout\n- At shipment\n\nWhich region?\n\n1. Single\n2. Multiple';
+    ui.state(state);
+    const panel = ui.doc.getElementById('reply-choices');
+    const prompt = ui.doc.getElementById('prompt');
+    const button = (label: string) =>
+      descendants(panel, (n) => n.tagName === 'button' && n.textContent === label)[0];
+    assert.equal(panel.hidden, false);
+    assert.equal(button('Next').disabled, true);
+    prompt.value = 'Existing draft';
+    button('At shipment').dispatch('click');
+    ui.state(state);
+    button('Next').dispatch('click');
+    button('Back').dispatch('click');
+    assert.equal(button('At shipment').attributes.get('aria-pressed'), 'true');
+    button('Next').dispatch('click');
+    const custom = descendants(panel, (n) => n.tagName === 'input')[0];
+    custom.value = 'EU only';
+    custom.dispatch('input');
+    button('Review answers').dispatch('click');
+    assert.equal(
+      prompt.value,
+      'Existing draft\n\nWhen to capture?\nAt shipment\n\nWhich region?\nEU only',
+    );
+    assert.equal(panel.hidden, true);
+    assert.ok(!ui.messages.some((m) => m.type === 'submitPrompt' || m.type === 'questionAction'));
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('reply choices ignore examples, ordinary lists, active turns and earlier messages', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    const panel = ui.doc.getElementById('reply-choices');
+    for (const content of [
+      'Options\n- A\n- B',
+      '~~~\nChoose?\n- A\n- B\n~~~',
+      '> Choose?\n> - A\n> - B',
+      'Choose?\n- A',
+    ]) {
+      state.history.at(-1)!.content = content;
+      ui.state(state);
+      assert.equal(panel.hidden, true);
+    }
+    state.history.at(-1)!.content = 'Choose?\n- A\n- B';
+    ui.state({ ...state, busy: true });
+    assert.equal(panel.hidden, true);
+    ui.state(state);
+    assert.equal(panel.hidden, false);
+    ui.state({
+      ...state,
+      history: [...state.history, { role: 'user', agentId: 'coder', content: 'B' }],
+    });
+    assert.equal(panel.hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});

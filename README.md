@@ -58,6 +58,12 @@ Use **Repos → Return to single workspace** to disconnect the set and restore o
 
 Only attach trusted code. The restrictions govern Codex sandbox filesystem operations. External MCP servers have independent permissions. Repository settings do not redact shared chat content, attachments or agent messages. See [provider capabilities](docs/provider-capabilities.md).
 
+## Answer multiple-choice questions
+
+When the latest completed agent reply contains a question ending in `?` followed by a Markdown list of two or more choices, Orpheus shows a picker above the composer. Choose an option or write your own answer. Use **Back** and **Next** to navigate, then **Review answers** to append your choices to the draft. Check the recipient and press **Send**. Dismiss the picker to reply normally.
+
+These choices prepare a follow-up message. Native provider questions and permission requests keep their own controls.
+
 ## Continue a stopped task with another agent
 
 In a trusted single workspace, select **Continue with another agent** on a failed, timed-out or interrupted direct task. Pick a recipient, edit the handover and choose **Review and send**. Verify the account and permissions. If Codex stops after reaching its limit, for example, you can start a new task with `@cla` in the Claude development host. Native Claude has broader access than a sandboxed Codex turn and requires explicit confirmation. The original task stays visible and its paused queue stays with the original agent.

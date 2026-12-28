@@ -451,6 +451,128 @@
     if (full) line.title = full;
     return line;
   }
+  // Only inspect top-level rendered Markdown. Quotes, code and tool output are inert.
+  function replyQuestions(body) {
+    const questions = [];
+    for (const segment of body.children) {
+      if (segment.className !== 'markdown message-segment') continue;
+      let title;
+      for (const block of segment.children) {
+        const tag = block.tagName.toLowerCase();
+        if (title && (tag === 'ul' || tag === 'ol') && block.children.length >= 2) {
+          const items = Array.from(block.children);
+          const options = items.map((item) => item.textContent.trim());
+          if (
+            options.every(Boolean) &&
+            !items.some((item) => item.firstElementChild?.tagName.toLowerCase() === 'input')
+          )
+            questions.push({ title, options });
+        }
+        title = /^(p|h[1-6])$/.test(tag) ? block.textContent.trim() : '';
+        if (!/[?？]$/.test(title)) title = '';
+      }
+    }
+    return questions;
+  }
+
+  let choiceKey;
+  function renderReplyChoices(row) {
+    const panel = byId('reply-choices');
+    const key =
+      row &&
+      JSON.stringify([currentState.sessionId, row.node.dataset.key, row.sourceId, row.markdown]);
+    if (key === choiceKey) return;
+    choiceKey = key;
+    panel.hidden = true;
+    panel.replaceChildren();
+    if (!row) return;
+    const questions = replyQuestions(row.body);
+    if (!questions.length) return;
+    const answers = questions.map(() => '');
+    let page = 0;
+    function show() {
+      const question = questions[page];
+      panel.replaceChildren();
+      panel.scrollTop = 0;
+      const header = document.createElement('div');
+      header.className = 'choice-header';
+      const progress = document.createElement('strong');
+      progress.textContent =
+        '@' + row.sourceAlias + ' · Question ' + (page + 1) + ' of ' + questions.length;
+      progress.setAttribute('aria-live', 'polite');
+      header.appendChild(progress);
+      function button(parent, label, action) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'quiet';
+        control.textContent = label;
+        control.addEventListener('click', action);
+        parent.appendChild(control);
+        return control;
+      }
+      button(header, 'Dismiss', () => {
+        panel.hidden = true;
+      });
+      const title = document.createElement('strong');
+      title.textContent = question.title;
+      panel.append(header, title);
+      const input = document.createElement('input');
+      input.placeholder = 'Write your own answer';
+      input.setAttribute('aria-label', input.placeholder);
+      const controls = document.createElement('div');
+      controls.className = 'choice-controls';
+      button(controls, 'Back', () => {
+        page--;
+        show();
+      }).disabled = page === 0;
+      const last = page === questions.length - 1;
+      const next = button(controls, last ? 'Review answers' : 'Next', () => {
+        if (!last) {
+          page++;
+          show();
+          return;
+        }
+        if (pendingPrompt || discussion || selectedAgentId() !== row.sourceId) {
+          hint.textContent =
+            'Return to @' + row.sourceAlias + ' in the composer to review your answers.';
+          return;
+        }
+        const reply = answers.map((answer, i) => questions[i].title + '\n' + answer).join('\n\n');
+        promptEl.value = promptEl.value ? promptEl.value + '\n\n' + reply : reply;
+        resizePrompt();
+        save();
+        panel.hidden = true;
+        promptEl.focus?.();
+      });
+      next.className = '';
+      const hint = document.createElement('div');
+      hint.className = 'execution-context';
+      hint.textContent = 'Review in the composer before sending.';
+      const buttons = question.options.map((option, i) => {
+        const control = button(panel, option, () => {
+          input.value = '';
+          select(option);
+        });
+        control.className = 'quiet approval-option';
+        control.dataset.number = String(i + 1);
+        return control;
+      });
+      function select(value) {
+        answers[page] = value;
+        next.disabled = !value;
+        buttons.forEach((control, i) =>
+          control.setAttribute('aria-pressed', String(question.options[i] === value)),
+        );
+      }
+      if (!question.options.includes(answers[page])) input.value = answers[page];
+      input.addEventListener('input', () => select(input.value.trim()));
+      select(answers[page]);
+      panel.append(input, controls, hint);
+    }
+    show();
+    panel.hidden = false;
+  }
+
   function renderQuestion(entry) {
     const card = document.createElement('section');
     card.className = 'approval question-card';
@@ -1507,6 +1629,7 @@
       (index.children.get(taskId) || []).map((task) =>
         renderDelegation(task, index, pending, used),
       );
+    let choiceRow;
     for (const [position, entry] of currentState.history.entries()) {
       const task = index.byId.get(entry.taskId);
       if (task?.delegatedBy && !task.takeover) {
@@ -1552,6 +1675,15 @@
           childDelegations(entry.taskId),
         );
         renderResponseActions(row, entry.content, task || entry);
+        if (
+          position === currentState.history.length - 1 &&
+          entry.role === 'assistant' &&
+          (!task || task.status === 'completed') &&
+          !currentState.busy &&
+          !currentState.questions?.length &&
+          !pending.length
+        )
+          choiceRow = row;
       }
       rows.push(row.node);
     }
@@ -1607,6 +1739,7 @@
     for (const question of currentState.questions || []) rows.push(renderQuestion(question));
     for (const approval of pending)
       if (!used.has(approval.requestId)) rows.push(renderApproval(approval));
+    renderReplyChoices(choiceRow);
     reconcile(historyEl, rows);
     for (const id of approvalCache.keys())
       if (!pending.some((entry) => entry.requestId === id)) approvalCache.delete(id);
