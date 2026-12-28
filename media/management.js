@@ -474,6 +474,33 @@
     return account.connected ? 'Connected' : 'Disconnected';
   }
 
+  function connectionDetails(meta, account, lines, readiness) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Connection details';
+    details.append(summary);
+    details.open = expandedAccounts.has(account.id);
+    details.addEventListener('toggle', () => {
+      if (details.open) expandedAccounts.add(account.id);
+      else expandedAccounts.delete(account.id);
+    });
+    for (const text of lines) {
+      const note = document.createElement('span');
+      note.className = 'info-line';
+      note.textContent = text;
+      details.append(note);
+    }
+    if (!readiness?.inferenceReady) {
+      const warning = document.createElement('span');
+      warning.className = 'info-line';
+      warning.textContent =
+        'Chat blocked · ' +
+        (readiness?.inferenceReason || readiness?.runtimeReason || 'Check connection details.');
+      meta.append(warning);
+    }
+    meta.append(details);
+  }
+  const expandedAccounts = new Set();
   function renderAccountsList() {
     const list = byId('accounts-list');
     list.replaceChildren();
@@ -543,12 +570,7 @@
         ];
         if (status?.executable) lines.push(`Executable: ${status.executable}`);
         if (status?.configDirectory) lines.push(`Account directory: ${status.configDirectory}`);
-        for (const text of lines) {
-          const note = document.createElement('span');
-          note.className = 'info-line';
-          note.textContent = text;
-          meta.append(note);
-        }
+        connectionDetails(meta, account, lines, status);
         for (const grant of (currentState.fileGrants || []).filter(
           (g) => g.accountId === account.id,
         )) {
@@ -583,22 +605,22 @@
       }
       if (account.provider === 'antigravity') {
         const status = account.antigravity;
-        for (const text of [
-          status?.singleAccountExplanation || 'One native Google account; multiple agents.',
-          `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
-          `Native Google authentication: ${status?.authentication || 'unchecked'}${status?.identity ? ` · ${status.identity}` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
-          `Chat: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately.'}`,
-          'Delegation and unverified permission modes are disabled.',
-          status?.executable
-            ? `Executable: ${status.executable}`
-            : 'Set a native executable path if automatic detection fails.',
-          `Available models: ${(status?.models || []).map((model) => model.displayName || model.id).join(', ') || 'Not yet discovered'}${status?.modelError ? ` · ${status.modelError}` : ''}`,
-        ]) {
-          const note = document.createElement('span');
-          note.className = 'info-line';
-          note.textContent = text;
-          meta.append(note);
-        }
+        connectionDetails(
+          meta,
+          account,
+          [
+            status?.singleAccountExplanation || 'One native Google account; multiple agents.',
+            `Runtime: ${status?.runtime || 'unchecked'}${status?.version ? ` · ${status.version}` : ''}${status?.runtimeReason ? ` · ${status.runtimeReason}` : ''}`,
+            `Native Google authentication: ${status?.authentication || 'unchecked'}${status?.identity ? ` · ${status.identity}` : ''}${status?.authenticationReason ? ` · ${status.authenticationReason}` : ''}`,
+            `Chat: ${status?.inferenceReady ? 'ready' : 'blocked'} · ${status?.inferenceReason || 'Readiness is checked separately.'}`,
+            'Delegation and unverified permission modes are disabled.',
+            status?.executable
+              ? `Executable: ${status.executable}`
+              : 'Set a native executable path if automatic detection fails.',
+            `Available models: ${(status?.models || []).map((model) => model.displayName || model.id).join(', ') || 'Not yet discovered'}${status?.modelError ? ` · ${status.modelError}` : ''}`,
+          ],
+          status,
+        );
       }
       // Quota monitoring is unsupported for Claude by design, not a transient failure; the
       // status block above already covers it. Showing "Quota refresh failed" here would mislead.

@@ -48,7 +48,7 @@ One-time and remembered requests use fresh agent threads. The transcript stays v
 
 ### Configure access manually
 
-On Windows, macOS or Linux, choose a primary Git root with **Change**. In a trusted conversation, select **Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
+On Windows, macOS or Linux, click the workspace name to choose a primary Git root. In a trusted conversation, select **••• → Repos → Add local repositories…** and choose one or more independent Git roots. They stay outside the VS Code workspace.
 
 1. Select each repository and Codex alias row to set **No access**, **Read only** or **Read and write**. Added folders start with no access. The primary starts with the agent's current access.
 2. Select **Save repository access → Apply**. Verify the paths and aliases. Saving starts fresh provider threads and keeps visible chat history. Set the agent shield to workspace write if you want edits.
@@ -70,7 +70,7 @@ In a trusted single workspace, select **Continue with another agent** on a faile
 
 The editable handover includes the prompt, steering messages, partial response, provider-reported changes, failed activity titles and selected skill instructions. It lists current Git filenames when available. They may include unrelated edits. The recipient uses its own thread and checks the working tree. Attachments, private reasoning and raw tool logs are excluded. Review text before sharing across accounts.
 
-Use **Fallback** beside **Repos** to select a mode.
+Use **••• → Fallback** to select a mode.
 
 - **Manual takeover** is the default. Use **Retry** instead to wait for the original provider and try again later.
 - **Automatic for this conversation** or **Always for this workspace** lets you select an ordered chain, such as `@coder → @cla → @rev`. Confirm the recipients and data sharing. Aliases on the same account may share a limit.
