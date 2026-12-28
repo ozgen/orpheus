@@ -2175,3 +2175,17 @@ provider session tokens. Recheck account isolation and native login before rollo
 worker downloaded the three pinned archives and obtained one OK reply per provider
 using existing accounts. Closing stdin fixed the Codex exec timeout. This supersedes
 the initial failure for those accounts only. No fresh interactive sign-in was tested.
+
+### T3 Code as an optional agent source — deferred
+
+[T3 outside agents](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md)
+can inspect provider instances and models over OAuth MCP. The
+[capability schema](https://github.com/pingdotgg/t3code/blob/main/packages/contracts/src/orchestratorMcp.ts)
+describes provider IDs, model IDs and permissions. These are execution choices, not a
+portable list of agent instructions. [Provider-native subagents](https://github.com/pingdotgg/t3code/blob/main/docs/user/subagents.md)
+are read-only. Reusing an existing T3 thread would also import context the user did not select.
+
+A future connector could bind an Orpheus alias to a chosen environment, provider and model.
+It would need a new T3 thread per conversation and alias, scoped OAuth, and verified supervision
+before sending context. Test isolation, cancellation and revocation against an authorized
+T3 environment before enabling it. Keep native sign-in and delegation independent.

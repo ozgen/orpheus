@@ -10,9 +10,7 @@ export type CopilotAdapterFactory = (accountId: string) => CopilotAdapter;
 
 const defaultFactory: CopilotAdapterFactory = () => new CopilotAdapter();
 
-// One isolated runtime home + one subprocess per account; never the SDK's own
-// account.setActive multiplexing (that primitive's concurrent-access semantics are
-// documented as undefined, and Orpheus owns isolation itself instead of relying on it).
+// The SDK cannot safely switch active accounts concurrently.
 export class CopilotAdapterRegistry {
   private readonly runtimeRoot: string;
   private readonly makeAdapter: CopilotAdapterFactory;
@@ -84,8 +82,7 @@ export class CopilotAdapterRegistry {
     return adapter;
   }
 
-  // Fresh account only: this account's home must not already exist. Deletes it on
-  // any failure (wrong/incomplete sign-in) rather than leaving a partial credential.
+  // Only fresh homes can be deleted on sign-in failure.
   async signIn(
     accountId: string,
     onDeviceCode: (url: string, code: string) => void,

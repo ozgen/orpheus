@@ -4,7 +4,7 @@ Orpheus now allows one active extension host per shared global-storage directory
 
 ## Private preview verification
 
-Build from a clean lockfile install. Use the Release workflow in **validate-only** mode to check the native packages without publishing. For manual acceptance use a regular VS Code window with F5 stopped. Verify the installed version, existing agents and account status. In a scratch chat, switch agents with an unsent draft and check that Independent mode excludes other agents’ messages. Repeat in Shared mode with a unique marker. Test cancellation, restart, denied file access, and an unavailable provider before granting wider access. A successful package check alone does not establish live provider acceptance.
+Build from a clean lockfile install. Use the Release workflow in **validate-only** mode to check the universal package without publishing. For manual acceptance use a regular VS Code window with F5 stopped. Verify the installed version, existing agents and account status. In a scratch chat, switch agents with an unsent draft and check that Independent mode excludes other agents’ messages. Repeat in Shared mode with a unique marker. Test cancellation, restart, denied file access, and an unavailable provider before granting wider access. A successful package check alone does not establish live provider acceptance.
 
 ## Claude tools in the installed preview and F5
 
@@ -108,4 +108,8 @@ Use the trusted Orpheus checkout with its development dependencies installed. Se
 
 **Use local archives** skips registry access and repeats verification, extraction and signed-out checks. This mode expects the matching platform archives under `experiments/runtime-poc/.vscode-test/` named `codex.tgz`, `claude.tgz` and `copilot.tgz`. Never commit these files. Cancel a stalled run before retrying.
 
-For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node experiments/runtime-poc/run.cjs`. Manual dispatch of CI runs the Node checks on six native targets. Push and pull request builds keep the regular suite. The experiment is excluded from release packages.
+For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node experiments/runtime-poc/run.cjs`. CI builds one universal VSIX and installs it into isolated VS Code profiles on six hosts. The host checks exercise the packaged worker, cold download, offline cache lookup, version, handshake and signed-out status. Interactive account sign-in and live replies require separate verification. The experiment harness is excluded from the VSIX.
+
+### Universal release workflow
+
+Use **validate-only** on the branch. This mode skips release commits, tags, environments and publication. After review and merge, **bump-and-release** on main creates a new version. **publish-existing-tag** requires a tag from the universal packaging era. Never retag v0.1.3. Keep the public notes under Unreleased until publication is confirmed, then use the actual version and publication date.

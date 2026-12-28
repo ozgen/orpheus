@@ -36,8 +36,7 @@ export interface ClaudeAccountStatus {
   delegationReason: string;
 }
 
-// loginExpiresAt is a documented upper bound, not a guarantee the CLI has actually stopped
-// honoring the credential — surface it as a warning rather than blocking a working connection.
+// Warn on expiry. The CLI may still accept the credential.
 function isLoginExpired(loginExpiresAt?: string): boolean {
   if (!loginExpiresAt) return false;
   const expiry = Date.parse(loginExpiresAt);
@@ -102,8 +101,6 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
       claudeExecutionAvailable(hostEnabled) &&
       state?.runtime === 'available' &&
       (state.authentication === 'authenticated' || state.authentication === 'expired');
-    // Name the actual remaining restriction rather than a generic reason: once authorized and
-    // in a supported host, what's left is just runtime/authentication catching up.
     const inferenceReason = inferenceReady
       ? undefined
       : !hostEnabled
@@ -314,10 +311,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
         { executable, configDirectory: handle.configDirectory },
         launch,
       );
-      // Only refuse on an actual recorded change of method (e.g. the CLI silently switched
-      // payer on login expiry) — an empty/unchecked cache (first check this session, or after
-      // an extension-host restart) has nothing to drift from and must not block a genuinely
-      // authenticated account.
+      // An unchecked account after restart has no previous billing method to compare.
       const recordedMethod = this.accountStates.get(accountId)?.authMethod;
       if (recordedMethod !== undefined && recordedMethod !== status.authMethod)
         throw new Error(

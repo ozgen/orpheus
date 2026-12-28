@@ -2,8 +2,7 @@
 
 Orpheus is licensed under the GNU General Public License v3.0 (see `LICENSE`).
 
-Orpheus bundles the following third-party runtime dependency as part of its
-packaged VS Code extension:
+The universal VSIX excludes native provider tools. Users download them separately through Orpheus or use a supported local executable. The license notices below are retained for reference.
 
 ## @openai/codex
 
@@ -283,7 +282,7 @@ Used only as a development dependency of `@microsoft/copilot-sdk`'s own TypeScri
 - License: own (non-OSS) license, reproduced below; the published package declares `"license": "SEE LICENSE IN LICENSE.md"` and ships that file directly in its tarball (verified by downloading and extracting it).
 - Source: https://github.com/github/copilot-cli
 
-Used by Orpheus's Copilot sign-in flow (`src/providers/copilot/copilotAuth.ts`) to drive the official `copilot login --device-code` subprocess — the same flow a user would run themselves, not a custom OAuth client. **Also used for ordinary chat execution** (resolved 2026-12-22): `src/providers/copilot/copilotRuntime.ts` resolves this same CLI binary, and `copilotAdapter.ts` connects to it via the SDK's officially supported `RuntimeConnection.forSpawnedStdio` transport (spawn the binary, speak JSON-RPC over its stdin/stdout) — verified directly against the SDK's own spawn logic and confirmed with a real device-code sign-in and session handshake. This never loads the in-process FFI runtime or its bundled OneAuth component at all, so Orpheus never possesses or redistributes that component, regardless of this package's own (permissive) redistribution terms. `.vscodeignore` and `release.yml` bundle this package and its platform variants the same way Codex's binary is bundled.
+Used by Orpheus's Copilot sign-in flow (`src/providers/copilot/copilotAuth.ts`) to drive the official `copilot login --device-code` subprocess — the same flow a user would run themselves, not a custom OAuth client. **Also used for ordinary chat execution** (resolved 2026-12-22): `src/providers/copilot/copilotRuntime.ts` resolves this same CLI binary, and `copilotAdapter.ts` connects to it via the SDK's officially supported `RuntimeConnection.forSpawnedStdio` transport (spawn the binary, speak JSON-RPC over its stdin/stdout) — verified directly against the SDK's own spawn logic and confirmed with a real device-code sign-in and session handshake. This never loads the in-process FFI runtime or its bundled OneAuth component at all, so Orpheus never possesses or redistributes that component, regardless of this package's own (permissive) redistribution terms. The universal package excludes this executable and all of its platform variants.
 
 ---
 

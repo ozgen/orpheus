@@ -23,13 +23,9 @@ import type {
 } from '../provider.contract.ts';
 
 export interface CopilotAccountHandle {
-  // Isolated per-account runtime home (sets COPILOT_HOME on the spawned runtime).
-  // One subprocess per account: never multiplexed via the SDK's own account.setActive.
   copilotHome: string;
 }
 
-// The real PermissionRequest is a large discriminated union (shell/write/read/mcp/url/...);
-// passed through opaquely here, same convention as Codex's own CodexApproval.params: unknown.
 export interface CopilotApprovalRequest {
   kind: string;
   request: PermissionRequest;
@@ -44,11 +40,7 @@ interface TurnStream {
   done: boolean;
 }
 
-// permissions.onRequest is an approval gate only — it is not an OS-level sandbox.
-// Unlike Codex's read-only/workspace-write/danger-full-access sandbox tiers, a Copilot
-// agent's file/command access is bounded only by whatever this callback denies; Orpheus's
-// delegation permission re-evaluation must not treat a Copilot agent as having the same
-// isolation strength as a sandboxed Codex agent.
+// Approval callbacks cannot enforce OS sandbox restrictions for delegated tasks.
 function permissionsModeFor(permissionMode: PromptOptions['permissionMode']): PermissionModeValue {
   if (permissionMode === 'dangerFullAccess') return 'allow-all';
   return permissionMode === 'workspaceWrite' ? 'assisted' : 'manual';
@@ -63,13 +55,7 @@ export class CopilotAdapter implements ProviderAdapter {
     readQuota: true,
     resolvePermissionRequest: false, // onRequest resolves inline per session, no separate RPC
     listModels: true,
-    // steer intentionally omitted: no server-enforced precondition exists to detect a
-    // steer landing after its turn ended (unlike Codex's expectedTurnId) — deferred.
-    // Confirmed by a live probe (2026-12-22): blob (image) and file (text) attachments
-    // against the bundled 1.0.127 CLI / 2.0.14 SDK; see docs/provider-capabilities.md.
-    // pdf confirmed by a separate live probe the same day: a real PDF sent as a path-backed
-    // "file" attachment (the same branch as text/source/log below) was read natively by the
-    // runtime's own document pipeline, not locally parsed by Orpheus.
+    // Steering lacks a server-side turn guard. See docs/provider-capabilities.md for attachment support.
     attachments: { images: true, text: true, pdf: true },
   };
 
@@ -295,8 +281,6 @@ export class CopilotAdapter implements ProviderAdapter {
       : undefined;
     let session = sessionId ? this.sessions.get(sessionId) : undefined;
     if (threadRef) {
-      // threadRef is known (persisted from a prior process) but not attached in this
-      // adapter instance yet — resume it rather than silently starting a new session.
       const resumed = await client.resumeSession(sessionId, {
         mcp: mcp ? { servers: mcp.servers } : undefined,
         systemMessage,
@@ -336,8 +320,7 @@ export class CopilotAdapter implements ProviderAdapter {
       throw new Error('This Copilot session already has an active turn');
     this.streams.set(sessionId, { queue: [], done: false });
     try {
-      // pdf falls into the same "file" branch as text/source/log: the runtime's own
-      // document pipeline reads and natively understands a path-backed PDF (confirmed live).
+      // Copilot reads PDFs directly from the attachment path.
       const attachments = (options?.attachments ?? []).map((attachment) =>
         attachment.kind === 'image'
           ? ({

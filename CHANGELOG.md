@@ -4,7 +4,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
-## 0.1.3 — 2026-12-28
+### Runtime delivery
+
+- Install one universal VSIX on Windows, macOS and glibc Linux for x64 and arm64. The earlier `v0.1.3` tag was a release attempt. It did not establish a public release.
+- Download Codex, GitHub Copilot or Claude Code on demand. Orpheus checks the pinned archive before extraction and reuses the installed version across accounts.
+- Continue using an existing Claude installation or an explicit executable path. Native sign-in and agent permissions stay separate.
 
 ### Highlights for the first public release
 
@@ -18,7 +22,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 ### Before installing
 
 - Use VS Code 1.106 or later in a trusted local workspace. Only one window can own the same Orpheus storage directory at a time.
-- Claude Code and Antigravity require separate installations. Claude runs under its native permissions without an Orpheus filesystem or network sandbox.
+- Antigravity requires a separate installation. Claude runs under its native permissions without an Orpheus filesystem or network sandbox.
 - Review shared text before sending it to another provider. Account quotas and billing apply to delegated work and reviews.
 - Automatic fallback on a real quota limit remains unverified. Manual takeover is the default.
 

@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { resolveCopilotCliBinaryPathForCurrentPlatform } from './copilotRuntime.ts';
 
-// Shared by native device login and SDK inference; account paths are applied afterward.
 const AMBIENT_TOKEN_ENV_VARS = [
   'COPILOT_GITHUB_TOKEN',
   'GH_TOKEN',
@@ -31,10 +30,7 @@ export interface CopilotSignInResult {
   username: string;
 }
 
-// Drives the official `copilot login --device-code` subprocess — the same flow a user
-// would run themselves, not a custom OAuth client (no SIWC-equivalent protocol exists
-// for Copilot). `copilotHome` must be a freshly isolated directory: this never touches
-// an existing `~/.copilot` or any other account's home.
+// Device login must use a fresh, isolated account home.
 export async function performCopilotDeviceLogin(
   copilotHome: string,
   onDeviceCode: (url: string, code: string) => void,
