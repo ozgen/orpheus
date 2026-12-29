@@ -2,7 +2,7 @@
   "name": "orpheus",
   "displayName": "Orpheus – Multi-Agent AI Coding Assistant",
   "description": "Bring Codex, Claude Code, GitHub Copilot and Gemini together in one AI chat. Share context, delegate tasks, review code and orchestrate multiple AI agents directly in VS Code.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "GPL-3.0-only",
   "publisher": "ozgen",
   "icon": "media/orpheus-icon.png",
