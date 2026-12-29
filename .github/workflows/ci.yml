@@ -28,10 +28,14 @@ jobs:
       - run: npm ci
       - run: npm run package -- -o orpheus-universal.vsix
       - run: python3 scripts/check-vsix.py orpheus-universal.vsix
+      # Release bumps and PR merge commits can differ from the triggering head.
+      - run: git rev-parse HEAD > vsix-source.txt
       - uses: actions/upload-artifact@v4
         with:
           name: vsix-universal
-          path: orpheus-universal.vsix
+          path: |
+            orpheus-universal.vsix
+            vsix-source.txt
           if-no-files-found: error
 
   runtime-probe:
@@ -42,8 +46,6 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
-          - { target: darwin-x64, runner: macos-15-intel }
-          - { target: darwin-arm64, runner: macos-latest }
           - { target: win32-x64, runner: windows-latest }
           - { target: win32-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
@@ -61,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

@@ -1,0 +1,104 @@
+name: macOS advisory
+run-name: macOS checks for ${{ github.event.workflow_run.name }} run ${{ github.event.workflow_run.run_number }}
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  macos:
+    # Never execute fork artifacts in a workflow_run context.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - name: Fetch the exact tested package
+        id: package
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix-universal
+          path: ${{ runner.temp }}/package
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate source commit
+        id: source
+        if: steps.package.outcome == 'success'
+        continue-on-error: true
+        run: |
+          sha=$(cat "$RUNNER_TEMP/package/vsix-source.txt")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        id: checkout
+        if: steps.source.outcome == 'success'
+        continue-on-error: true
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        id: node
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Check source and run native tests
+        id: tests
+        if: steps.node.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          npm ci
+          npm run lint
+          npm run format:check
+          npm run typecheck
+          npm run compile
+          npm test
+
+      - name: Stage shared VSIX
+        id: stage
+        if: steps.node.outcome == 'success'
+        continue-on-error: true
+        run: cp "$RUNNER_TEMP/package/orpheus-universal.vsix" .
+
+      - name: Test installed extension
+        id: runtime
+        if: steps.stage.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ./.github/actions/test-universal
+        with:
+          target: ${{ matrix.target }}
+          downloaded: 'true'
+
+      - name: Report advisory results
+        if: ${{ !cancelled() }}
+        env:
+          NATIVE: ${{ steps.tests.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          TARGET: ${{ matrix.target }}
+          SOURCE: ${{ github.event.workflow_run.html_url }}
+        run: |
+          result="$TARGET native tests: $NATIVE, installed extension: $RUNTIME"
+          echo "[$result]($SOURCE)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$NATIVE" != success || "$RUNTIME" != success ]]; then
+            echo "::warning::$result. See the advisory logs for details."
+          fi

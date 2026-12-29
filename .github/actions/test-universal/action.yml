@@ -4,6 +4,9 @@ inputs:
   target:
     description: Expected host OS and architecture
     required: true
+  downloaded:
+    description: Use the package already downloaded from the source run
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -11,6 +14,7 @@ runs:
       with:
         node-version: 24
     - uses: actions/download-artifact@v4
+      if: inputs.downloaded != 'true'
       with:
         name: vsix-universal
     - shell: bash

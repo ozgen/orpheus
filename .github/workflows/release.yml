@@ -233,10 +233,14 @@ jobs:
 
       - run: npm run package -- -o orpheus-universal.vsix
       - run: python3 scripts/check-vsix.py orpheus-universal.vsix
+      # Release bumps and PR merge commits can differ from the triggering head.
+      - run: git rev-parse HEAD > vsix-source.txt
       - uses: actions/upload-artifact@v4
         with:
           name: vsix-universal
-          path: orpheus-universal.vsix
+          path: |
+            orpheus-universal.vsix
+            vsix-source.txt
           if-no-files-found: error
 
   runtime-probe:
@@ -252,7 +256,7 @@ jobs:
           - { target: win32-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    steps: &platform-tests
+    steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.mode == 'validate-only' && needs.preflight.outputs.checkout_sha || needs.prepare.outputs.checkout_sha }}
@@ -295,21 +299,6 @@ jobs:
       - uses: ./.github/actions/test-universal
         with:
           target: ${{ matrix.target }}
-
-  # Keep both macOS checks on the same VSIX, outside the publication dependency chain.
-  macos-advisory:
-    needs: [preflight, prepare, package]
-    if: ${{ !cancelled() && needs.package.result == 'success' }}
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: darwin-x64, runner: macos-15-intel }
-          - { target: darwin-arm64, runner: macos-latest }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    steps: *platform-tests
 
   publish:
     needs: [prepare, package, runtime-probe]

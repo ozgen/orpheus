@@ -358,6 +358,7 @@ Coordination feasibility results are preserved in [research](research.md). No da
 
 - [x] Verify on-demand installation, reuse, cancellation and integrity failures.
 - [x] Exercise the same universal package on macOS, Windows and Linux x64 and arm64.
+- [ ] Verify hosted CI and Release finish independently of macOS and the separate advisory run reports failures as warnings.
 - [ ] Verify fresh interactive login and account isolation separately from signed-out CI.
 
 ## Workspace chats — accepted 2026-12-29
