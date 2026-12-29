@@ -118,7 +118,9 @@ export class WorkspaceLease {
 
   // Background callbacks must never reclaim a workspace on their own.
   hold() {
-    if (!this.lock || this.stopped) throw new Error(unavailable);
+    // Already-started recovery can still write after disposal. The port stays
+    // bound until host exit. Only run() may admit a new foreground operation.
+    if (!this.lock) throw new Error(unavailable);
     this.users++;
     return {
       close: () => {
@@ -146,6 +148,7 @@ export class WorkspaceLease {
         this.pending = undefined;
       });
       await this.pending;
+      if (this.stopped) throw new Error(unavailable);
     }
     return this.whileOwned(action);
   }

@@ -93,3 +93,20 @@ test('a running task keeps the writer even after the chat is hidden', async (t) 
   const b = await start();
   assert.ok(b.owned);
 });
+
+test('closing during recovery lets the owner finish writes but rejects new foreground work', async (t) => {
+  const { start } = await setup(t);
+  const a = await start();
+  const recovery = a.whileOwned(async () => {
+    await Promise.resolve();
+    await a.storage.write('bindings', 'recovered');
+  });
+  a.dispose();
+  await recovery;
+  assert.equal(await a.storage.read('bindings'), 'recovered');
+  await assert.rejects(
+    a.run(() => a.storage.write('bindings', 'late')),
+    /Another VS Code window/,
+  );
+  assert.equal(await a.storage.read('bindings'), 'recovered');
+});
