@@ -2,7 +2,7 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.4 — 2026-12-29
 
 - Switch the Marketplace ID to `ozgen.orpheus`. Private beta installs have a separate VS Code storage directory.
 
