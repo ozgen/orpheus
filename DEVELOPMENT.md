@@ -120,4 +120,4 @@ The bundled catalog and picker are covered by offline tests. The package check c
 
 ## Cross-workspace History edits
 
-The webview and storage tests cover duplicate IDs, stale entries, ownership conflicts and attachment isolation. The separate-process test needs a loopback listener, which the managed sandbox blocks. Live two-window validation remains open.
+The webview and storage tests cover duplicate IDs, stale entries, ownership conflicts and attachment isolation. The separate-process test needs a loopback listener, which the managed sandbox blocks. Two live F5 development hosts verified the 0.1.9 candidate with isolated storage and matching session IDs. Both edits were blocked while the other window owned its workspace. After it closed, rename, cancellation and confirmed deletion worked. The local conversation retained its original content.

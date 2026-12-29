@@ -372,7 +372,7 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 
 - [x] Verify duplicate session IDs, legacy imports, read-only previews and local action routing.
 - [x] Test cross-workspace rename, deletion, attachment isolation and simulated ownership conflicts.
-- [ ] Verify deletion is blocked with a second live workspace owner and succeeds after it exits.
+- [x] Verify deletion is blocked with a second live workspace owner and succeeds after it exits.
 
 ### Bundled engineering skills
 
