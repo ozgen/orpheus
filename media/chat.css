@@ -1903,3 +1903,13 @@ button[data-copy-state='copied'] {
       opacity 130ms ease;
   }
 }
+
+#history-preview {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+#history-preview p {
+  white-space: pre-wrap;
+  margin: 4px 0 18px;
+  line-height: 1.5;
+}

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   workspaceScope,
+  otherConversations,
   workspaceSecrets,
   importLegacyChats,
 } from '../../../src/storage/workspaceStorage.ts';
@@ -182,4 +183,41 @@ test('cross-window writers can work independently, but overlapping and unrestric
   } finally {
     await unrestricted();
   }
+});
+
+test('profile history separates identical IDs, skips broken files and never revives imported backups', async (t) => {
+  const { root, a, b } = await fixture(t);
+  const x = await workspaceScope(root, a),
+    y = await workspaceScope(root, b);
+  const legacy = new FileStorage(root);
+  const chat = (path: string, content: string) => ({
+    id: 'default',
+    workspacePath: path,
+    participatingAgentIds: [],
+    history: [{ content }],
+  });
+  await legacy.write('sessions/default', chat(b, 'old'));
+  await new FileStorage(x.root).write('sessions/default', chat(a, 'local'));
+  const list = async () => {
+    const result = [];
+    for await (const entry of otherConversations(x)) result.push(entry);
+    return result;
+  };
+  assert.deepEqual(
+    (await list()).map((entry) => entry.owner),
+    ['legacy'],
+  );
+  await importLegacyChats(y);
+  const store = new FileStorage(y.root);
+  await store.write('sessions/default', chat(b, 'new'));
+  await store.write('sessions/broken', { id: 'broken' });
+  const entries = await list();
+  assert.deepEqual(
+    entries.map((entry) => entry.owner),
+    [y.id],
+  );
+  assert.equal((await entries[0].read())?.history[0].content, 'new');
+  await store.remove('sessions/default');
+  assert.equal(await entries[0].read(), undefined);
+  assert.deepEqual(await list(), []);
 });

@@ -367,3 +367,7 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 ### Workspace approvals
 
 - [x] Route native approvals, preserve task time while waiting and test continuation and rejection.
+
+### All-workspace history
+
+- [x] Verify duplicate session IDs, legacy imports, read-only previews and local action routing.

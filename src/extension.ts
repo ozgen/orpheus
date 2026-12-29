@@ -744,6 +744,7 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
     attachmentStorage,
     fileGrants,
     secrets,
+    scope,
   );
 
   const buildSignInDeps = () => ({

@@ -2035,10 +2035,17 @@
     for (const node of document.querySelectorAll('[data-elapsed-start]'))
       node.textContent = elapsed(Date.now() - Number(node.dataset.elapsedStart));
   }, 1000);
+  let previewId;
   function renderHistoryList() {
+    if (previewId && currentState.sessions?.some((s) => s.previewId === previewId)) return;
+    previewId = undefined;
     const query = historySearchEl.value.trim().toLowerCase();
-    const sessions = (currentState.sessions || []).filter((s) =>
-      query ? s.title.toLowerCase().includes(query) : true,
+    const sessions = (currentState.sessions || []).filter(
+      (s) =>
+        !query ||
+        [s.title, s.workspace, ...s.participantAliases].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
     );
     historyItemsEl.replaceChildren();
     if (sessions.length === 0) {
@@ -2054,22 +2061,57 @@
 
       const open = document.createElement('button');
       open.className = 'history-item-open';
-      open.addEventListener('click', () =>
-        vscode.postMessage({ type: 'openSession', sessionId: session.id }),
-      );
+      open.addEventListener('click', () => {
+        if (!session.previewId) {
+          vscode.postMessage({ type: 'openSession', sessionId: session.id });
+          return;
+        }
+        previewId = session.previewId;
+        historyItemsEl.replaceChildren();
+        const back = document.createElement('button');
+        back.className = 'quiet';
+        back.textContent = '← All conversations';
+        back.addEventListener('click', () => {
+          previewId = undefined;
+          renderHistoryList();
+        });
+        const heading = document.createElement('h3');
+        heading.textContent = session.title;
+        const transcript = document.createElement('div');
+        transcript.id = 'history-preview';
+        transcript.textContent = 'Loading conversation…';
+        historyItemsEl.append(
+          back,
+          heading,
+          contextLine('Read only', session.workspace),
+          transcript,
+        );
+        historyItemsEl.scrollTop = 0;
+        vscode.postMessage({ type: 'previewSession', previewId });
+      });
       const title = document.createElement('span');
       title.className = 'history-item-title';
       title.textContent = session.title;
       title.title = session.title;
-      open.title = session.title;
+      open.title = [session.title, session.workspace].filter(Boolean).join('\n');
       const meta = document.createElement('span');
       meta.className = 'history-item-meta';
       const agentBadges = session.participantAliases.map((a) => `@${a}`).join(' ');
-      meta.textContent = [formatRelativeTime(session.lastActivity), agentBadges]
+      const folder = session.workspace?.split(/[\\/]/).filter(Boolean).pop() || session.workspace;
+      meta.textContent = [
+        session.previewId ? 'Read only' : '',
+        folder,
+        formatRelativeTime(session.lastActivity),
+        agentBadges,
+      ]
         .filter(Boolean)
         .join(' · ');
       open.append(title, meta);
       row.appendChild(open);
+      if (session.previewId) {
+        historyItemsEl.appendChild(row);
+        continue;
+      }
 
       const actions = document.createElement('div');
       actions.className = 'history-item-actions';
@@ -2090,7 +2132,10 @@
   }
 
   byId('history-back').addEventListener('click', () => vscode.postMessage({ type: 'backToChat' }));
-  historySearchEl.addEventListener('input', renderHistoryList);
+  historySearchEl.addEventListener('input', () => {
+    previewId = undefined;
+    renderHistoryList();
+  });
 
   let draftId;
   function render() {
@@ -2104,6 +2149,7 @@
     const inHistoryView = currentState.view === 'history';
     historyListEl.hidden = !inHistoryView;
     if (inHistoryView) renderHistoryList();
+    else previewId = undefined;
 
     renderAgents();
     notifyComposerSelection();
@@ -3058,6 +3104,21 @@
   let recovering = false;
   window.addEventListener('message', (event) => {
     const message = event.data;
+    if (message?.type === 'historyPreview') {
+      if (!previewId || message.previewId !== previewId || currentState.view !== 'history') return;
+      const transcript = byId('history-preview');
+      transcript.replaceChildren();
+      if (!message.messages.length)
+        transcript.textContent = 'No messages available. Reopen History to refresh.';
+      for (const entry of message.messages) {
+        const speaker = document.createElement('strong');
+        speaker.textContent = entry.speaker;
+        const body = document.createElement('p');
+        body.textContent = entry.text;
+        transcript.append(speaker, body);
+      }
+      return;
+    }
     if (message?.type === 'skillList') {
       loadingSkills = false;
       if (wantsSkills && currentMentionQuery()?.skill) {
@@ -3159,6 +3220,8 @@
         hideMentions();
         renderSkills();
       }
+      if (incoming.view === 'history' && currentState.view !== 'history')
+        historySearchEl.value = '';
       currentState = incoming;
       if (currentState.error) {
         pendingPrompt = undefined;

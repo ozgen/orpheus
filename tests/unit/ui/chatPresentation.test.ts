@@ -1204,3 +1204,47 @@ test('agent search switches the selected recipient without sending a draft and n
     globalThis.document = previous;
   }
 });
+
+test('History shows other workspaces by default and routes duplicate ids to a read-only preview', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    state.view = 'history';
+    const local = {
+      id: 'default',
+      title: 'Local',
+      workspace: '/work/a',
+      lastActivity: '',
+      participantAliases: [],
+    };
+    state.sessions = [
+      local,
+      { ...local, title: 'Remote', workspace: '/work/backend', previewId: 'preview-b' },
+    ];
+    ui.state(state);
+    const list = ui.doc.getElementById('history-items');
+    const rows = () => descendants(list, (node) => node.className === 'history-item-open');
+    assert.equal(rows().length, 2);
+    assert.equal(descendants(list, (node) => node.className === 'history-item-actions').length, 1);
+    const search = ui.doc.getElementById('history-search');
+    search.value = 'backend';
+    search.dispatch('input');
+    assert.equal(rows().length, 1);
+    rows()[0].dispatch('click');
+    assert.equal(ui.messages.at(-1)?.type, 'previewSession');
+    assert.equal(ui.messages.at(-1)?.previewId, 'preview-b');
+    ui.deliver({
+      type: 'historyPreview',
+      previewId: 'preview-b',
+      messages: [{ speaker: 'You', text: 'My review' }],
+    });
+    assert.ok(ui.doc.getElementById('history-preview').textContent.includes('My review'));
+    ui.state({ ...state, view: 'chat' });
+    ui.state(state);
+    assert.equal(rows().length, 2);
+  } finally {
+    globalThis.document = previous;
+  }
+});

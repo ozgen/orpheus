@@ -161,6 +161,10 @@ The recipient receives the edited text and your guidance alongside its own exist
 
 After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
+## Find a conversation across workspaces
+
+Open **History** in a trusted window to see conversations from all workspaces in this VS Code profile. Search by title, folder or agent. Select a **Read only** result to read its messages here. Open the original workspace to continue, rename or delete that conversation. Tasks, approvals and attachments stay in the original workspace.
+
 ## Approve a pending operation
 
 In a trusted single workspace, Codex, Claude and Copilot agents are instructed to request narrow tool permissions when needed. Review the request and approve it to continue the pending operation automatically. Orpheus pauses the execution timeout of the task and its waiting parents during the decision. Denying a request does not trigger an automatic retry.

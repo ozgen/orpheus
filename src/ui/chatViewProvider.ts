@@ -1,3 +1,6 @@
+import { otherConversations, type WorkspaceScope } from '../storage/workspaceStorage.ts';
+import type { Session as HistorySession } from '../sessions/sessions.types.ts';
+import type { SessionSummary } from './historyState.ts';
 import { Takeovers } from './takeovers.ts';
 import { eligibleSource } from '../orchestration/takeover.ts';
 import { Questions } from './questions.ts';
@@ -181,6 +184,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly attachmentStorage?: AttachmentStorage,
     private readonly fileGrants?: ClaudeFileGrants,
     secrets?: import('../accounts/secretStore.types.ts').SecretStore,
+    private readonly historyScope?: WorkspaceScope,
   ) {
     this.takeovers = new Takeovers(
       agents,
@@ -586,6 +590,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.approvalRegistry.resolve(message.requestId, message.decision);
         await this.postState();
         return;
+      case 'previewSession': {
+        if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
+        const session = await this.previews.get(message.previewId)?.();
+        if (!vscode.workspace.isTrusted || this.renderView !== 'history') return;
+        this.post({
+          type: 'historyPreview',
+          previewId: message.previewId,
+          messages:
+            session?.history.map((entry) => ({
+              speaker: entry.role === 'user' ? 'You' : '@' + (entry.agentAlias || entry.agentId),
+              text: entry.content,
+            })) ?? [],
+        });
+        return;
+      }
       case 'openSession':
         await this.openSession(message.sessionId);
         return;
@@ -1023,9 +1042,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
+  private previews = new Map<string, () => Promise<HistorySession | undefined>>();
+  private remoteHistory: SessionSummary[] = [];
+
   private async buildSessionSummaries() {
     const [sessions, agents] = await Promise.all([this.sessions.list(), this.agents.list()]);
-    return sortByRecentActivity(sessions.map((session) => summarizeSession(session, agents)));
+    const local = sessions.map((session) => ({
+      ...summarizeSession(session, agents),
+      workspace: session.workspacePath || 'This workspace',
+    }));
+    return sortByRecentActivity(
+      vscode.workspace.isTrusted ? [...local, ...this.remoteHistory] : local,
+    );
   }
 
   private async postState(partial?: Partial<ChatRenderState>): Promise<void> {
@@ -2499,6 +2527,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   async showHistory(): Promise<void> {
     this.renderView = 'history';
+    this.previews.clear();
+    this.remoteHistory = [];
+    await this.postState();
+    if (!this.historyScope || !vscode.workspace.isTrusted) return;
+    const agents = await this.agents.list();
+    const summaries: SessionSummary[] = [];
+    const previews = new Map<string, () => Promise<HistorySession | undefined>>();
+    for await (const { owner, session, read } of otherConversations(this.historyScope)) {
+      if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
+      const previewId = randomUUID();
+      previews.set(previewId, read);
+      summaries.push({
+        ...summarizeSession(session, agents),
+        previewId,
+        workspace:
+          session.workspacePath || (owner === 'empty' ? 'Empty window' : 'Other workspace'),
+      });
+    }
+    this.previews = previews;
+    this.remoteHistory = summaries;
     await this.postState();
   }
 

@@ -222,3 +222,7 @@ Distinct VS Code workspaces in one profile can chat concurrently using shared ac
 ### Workspace tool approvals (accepted)
 
 Before reporting an access blocker, workspace agents should request the narrowest available native approval. Continue the pending operation without resubmitting the task. Denial, cancellation and unavailable permissions must never trigger automatic escalation.
+
+### All-workspace history (accepted)
+
+Show all conversations in the same profile from any trusted workspace. Let the user search by conversation or folder and read another workspace's messages without changing active tasks or access.

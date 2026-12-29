@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, lstat, realpath } from 'node:fs/promises';
+import { cp, lstat, realpath, readdir } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { Session } from '../sessions/sessions.types.ts';
 import type { SecretStore } from '../accounts/secretStore.types.ts';
@@ -65,4 +65,39 @@ export async function importLegacyChats(scope: WorkspaceScope) {
     }
   }
   await target.write('legacyImported', true);
+}
+
+// Read snapshots directly. Opening a foreign SessionStore could recover or mutate another window's tasks.
+export async function* otherConversations(scope: WorkspaceScope) {
+  const parent = join(scope.profile, 'workspaces');
+  const directories = await readdir(parent, { withFileTypes: true }).catch(() => []);
+  const owners = directories
+    .filter((d) => d.isDirectory() && /^(empty|[a-f0-9]{64})$/.test(d.name) && d.name !== scope.id)
+    .map((d) => d.name);
+  for (const owner of [...owners, 'legacy']) {
+    const root = owner === 'legacy' ? scope.profile : join(parent, owner);
+    const dir = join(root, 'sessions');
+    if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) continue;
+    const store = new FileStorage(root);
+    for (const id of await store.list('sessions').catch(() => [])) {
+      const read = async () => {
+        if (!(await lstat(join(dir, id + '.json')).catch(() => undefined))?.isFile()) return;
+        const session = await store.read<Session>('sessions/' + id).catch(() => undefined);
+        if (
+          !session ||
+          session.id !== id ||
+          !Array.isArray(session.history) ||
+          !Array.isArray(session.participatingAgentIds)
+        )
+          return;
+        if (owner === 'legacy') {
+          const target = await workspaceScope(scope.profile, session.workspacePath || undefined);
+          if (await new FileStorage(target.root).read('legacyImported').catch(() => true)) return;
+        }
+        return session;
+      };
+      const session = await read();
+      if (session) yield { owner, session, read };
+    }
+  }
 }

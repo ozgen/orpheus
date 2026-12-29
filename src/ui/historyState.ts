@@ -2,6 +2,8 @@ import type { Session } from '../sessions/sessions.types.ts';
 import type { Agent } from '../agents/agents.types.ts';
 
 export interface SessionSummary {
+  workspace?: string;
+  previewId?: string;
   id: string;
   title: string;
   lastActivity: string;

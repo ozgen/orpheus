@@ -41,7 +41,7 @@ export function renderChatHtml({
   <section id="history-list" hidden>
     <div id="history-toolbar">
       <button id="history-back" class="quiet" title="Back to conversation" aria-label="Back">←</button>
-      <input id="history-search" type="search" placeholder="Search conversations…" aria-label="Search conversations" />
+      <input id="history-search" type="search" placeholder="Search all workspaces…" aria-label="Search conversations" />
     </div>
     <div id="history-items" aria-label="Conversations"></div>
   </section>

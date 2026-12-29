@@ -80,6 +80,7 @@ export interface ChatRenderState {
 
 // Full snapshots establish a baseline. Each sequenced update replaces one running response.
 export type HostMessage =
+  | { type: 'historyPreview'; previewId: string; messages: { speaker: string; text: string }[] }
   | { type: 'skillList'; skills: SkillSummary[] }
   | { type: 'skillPreview'; name: string; digest: string; instructions: string }
   | { type: 'state'; state: ChatRenderState; sequence?: number }
@@ -169,6 +170,7 @@ export type WebviewMessage =
   | { type: 'requestSignIn' }
   | { type: 'configureAgent' }
   | { type: 'resolveApproval'; requestId: string; decision: string }
+  | { type: 'previewSession'; previewId: string }
   | { type: 'openSession'; sessionId: string }
   | { type: 'backToChat' }
   | { type: 'renameSession'; sessionId: string }

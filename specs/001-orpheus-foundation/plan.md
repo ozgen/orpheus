@@ -389,3 +389,7 @@ Accepted writer coordination. Keep same-host delegation rules and check other ho
 ### Native continuation (accepted)
 
 Reuse Codex RPCs and Copilot callbacks. Keep the existing Claude tool approval and scoped file grants. Pause the execution budget of the task and waiting ancestors while approval is pending. Preserve conversation-only restrictions, provider policy and delegation ceilings. Never infer authorization from generated text.
+
+### All-workspace history (accepted)
+
+Read summaries on opening History. Read only the selected transcript for preview. Keep commands, provider threads, attachment paths and approvals local to their owner. Exclude legacy backups after the owning workspace has imported them.
