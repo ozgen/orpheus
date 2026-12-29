@@ -4,8 +4,15 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.11 — 2026-12-29
+
+- Correct the changelog to show which changes shipped in 0.1.10. Extension behavior is unchanged.
+
+## 0.1.10 — 2026-12-29
+
 - Continue a conversation from History in its original VS Code workspace. Unsent drafts stay with their own conversations.
 - Run macOS checks separately from CI and Release.
+- Use a mock timer in the overlapping approval test to prevent intermittent failures on Linux ARM64.
 
 ## 0.1.9 — 2026-12-29
 
