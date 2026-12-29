@@ -4,6 +4,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## 0.1.8 — 2026-12-29
 
+- Choose from 15 included engineering skills in the `$` picker without changing your personal installation.
 - Search conversations across workspaces in History and read other workspaces’ messages without switching folders.
 - Ask Codex, Claude and Copilot to request available tool permissions before reporting an access blocker. Approval continues the pending operation without repeating the task.
 - Pause the task timeout while you review a tool request, including for parent tasks waiting on a delegated review.

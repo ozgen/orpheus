@@ -1,0 +1,3 @@
+interface:
+  display_name: "Tell It"
+  short_description: "Draft natural team messages for Slack or another audience"

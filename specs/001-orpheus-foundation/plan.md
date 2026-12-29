@@ -393,3 +393,7 @@ Reuse Codex RPCs and Copilot callbacks. Keep the existing Claude tool approval a
 ### All-workspace history (accepted)
 
 Read summaries on opening History. Read only the selected transcript for preview. Keep commands, provider threads, attachment paths and approvals local to their owner. Exclude legacy backups after the owning workspace has imported them.
+
+### Bundled engineering skills (accepted)
+
+Read a pinned copy from the extension installation only. Preserve personal names, deduplicate identical content and expose differing bundled copies with an engineering- prefix. Apply the same digest verification for preview and send.

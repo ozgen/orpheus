@@ -1,0 +1,3 @@
+interface:
+  display_name: "Document It"
+  short_description: "Write concise docs grounded in the implementation"

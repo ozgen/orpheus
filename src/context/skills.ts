@@ -33,12 +33,13 @@ function field(header: string, key: string): string {
   return value.replace(/^(['"])(.*)\1$/, '$2');
 }
 
-// Only personal installations. A project cannot register instructions through its workspace.
+// The extension supplies its installation path. Never search the active workspace.
 export async function discoverSkills(
   roots = [
     join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'skills'),
     join(homedir(), '.agents', 'skills'),
   ],
+  extensionPath?: string,
 ): Promise<Map<string, SkillSummary & PromptSkill>> {
   const skills = new Map<string, SkillSummary & PromptSkill>();
   for (const root of roots) {
@@ -67,6 +68,17 @@ export async function discoverSkills(
       }
     }
   }
+  if (extensionPath) {
+    const bundled = await discoverSkills([
+      join(extensionPath, 'resources', 'engineering-skills', 'skills'),
+    ]);
+    for (const [name, skill] of bundled) {
+      const personal = skills.get(name);
+      if (personal?.digest === skill.digest) continue;
+      const key = personal ? 'engineering-' + name : name;
+      if (!skills.has(key)) skills.set(key, { ...skill, name: key });
+    }
+  }
   return skills;
 }
 
@@ -78,10 +90,11 @@ export async function resolveSkills(
   choices: SkillChoice[],
   text: string,
   roots?: string[],
+  extensionPath?: string,
 ): Promise<PromptSkill[]> {
   if (!Array.isArray(choices) || !choices.length)
     throw new Error('Select a skill from the picker.');
-  const catalog = await discoverSkills(roots);
+  const catalog = await discoverSkills(roots, extensionPath);
   const seen = new Set<string>();
   let bytes = 0;
   return choices.map((choice) => {

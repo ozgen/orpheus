@@ -226,3 +226,7 @@ Before reporting an access blocker, workspace agents should request the narrowes
 ### All-workspace history (accepted)
 
 Show all conversations in the same profile from any trusted workspace. Let the user search by conversation or folder and read another workspace's messages without changing active tasks or access.
+
+### Bundled engineering skills (accepted)
+
+Offer all 15 engineering workflows in the existing trusted skill picker. Preserve personal overrides and require explicit selection before sending instructions.

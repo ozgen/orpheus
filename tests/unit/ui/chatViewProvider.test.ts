@@ -186,7 +186,7 @@ async function setup(
     ? new AttachmentStorage(join(dir, 'attachments'))
     : undefined;
   provider = new ChatViewProvider(
-    {} as never,
+    { fsPath: process.cwd() } as never,
     accounts,
     agents,
     sessions,
@@ -3538,6 +3538,44 @@ test('external file previews preserve session scope and require one-time consent
     assert.equal(opened.length, 3);
     assert.deepEqual(await sessions.get('default'), before);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the chat picker previews and queues a bundled skill without a personal installation', async () => {
+  const { dir, host, clipboardReplies, sessions } = await setup(false);
+  const original = process.env.CODEX_HOME;
+  try {
+    process.env.CODEX_HOME = dir;
+    await host.handleMessage({ type: 'listSkills' });
+    const catalog = clipboardReplies.at(-1)!;
+    assert.ok(catalog.type === 'skillList');
+    const choice = catalog.skills.find((s) => s.name === 'secure-it')!;
+    assert.ok(choice);
+    await host.handleMessage({ type: 'previewSkill', choice });
+    const preview = clipboardReplies.at(-1)!;
+    assert.ok(preview.type === 'skillPreview');
+    assert.match(preview.instructions, /# Secure It/);
+    await sessions.create('default');
+    await sessions.setQueuePaused('default', 'coder', true);
+    await host.handleMessage({
+      type: 'submitPrompt',
+      mode: 'queue',
+      sessionId: 'default',
+      agentId: 'coder',
+      agentAlias: 'coder',
+      skillAccountId: 'account',
+      skills: [choice],
+      text: '$secure-it check',
+    });
+    const task = (await sessions.get('default'))!.tasks![0];
+    assert.deepEqual(
+      task.skills?.map((s) => s.instructions),
+      [preview.instructions],
+    );
+  } finally {
+    if (original === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = original;
     await rm(dir, { recursive: true, force: true });
   }
 });

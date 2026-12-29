@@ -45,3 +45,35 @@ test('personal skills support directory links, prefer Codex, and reject invalid 
   await install(join(roots[0], 'review'), 'review-it', 'Changed');
   await assert.rejects(resolveSkills([choice], text, roots), /changed/);
 });
+
+test('extension skills work offline and preserve personal overrides through selection', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'orpheus-personal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const extension = process.cwd();
+  const catalog = await discoverSkills([], extension);
+  assert.equal(catalog.size, 15);
+  for (const [name, choice] of catalog) {
+    const [resolved] = await resolveSkills([choice], '$' + name, [], extension);
+    assert.equal(resolved.instructions, choice.instructions);
+  }
+  const install = join(root, 'review-it');
+  await mkdir(install);
+  await writeFile(join(install, 'SKILL.md'), '---\nname: review-it\n---\nMy own review');
+  const mixed = await discoverSkills([root], extension);
+  assert.equal(mixed.get('review-it')?.instructions, 'My own review');
+  const alias = mixed.get('engineering-review-it')!;
+  assert.equal(alias.digest, catalog.get('review-it')?.digest);
+  assert.equal(
+    (await resolveSkills([alias], '$engineering-review-it', [root], extension))[0].instructions,
+    alias.instructions,
+  );
+  await assert.rejects(
+    resolveSkills([catalog.get('review-it')!], '$review-it', [root], extension),
+    /changed/,
+  );
+  const same = await discoverSkills(
+    [join(extension, 'resources', 'engineering-skills', 'skills')],
+    extension,
+  );
+  assert.equal(same.size, 15);
+});

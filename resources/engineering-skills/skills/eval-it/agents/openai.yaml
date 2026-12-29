@@ -1,0 +1,3 @@
+interface:
+  display_name: "Eval It"
+  short_description: "Validate issues and PR claims against actual evidence"

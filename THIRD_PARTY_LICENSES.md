@@ -379,3 +379,8 @@ This software is provided by the copyright holders and contributors “as is” 
 
 Bundled for the Gemini (Antigravity) provider's stable ACP v1 stdio transport.
 Antigravity itself is a separately installed native executable and is not bundled.
+
+
+## Engineering Skills
+
+[ozgen/engineering-skills](https://github.com/ozgen/engineering-skills/tree/92568506e6973ab81479e3e251cf9bf1b9a93364) is included under the [MIT license](resources/engineering-skills/LICENSE). See the [upstream notices](resources/engineering-skills/THIRD_PARTY.md) and individual skill license directories.

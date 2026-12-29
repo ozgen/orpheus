@@ -1,0 +1,3 @@
+interface:
+  display_name: "Log It"
+  short_description: "Add focused diagnostic warnings using existing loggers"

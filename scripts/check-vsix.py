@@ -29,6 +29,12 @@ with zipfile.ZipFile(sys.argv[1]) as archive, tempfile.TemporaryDirectory() as t
                 'media/markdown.js', 'media/chat.js', 'media/chat.css', 'media/management.js',
                 'media/management.css', 'THIRD_PARTY_LICENSES.md', 'LICENSE.txt',
                 'dist/pdfjs-dist/LICENSE', manifest['icon']}
+    skills = Path('resources/engineering-skills')
+    if len(list((skills / 'skills').glob('*/SKILL.md'))) != 15:
+        sys.exit('Expected 15 bundled engineering skills')
+    for source in skills.rglob('*'):
+        if source.is_file() and (root / source).read_bytes() != source.read_bytes():
+            sys.exit(f'Packaged skill resource changed: {source}')
     contributes = manifest['contributes']
     items = list(contributes['commands'])
     for section in ('viewsContainers', 'views'):

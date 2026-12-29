@@ -1,0 +1,3 @@
+interface:
+  display_name: "Review It"
+  short_description: "Review GitHub PRs for defects, design, and style"

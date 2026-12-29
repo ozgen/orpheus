@@ -113,3 +113,7 @@ For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node 
 ### Universal release workflow
 
 Use **validate-only** on the branch. This mode skips release commits, tags, environments and publication. After review and merge, **bump-and-release** on main creates a new version. **publish-existing-tag** requires a tag from the universal packaging era. Never retag v0.1.3. Keep the public notes under Unreleased until publication is confirmed, then use the actual version and publication date.
+
+## Local 0.1.8 verification
+
+The bundled catalog and picker are covered by offline tests. The package check compares skill resources, including license files, with the source tree. Live F5 validation of the picker, history and permission continuation remains open. macOS Launch Services denied the development host launch in the managed environment (–10826).

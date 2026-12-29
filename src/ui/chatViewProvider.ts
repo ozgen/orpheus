@@ -404,7 +404,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       case 'listSkills': {
         if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to use skills.');
-        const catalog = await discoverSkills();
+        const catalog = await discoverSkills(undefined, this.extensionUri.fsPath);
         this.post({
           type: 'skillList',
           skills: Array.from(catalog.values(), ({ name, description, digest }) => ({
@@ -417,7 +417,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       case 'previewSkill': {
         if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace to use skills.');
-        const skill = (await discoverSkills()).get(message.choice?.name);
+        const skill = (await discoverSkills(undefined, this.extensionUri.fsPath)).get(
+          message.choice?.name,
+        );
         if (!skill || skill.digest !== message.choice.digest)
           throw new Error('Skill changed. Select it again.');
         this.post({
@@ -1510,7 +1512,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           message.skillAccountId !== agent.accountId)
       )
         throw new Error('Check the skill recipient and send as a separate turn.');
-      const skills = message?.skills ? await resolveSkills(message.skills, text) : undefined;
+      const skills = message?.skills
+        ? await resolveSkills(message.skills, text, undefined, this.extensionUri.fsPath)
+        : undefined;
       if (skills && sessionId !== this.sessionId)
         throw new Error('Conversation changed. Review skills before sending.');
       let reviewFor: { agentId: string; accountId: string; threadRef: string } | undefined;

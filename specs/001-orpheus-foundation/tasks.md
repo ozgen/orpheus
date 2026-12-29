@@ -371,3 +371,8 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 ### All-workspace history
 
 - [x] Verify duplicate session IDs, legacy imports, read-only previews and local action routing.
+
+### Bundled engineering skills
+
+- [x] Verify the catalog, personal skill precedence, picker preview, queue and packaged assets.
+- [ ] Verify activation in the VS Code Extension Development Host with the new catalog.
