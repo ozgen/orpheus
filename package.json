@@ -2,7 +2,7 @@
   "name": "orpheus",
   "displayName": "Orpheus",
   "description": "Local-first multi-agent orchestration for AI coding with Codex, Copilot, Claude and Gemini (Antigravity). Your agents. Your accounts. Your rules.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "GPL-3.0-only",
   "publisher": "ozgen",
   "icon": "media/orpheus-icon.png",
