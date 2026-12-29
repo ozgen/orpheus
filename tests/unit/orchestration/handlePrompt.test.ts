@@ -959,9 +959,10 @@ for (const stopFirst of [false, true]) {
   );
 }
 
-test('workspace approvals pause overlapping waits and continue the same task on new and resumed threads', async () => {
+test('workspace approvals pause overlapping waits and continue the same task on new and resumed threads', async (t) => {
   const { dir, agents, sessions } = await setup();
   try {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createFakeCodexAdapter();
     const orchestration = new Orchestration(
       agents,
@@ -976,7 +977,8 @@ test('workspace approvals pause overlapping waits and continue the same task on 
       const first = orchestration.pauseForApproval('session-1', 'agent-1', id)!;
       const second = orchestration.pauseForApproval('session-1', 'agent-1', id)!;
       first();
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Advance past the deadline while the second approval is still pending.
+      t.mock.timers.tick(300);
       second();
       yield { type: 'delta', text: 'reviewed' };
       yield { type: 'done' };
