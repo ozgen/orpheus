@@ -2189,3 +2189,7 @@ A future connector could bind an Orpheus alias to a chosen environment, provider
 It would need a new T3 thread per conversation and alias, scoped OAuth, and verified supervision
 before sending context. Test isolation, cancellation and revocation against an authorized
 T3 environment before enabling it. Keep native sign-in and delegation independent.
+
+## Workspace chats — accepted 2026-12-29
+
+The Homeros extension host acquired the profile listener on startup and prevented the playground from opening chat. Removing the listener alone would let recovery interrupt live work and sweep another workspace’s attachments. Partition the persisted data before recovery instead.

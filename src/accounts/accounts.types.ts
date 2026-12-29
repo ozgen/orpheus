@@ -14,6 +14,7 @@ export interface Account {
   label: string;
   // Opaque provider-specific credential reference.
   credentialHandle: unknown;
+  authRevision?: string;
   authenticationMethod?: CodexAuthenticationMethod;
   nativeIdentity?: NativeCodexIdentity;
 }

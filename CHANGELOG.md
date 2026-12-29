@@ -2,6 +2,12 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Use Orpheus in multiple VS Code workspaces with shared accounts and agents. Each workspace has its own chats, attachments, task recovery and approvals.
+- Import existing chats once by their previous primary folder. Chats without a folder appear in an empty window. Review permissions again in each workspace.
+- Prevent overlapping repository writes across windows. Duplicate windows for the same workspace still offer Retry.
+
 ## 0.1.4 — 2026-12-29
 
 - Switch the Marketplace ID to `ozgen.orpheus`. Private beta installs have a separate VS Code storage directory.

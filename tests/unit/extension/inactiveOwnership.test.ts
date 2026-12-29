@@ -135,7 +135,7 @@ test('legacy ownership records cannot block repeated single-host activation, cha
       for (const item of subscriptions) item.dispose();
       await extension.deactivate();
       assert.equal(
-        await acquireWindowOwnership(dir),
+        await acquireWindowOwnership(join(dir, 'workspaces', 'empty')),
         undefined,
         'ownership must outlive deactivation and pending callbacks until host exit',
       );
@@ -150,7 +150,7 @@ test('legacy ownership records cannot block repeated single-host activation, cha
 
 test('a second host exposes only the warning and retry before any state or provider setup', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orpheus-blocked-host-'));
-  const owner = await acquireWindowOwnership(dir);
+  const owner = await acquireWindowOwnership(join(dir, 'workspaces', 'empty'));
   assert.ok(owner);
   try {
     const commands = new Map<string, () => Promise<void>>();
@@ -205,7 +205,7 @@ test('a second host exposes only the warning and retry before any state or provi
     assert.deepEqual(executed, ['workbench.action.reloadWindow']);
     await extension.deactivate();
     assert.equal(
-      await acquireWindowOwnership(dir),
+      await acquireWindowOwnership(join(dir, 'workspaces', 'empty')),
       undefined,
       'an inactive host cannot release the owner',
     );

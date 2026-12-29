@@ -18,6 +18,10 @@ async function run() {
   await ext.activate();
   assert.ok(ext.isActive);
   assert.ok((await vscode.commands.getCommands(true)).includes('orpheus.signIn'));
+  if (process.env.ORPHEUS_WINDOW_TEST) {
+    await require('./windows.cjs').check(vscode, process.env.ORPHEUS_WINDOW_TEST);
+    return;
+  }
   const target = process.platform + '-' + process.arch;
   assert.equal(target, process.env.ORPHEUS_TEST_TARGET);
   const worker = join(ext.extensionPath, 'dist', 'runtimeWorker.js');
@@ -75,6 +79,7 @@ if (require.main === module) {
       extensionTestsEnv: { ORPHEUS_TEST_TARGET: target },
       launchArgs: ['--disable-gpu', '--skip-welcome', '--skip-release-notes'],
     });
+    if (target === 'linux-x64') await require('./windows.cjs').launch(runTests, __filename);
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

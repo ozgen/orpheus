@@ -1,6 +1,6 @@
 # Tasks: Orpheus Foundation
 
-Current authority: the existing four-provider implementation and documented capability restrictions remain in force. Global extension-host exclusion was rejected and reverted. Multi-window coordination is unresolved; proposals and spikes do not authorize implementation. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
+Current authority: the existing four-provider implementation and documented capability restrictions remain in force. The 2026-12-29 workspace decision supersedes earlier window restrictions. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
 
 Written by hand in GitHub Spec Kit's tasks-template shape. Task ID format: `[ID] [P?] [Story] Description`, where `[P]` = parallelizable (different files, no dependency) and `[Story]` = `US1`/`US2`/`US3` for traceability to `spec.md`. Tests are included because `spec.md`'s acceptance scenarios amount to an explicit test request (Spec Kit's own rule: tests are optional unless the spec requests them: these scenarios do).
 
@@ -359,3 +359,7 @@ Coordination feasibility results are preserved in [research](research.md). No da
 - [x] Verify on-demand installation, reuse, cancellation and integrity failures.
 - [x] Exercise the same universal package on macOS, Windows and Linux x64 and arm64.
 - [ ] Verify fresh interactive login and account isolation separately from signed-out CI.
+
+## Workspace chats — accepted 2026-12-29
+
+Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery isolation, migration, attachment cleanup and reload. Exercise the installed extension without signing into live providers.

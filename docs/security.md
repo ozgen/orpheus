@@ -1,6 +1,6 @@
 # Security
 
-Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Global extension-host exclusion is rejected and absent from activation. Multi-window state, revocation and repository-write coordination remain unresolved. Provider authentication, permission and billing boundaries are unchanged.
+Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Workspace ownership supersedes profile-wide exclusion. Provider authentication, permission and billing boundaries are unchanged.
 
 Findings and principles from the discovery phase. This document records security requirements and implementation limits; historical discovery statements must be read with the later verification amendments.
 

@@ -1,6 +1,6 @@
 # Implementation Plan: Orpheus Foundation
 
-Current authority: the existing four-provider implementation and documented capability restrictions remain in force. Global extension-host exclusion was rejected and reverted. Multi-window coordination is unresolved; proposals and spikes do not authorize implementation. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
+Current authority: the existing four-provider implementation and documented capability restrictions remain in force. The 2026-12-29 workspace decision supersedes earlier window restrictions. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
 
 **Branch**: `001-orpheus-foundation` | **Date**: 2026-12-13 | **Spec**: [spec.md](./spec.md)
 
@@ -379,3 +379,9 @@ Verify the pinned SHA-512 before extracting the full package with system tar to 
 staging. Promote only complete installations into versioned global storage. Share installs
 per provider, never account homes. Keep native authentication and explicit local paths.
 Do not start a download during a passive Claude status check. Publication remains frozen.
+
+## Workspace chats — accepted 2026-12-29
+
+Supersede profile-wide exclusion. Use a canonical folder or workspace file identity under profile storage and retain the process-lifetime listener per workspace. Empty windows share one general scope. Serialize shared account and agent edits with a short profile lock. Separate provider sign-ins from workspace permission keys. Import legacy folder history once by its saved primary path and keep unbound history in the general scope.
+
+Accepted writer coordination. Keep same-host delegation rules and check other hosts' active write roots under a short profile lock. A live listener backs each reservation. Remove stale records only after exclusive reacquisition. Retain the reservation if provider interruption is unconfirmed.

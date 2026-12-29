@@ -210,7 +210,9 @@ Enabling MCP does not make every configured agent discoverable or authorize ever
 
 ## Current limitations
 
-- Only one extension host can use the same Orpheus storage directory at a time. Close the window that owns it and choose **Retry** in the other window.
+- Open different folders or saved workspaces side by side. Windows in the same VS Code profile share accounts and agent settings. Each workspace keeps its own history, attachments and approvals, even when you change the repository targeted by a chat.
+- The same workspace can have one active Orpheus window. All windows without a folder share one general workspace. Close the duplicate and choose **Retry**. Overlapping repository writes and unrestricted writes conflict across windows.
+- On upgrade, open a chat’s previous primary folder to see its history. Open an empty window for chats without a folder. Orpheus keeps the original files as a backup and asks for workspace approvals again.
 - Plans run sequentially. There is no parallel dispatch or automatic replanning.
 - Codex-to-Copilot delegation requires a receiver-verified full-access profile with networking enabled and a never-ask policy. Keep your existing restrictions if that scope is too broad.
 - Claude has no quota discovery or live account-verified model catalog. Native tools may have access beyond the workspace.

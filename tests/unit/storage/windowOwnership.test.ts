@@ -100,3 +100,22 @@ test('an unrelated listener blocks ownership without selecting another port', as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('two host processes can own different workspaces under one profile', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orpheus-windows-'));
+  const children: ChildProcess[] = [];
+  try {
+    for (const [folder, expected] of [
+      ['a', true],
+      ['b', true],
+      ['a', false],
+    ] as const) {
+      const child = await ownerProcess(join(root, 'workspaces', folder));
+      children.push(child.child);
+      assert.equal(child.owned, expected);
+    }
+  } finally {
+    await Promise.all(children.map(stop));
+    await rm(root, { recursive: true, force: true });
+  }
+});

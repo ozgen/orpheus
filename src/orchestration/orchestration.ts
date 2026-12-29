@@ -98,6 +98,7 @@ export interface PlanPreview {
 }
 
 export interface ExecutionHooks {
+  reserveWriter?: (paths: string[], unrestricted: boolean) => Promise<() => Promise<void>>;
   questions?: (
     sessionId: string,
     agent: Agent,
@@ -1373,6 +1374,7 @@ export class Orchestration {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let admission: DelegationAdmission | undefined;
     let reserved = false;
+    let releaseWriter: (() => Promise<void>) | undefined;
     let checkpointError: Error | undefined;
     const buffer = new ResponseBuffer(
       task,
@@ -1536,6 +1538,8 @@ export class Orchestration {
         }
         active.writer = { paths, unrestricted };
         this.repositoryWriters.set(task.id, active);
+        releaseWriter = await this.hooks.reserveWriter?.(paths, unrestricted);
+        controller.signal.throwIfAborted();
       }
       if (
         task.delegatedBy &&
@@ -1684,6 +1688,7 @@ export class Orchestration {
         if (task.status !== 'completed') void active.stop?.().catch(() => {});
         this.repositoryWriters.delete(task.id);
       }
+      if (!this.repositoryWriters.has(task.id)) await releaseWriter?.().catch(() => {});
       task.finishedAt = new Date().toISOString();
       if (task.status === 'running') task.status = 'cancelled';
       // Preserve the first abort reason. A user stop followed by shutdown stays cancelled.

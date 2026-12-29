@@ -1,6 +1,6 @@
 **Feature Branch**: `001-orpheus-foundation`
 
-Current authority: the existing four-provider implementation and documented capability restrictions remain in force. Global extension-host exclusion was rejected and reverted. Multi-window coordination is unresolved; proposals and spikes do not authorize implementation. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
+Current authority: the existing four-provider implementation and documented capability restrictions remain in force. The 2026-12-29 workspace decision supersedes earlier window restrictions. Historical amendments below retain their original scope; verification tasks remain open unless supported by recorded acceptance. See [current status](../../DEVELOPMENT.md) and [consolidated evidence](research.md).
 
 **Created**: 2026-12-13
 **Status**: Draft
@@ -214,3 +214,7 @@ A trusted desktop user can add Codex, Copilot or Claude without a global CLI ins
 First use identifies the provider and asks before downloading. Declining, cancellation,
 unsupported hosts and failed verification must leave accounts and other providers intact.
 A verified installation is reusable offline. Native sign-in still belongs to each provider.
+
+## Workspace chats — accepted 2026-12-29
+
+Distinct VS Code workspaces in one profile can chat concurrently using shared account and agent definitions. History, drafts, attachments, task recovery and approvals belong to the originating workspace even after changing the chat target. A duplicate of the same workspace offers retry.

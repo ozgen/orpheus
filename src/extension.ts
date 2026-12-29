@@ -1,8 +1,18 @@
+import { repositoryWriters } from './storage/repositoryWriters.ts';
+import { observeProfile, reconcileBindings } from './storage/profileSync.ts';
+import { profileEdits } from './storage/profileEdits.ts';
 import { runtimeResolver } from './runtime/runtime.ts';
 import { RepositoryGrants } from './permissions/repositoryGrants.ts';
 import { ClaudeFileGrants } from './providers/claude/claudeFileGrants.ts';
 import { DelegationAuthorization } from './permissions/delegationAuthorization.ts';
 import * as vscode from 'vscode';
+import { join } from 'node:path';
+import {
+  workspaceScope,
+  workspaceSecrets,
+  importLegacyChats,
+  type WorkspaceScope,
+} from './storage/workspaceStorage.ts';
 import { mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { CodexAdapter } from './providers/codex/codexAdapter.ts';
@@ -57,16 +67,23 @@ import { resolveThreadIdentity } from './providers/mcp/threadIdentity.ts';
 import { acquireWindowOwnership, WINDOW_OWNERSHIP_WARNING } from './storage/windowOwnership.ts';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const file = vscode.workspace?.workspaceFile;
+  const scope = await workspaceScope(
+    context.globalStorageUri.fsPath,
+    vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath,
+    file?.toString(),
+  );
   let owned = false;
   try {
-    owned = !!(await acquireWindowOwnership(context.globalStorageUri.fsPath));
+    owned = !!(await acquireWindowOwnership(scope.root));
   } catch (error) {
     void vscode.window.showErrorMessage(
       `Orpheus could not acquire shared storage ownership: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   if (owned) {
-    activateOwned(context);
+    await importLegacyChats(scope);
+    activateOwned(context, scope);
     return;
   }
   const retry = async () => {
@@ -95,23 +112,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   void retry();
 }
 
-function activateOwned(context: vscode.ExtensionContext): void {
+function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope): void {
   const output = vscode.window.createOutputChannel('Orpheus');
   const storage = new FileStorage(context.globalStorageUri.fsPath);
   // Adapt VS Code Thenables to SecretStore's native Promise contract.
-  const secrets: SecretStore = {
+  const profileSecrets: SecretStore = {
     get: (key) => Promise.resolve(context.secrets.get(key)),
     store: (key, value) => Promise.resolve(context.secrets.store(key, value)),
     delete: (key) => Promise.resolve(context.secrets.delete(key)),
   };
-  const credentials = new CodexCredentialStore(secrets);
-  const accounts = new AccountStore(storage);
-  const agents = new AgentStore(storage, accounts);
+  const credentials = new CodexCredentialStore(profileSecrets);
+  const secrets = workspaceSecrets(profileSecrets, scope.id);
+  const edit = profileEdits(scope.profile);
+  const accounts = new AccountStore(storage, edit);
+  const agents = new AgentStore(storage, accounts, edit);
   const repositoryGrants = new RepositoryGrants(secrets);
-  const sessions = new SessionStore(storage, repositoryGrants);
-  const attachmentStorage = new AttachmentStorage(
-    vscode.Uri.joinPath(context.globalStorageUri, 'attachments').fsPath,
-  );
+  const local = new FileStorage(scope.root);
+  const sessions = new SessionStore(local, repositoryGrants);
+  const attachmentStorage = new AttachmentStorage(join(scope.root, 'attachments'));
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
   const fileGrants = new ClaudeFileGrants(secrets);
   const nativeExecutionAuthorization = new NativeExecutionAuthorization(secrets);
@@ -148,12 +166,48 @@ function activateOwned(context: vscode.ExtensionContext): void {
     if (!agentId) await fileGrants.forgetSession(sessionId);
     return release;
   };
-  const ready = sessions.recoverInterruptedTasks().then(async () => {
-    const liveHashes = new Set(
-      (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
+  const syncBindings = async () => {
+    const all = await agents.list();
+    const reason = 'Shared profile binding changed';
+    await reconcileBindings(
+      local,
+      await accounts.list(),
+      all,
+      async (id) => {
+        const release = await accounts.beforeSecurityChange!(id, reason);
+        try {
+          chatViewProvider.rejectApprovalsForAccount(id);
+          for (const agent of all)
+            if (agent.accountId === id) await sessions.clearThreadRefsForAgent(agent.id);
+          for (const registry of [
+            codexAdapters,
+            copilotAdapters,
+            claudeAdapters,
+            antigravityAdapters,
+          ])
+            if (registry.isConnected(id)) await registry.shutdown(id);
+        } finally {
+          release();
+        }
+      },
+      async (id) => {
+        const release = await agents.beforeSecurityChange!(id, reason);
+        try {
+          await sessions.clearThreadRefsForAgent(id);
+        } finally {
+          release();
+        }
+      },
     );
-    await attachmentStorage.sweepOrphans(liveHashes);
-  });
+  };
+  const ready = syncBindings()
+    .then(() => sessions.recoverInterruptedTasks())
+    .then(async () => {
+      const liveHashes = new Set(
+        (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
+      );
+      await attachmentStorage.sweepOrphans(liveHashes);
+    });
   void ready.catch((error: Error) =>
     vscode.window.showErrorMessage(`Orpheus task recovery failed: ${error.message}`),
   );
@@ -646,9 +700,10 @@ function activateOwned(context: vscode.ExtensionContext): void {
       timeoutSeconds: (agent) =>
         agent.executionTimeoutSeconds ??
         vscode.workspace.getConfiguration('orpheus').get<number>('executionTimeoutSeconds', 0),
+      reserveWriter: repositoryWriters(scope.profile),
       conversationDirectory: async (sessionId) => {
         const key = createHash('sha256').update(sessionId).digest('hex');
-        const dir = vscode.Uri.joinPath(context.globalStorageUri, 'conversations', key).fsPath;
+        const dir = join(scope.root, 'conversations', key);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         return dir;
       },
@@ -925,6 +980,19 @@ function activateOwned(context: vscode.ExtensionContext): void {
       }
     },
   });
+
+  context.subscriptions.push(
+    observeProfile(
+      scope.profile,
+      async () => {
+        await ready;
+        await syncBindings();
+        await chatViewProvider.refresh();
+        await managementProvider.refresh();
+      },
+      (e) => output.appendLine('Profile refresh failed: ' + String(e)),
+    ),
+  );
 
   // Check saved native bindings without opening a login flow or starting inference.
   // Each provider can refresh its views independently while other checks finish.

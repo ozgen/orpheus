@@ -378,6 +378,7 @@ export class ManagementPanelProvider {
           try {
             await this.deps.reauthenticateAntigravity(message.id);
           } finally {
+            await this.deps.accounts.authenticationChanged(message.id);
             await this.afterChange();
           }
           return;
@@ -390,6 +391,7 @@ export class ManagementPanelProvider {
           try {
             await this.deps.reauthenticateClaude(message.id);
           } finally {
+            await this.deps.accounts.authenticationChanged(message.id);
             await this.afterChange();
           }
           return;
@@ -427,6 +429,7 @@ export class ManagementPanelProvider {
             `Migrated "${account.label}" to Native Codex. Its existing conversation threads could not carry over and will start fresh on the next message; the agent, account and prior chat history are unchanged.`,
           );
         }
+        await this.deps.accounts.authenticationChanged(message.id);
         await this.afterChange();
         return;
       }
@@ -492,6 +495,7 @@ export class ManagementPanelProvider {
         );
         try {
           await this.deps.codexAdapters.logoutNative(message.id);
+          await this.deps.accounts.authenticationChanged(message.id);
         } finally {
           release?.();
         }

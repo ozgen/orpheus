@@ -1,6 +1,6 @@
 # Architecture (principles, module structure, and open decisions)
 
-Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Global extension-host exclusion is rejected and absent from activation. Multi-window state, revocation and repository-write coordination remain unresolved. Provider authentication, permission and billing boundaries are unchanged.
+Current implementation status: [DEVELOPMENT](../DEVELOPMENT.md). Historical research and superseded proposals are preserved in [research](../specs/001-orpheus-foundation/research.md). Workspace ownership supersedes profile-wide exclusion. Provider authentication, permission and billing boundaries are unchanged.
 
 This phase documents architectural **principles**, a concrete **module structure** for the modular monolith, and the **decided technical stack** (§"Technical stack (decided) and remaining open decisions" below) for Phase 1.
 
@@ -8,7 +8,7 @@ This phase documents architectural **principles**, a concrete **module structure
 
 Four provider adapters are present. Codex and Copilot support their verified chat/collaboration paths; Claude remains native-CLI only in trusted installed and development hosts; Gemini (Antigravity) remains native-ACP/conversation-only. Account authentication, direct-chat readiness and delegation compatibility are distinct. Existing lazy connection is preserved; disconnected transport alone does not establish unavailability.
 
-Persistent stores and repository writer reservations currently coordinate only within one host. There is no global activation lock and no implemented conversation-level cross-host coordination. Shared-state races remain unresolved. The foundation [plan](../specs/001-orpheus-foundation/plan.md) records accepted technical decisions; its research preserves earlier alternatives. Earlier architecture amendments below are historical where they conflict with these current boundaries.
+Account and agent changes use a short profile lock. Hosts observe a change marker and compare local binding fingerprints before refreshing. Workspace-specific storage isolates recovery and attachments. Separate write reservations protect overlapping repository roots in the same profile. The [plan](../specs/001-orpheus-foundation/plan.md) records accepted decisions.
 
 ## The one fact that shapes everything else
 

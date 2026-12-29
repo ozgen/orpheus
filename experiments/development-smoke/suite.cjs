@@ -20,9 +20,11 @@ exports.run = async () => {
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   await vscode.commands.executeCommand('orpheus.newChat');
   const storage = path.join(state.profile, 'User', 'globalStorage', 'ozgen.orpheus');
-  const sessions = (await fs.readdir(path.join(storage, 'sessions'))).filter((name) =>
-    name.endsWith('.json'),
-  );
+  const scopes = await fs.readdir(path.join(storage, 'workspaces'));
+  assert.equal(scopes.length, 1);
+  const sessions = (
+    await fs.readdir(path.join(storage, 'workspaces', scopes[0], 'sessions'))
+  ).filter((name) => name.endsWith('.json'));
   for (const old of state.sessions ?? [])
     assert.ok(sessions.includes(old), 'reload preserves conversations');
   // The rejected gate must remain inert even with an invalid/unfinished legacy marker.
