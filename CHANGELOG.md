@@ -2,7 +2,7 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.5 — 2026-12-29
 
 - Use Orpheus in multiple VS Code workspaces with shared accounts and agents. Each workspace has its own chats, attachments, task recovery and approvals.
 - Import existing chats once by their previous primary folder. Chats without a folder appear in an empty window. Review permissions again in each workspace.
