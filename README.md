@@ -7,9 +7,9 @@
 [![codecov](https://codecov.io/gh/ozgen/orpheus/branch/main/graph/badge.svg)](https://codecov.io/gh/ozgen/orpheus)
 [![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/ozgen.orpheus)](https://marketplace.visualstudio.com/items?itemName=ozgen.orpheus)
 
-> **Your agents. Your accounts. Your rules.**
+> **Let Claude design it. Let Codex implement it. Let Copilot review it. All in one conversation.**
 
-Orpheus brings Codex, GitHub Copilot, Claude Code and Gemini (Antigravity) into one VS Code chat. Ask one agent to design a feature, send its proposal to another for review, then return the critique to the original agent for a decision.
+Orpheus brings Codex, GitHub Copilot, Claude Code and Gemini (Antigravity) into one VS Code chat. Share a reply with another agent or delegate a task without copying prompts between extensions.
 
 Each agent keeps its own thread. You choose which messages to share, which local repositories Codex can use and when a collaboration plan starts.
 

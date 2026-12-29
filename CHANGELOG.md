@@ -2,6 +2,11 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.6 — 2026-12-29
+
+- Updated the Marketplace name, description and search keywords to highlight multi-agent AI chat, delegation and code review. The extension ID remains `ozgen.orpheus`.
+- Added a README example showing how Claude, Codex and Copilot can work together in one conversation.
+
 ## 0.1.5 — 2026-12-29
 
 - Use Orpheus in multiple VS Code workspaces with shared accounts and agents. Each workspace has its own chats, attachments, task recovery and approvals.
