@@ -76,7 +76,7 @@ else process.exit(4);
           return disposable;
         },
         postMessage: (message: (typeof managementMessages)[number]) =>
-          managementMessages.push(message),
+          managementMessages.push(structuredClone(message)),
       },
     };
     const secrets = new Map<string, string>();
@@ -232,7 +232,8 @@ else process.exit(4);
           cspSource: 'local:',
           asWebviewUri: panel.webview.asWebviewUri,
           onDidReceiveMessage: () => disposable,
-          postMessage: (message: (typeof chatMessages)[number]) => chatMessages.push(message),
+          postMessage: (message: (typeof chatMessages)[number]) =>
+            chatMessages.push(structuredClone(message)),
         },
       });
       commands.get('orpheus.manageAgents')!('accounts');

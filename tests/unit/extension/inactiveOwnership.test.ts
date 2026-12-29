@@ -10,8 +10,25 @@ import { FileStorage } from '../../../src/storage/storage.ts';
 import { ExecutionOwnership } from '../../../src/storage/executionOwnership.ts';
 import { acquireWindowOwnership } from '../../../src/storage/windowOwnership.ts';
 
+// A random directory can hash to a port occupied by an unrelated process.
+// Select an available fixture before testing ownership and never retry activation.
+async function testProfile() {
+  for (let n = 0; n < 8; n++) {
+    const dir = await mkdtemp(join(tmpdir(), 'orpheus-host-'));
+    const probe = await acquireWindowOwnership(join(dir, 'workspaces', 'empty'));
+    if (probe) {
+      await new Promise<void>((resolve, reject) =>
+        probe.close((error) => (error ? reject(error) : resolve())),
+      );
+      return dir;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+  throw new Error('No available ownership endpoint for test profile');
+}
+
 test('legacy ownership records cannot block repeated single-host activation, chat or Management', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'orpheus-development-reload-'));
+  const dir = await testProfile();
   try {
     const legacy = ExecutionOwnership.acquire(dir, 'obsolete-fixture-boot')!;
     legacy.onCleanup(async () => {
@@ -149,7 +166,7 @@ test('legacy ownership records cannot block repeated single-host activation, cha
 });
 
 test('a second host exposes only the warning and retry before any state or provider setup', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'orpheus-blocked-host-'));
+  const dir = await testProfile();
   const owner = await acquireWindowOwnership(join(dir, 'workspaces', 'empty'));
   assert.ok(owner);
   try {
