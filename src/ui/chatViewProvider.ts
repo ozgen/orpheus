@@ -1,3 +1,4 @@
+import { claimWorkspace, type WorkspaceLease } from '../storage/workspaceLease.ts';
 import { acquireWindowOwnership } from '../storage/windowOwnership.ts';
 import { resolveHistoryWorkspace } from '../storage/historyWorkspace.ts';
 import {
@@ -184,12 +185,31 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     current.previews.clear();
     current.remoteHistory = [];
     this.host.selected = next;
+    current.lease?.releaseWhenIdle();
     if (view) next.configureView(view);
   }
 
+  canYield() {
+    return !(
+      this.busy ||
+      this.pendingSubmissions ||
+      this.queues.size ||
+      this.compactingKey ||
+      this.queues.hasPending ||
+      this.sessionCreation.size ||
+      this.orchestration.hasActiveWork
+    );
+  }
+
+  private withOwnership<T>(action: () => Promise<T>) {
+    return this.lease ? this.lease.run(action) : action();
+  }
+
   async newEditorChat() {
-    this.selectChat(this.host);
-    await this.host.newChat();
+    await this.host.withOwnership(async () => {
+      this.selectChat(this.host);
+      await this.host.newChat();
+    });
   }
 
   private stateRequest = 0;
@@ -233,7 +253,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     secrets?: import('../accounts/secretStore.types.ts').SecretStore,
     private readonly historyScope?: WorkspaceScope,
     private readonly parent?: ChatViewProvider,
-    private readonly createWorkspaceChat?: (target: WorkspaceScope) => ChatViewProvider,
+    private readonly createWorkspaceChat?: (
+      target: WorkspaceScope,
+      lock: import('node:net').Server,
+    ) => ChatViewProvider,
+    private readonly lease?: WorkspaceLease,
   ) {
     this.takeovers = new Takeovers(
       agents,
@@ -314,6 +338,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       cspSource: webviewView.webview.cspSource,
     });
 
+    webviewView.onDidChangeVisibility?.(() => {
+      const current = this.activeChat;
+      if (current.view !== webviewView) return;
+      if (!webviewView.visible) current.lease?.releaseWhenIdle();
+      else if (current.lease && !current.lease.owned) void current.refresh().catch(() => {});
+    });
     webviewView.onDidDispose(() => {
       if (this.activeChat.view !== webviewView) return;
       for (const chat of this.host.chats.size ? this.host.chats.values() : [this]) {
@@ -323,6 +353,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             .setQueuePaused(identity.sessionId, identity.agentId, true)
             .catch(() => {});
         chat.approvalRegistry.rejectAll();
+        chat.lease?.releaseWhenIdle();
       }
     });
     webviewView.webview.onDidReceiveMessage(
@@ -335,7 +366,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           message?.workspaceId !== (chat.parent ? chat.historyScope?.id : undefined)
         )
           return;
-        void chat.handleMessage(message).catch((error: Error) => chat.postError(error.message));
+        const session = chat.sessionId;
+        const handle = async () => {
+          if (this.activeChat !== chat || chat.view !== webviewView || chat.sessionId !== session)
+            return;
+          await chat.handleMessage(message);
+        };
+        // Reading History and restoring the webview must not claim a workspace.
+        const reading = [
+          'ready',
+          'composerAgentSelected',
+          'history',
+          'openWorkspaceChat',
+          'newChat',
+          'backToChat',
+          'openSession',
+          'listSkills',
+          'copyCode',
+          'copyResponse',
+        ].includes(message?.type);
+        void (reading ? handle() : chat.withOwnership(handle)).catch((error: Error) =>
+          chat.postError(error.message),
+        );
       },
     );
   }
@@ -2378,6 +2430,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   assertExecutionAllowed(): void {
+    if (this.lease && !this.lease.owned)
+      throw new Error('Select the conversation again before starting work.');
     if (!vscode.workspace.isTrusted) throw new Error('Workspace trust is required');
     if (this.cancellationRequested) {
       const error = new Error('Task cancelled by user');
@@ -2578,6 +2632,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.sessionId = randomUUID();
     this.renderView = 'chat';
     await this.sessions.create(this.sessionId);
+    this.lease?.releaseWhenIdle();
     if (!this.parent) await this.workspaceState.update('orpheus.activeSession', this.sessionId);
     await this.postState();
   }
@@ -2595,14 +2650,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.historyScope,
       async (root) => {
         const owned = this.host.chats.get(root);
-        if (!owned) return acquireWindowOwnership(root);
-        if (owned.busy || owned.pendingSubmissions || owned.queues.size || owned.compactingKey)
+        if (!owned || (owned.lease && !owned.lease.owned)) return acquireWindowOwnership(root);
+        if (!owned.canYield())
           throw new Error('Wait for the current task to finish before changing this conversation.');
-        return {
-          close() {
-            /* The host retains its workspace lock. */
-          },
-        };
+        return owned.lease?.hold() ?? { close() {} };
       },
     )) {
       if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
@@ -2671,33 +2722,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       let chat = host.chats.get(target.root);
       if (!chat) {
         if (!host.createWorkspaceChat) throw new Error('Workspace chat is unavailable.');
-        const lock = await acquireWindowOwnership(target.root);
-        if (!lock)
-          throw new Error(
-            'Another VS Code window owns this workspace. Close that window and select the chat again.',
-          );
+        const lock = await claimWorkspace(target.root);
         try {
           if (!valid()) return;
           await importLegacyChats(target);
           if (!valid()) return;
-          chat = host.createWorkspaceChat(target);
+          chat = host.createWorkspaceChat(target, lock);
         } finally {
           if (!host.chats.has(target.root)) lock.close();
         }
       }
-      await chat.ready;
-      const current = await chat.sessions.get(session.id);
-      if (!current) throw new Error('Conversation unavailable. Reopen History.');
-      if (!valid()) return;
-      // Never default an older conversation to the editor folder.
-      if (current.workspacePath === undefined) {
-        if (!target.primary && target.id !== 'empty')
-          throw new Error('Open the original multi-root workspace and select a folder first.');
-        await chat.sessions.setWorkspacePath(session.id, target.primary ?? null);
-      }
-      if (!valid()) return;
-      this.selectChat(chat);
-      await chat.openSession(session.id);
+      const selected = chat;
+      await selected.withOwnership(async () => {
+        if (!valid()) return;
+        await selected.ready;
+        const current = await selected.sessions.get(session.id);
+        if (!current) throw new Error('Conversation unavailable. Reopen History.');
+        if (!valid()) return;
+        // Never default an older conversation to the editor folder.
+        if (current.workspacePath === undefined) {
+          if (!target.primary && target.id !== 'empty')
+            throw new Error('Open the original multi-root workspace and select a folder first.');
+          await selected.sessions.setWorkspacePath(session.id, target.primary ?? null);
+        }
+        if (!valid()) return;
+        this.selectChat(selected);
+        await selected.openSession(session.id, false);
+      });
     } catch (error) {
       void vscode.window.showWarningMessage((error as Error).message);
     } finally {
@@ -2705,7 +2756,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  async openSession(sessionId: string): Promise<void> {
+  async openSession(sessionId: string, switchingLocalChat = true): Promise<void> {
+    if (switchingLocalChat && sessionId !== this.sessionId) this.lease?.releaseWhenIdle();
     this.sessionId = sessionId;
     this.renderView = 'chat';
     if (!this.parent) await this.workspaceState.update('orpheus.activeSession', this.sessionId);

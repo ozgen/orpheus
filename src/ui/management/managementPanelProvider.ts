@@ -29,6 +29,7 @@ import type { AdapterRegistry, ModelInfo } from '../../providers/provider.contra
 import type { Account, ProviderId } from '../../accounts/accounts.types.ts';
 
 export interface ManagementPanelDeps {
+  lease?: import('../../storage/workspaceLease.ts').WorkspaceLease;
   repositoryGrants?: import('../../permissions/repositoryGrants.ts').RepositoryGrants;
   authorization?: DelegationAuthorization;
   fileGrants?: ClaudeFileGrants;
@@ -139,7 +140,10 @@ export class ManagementPanelProvider {
     });
 
     panel.webview.onDidReceiveMessage((message: ManagementWebviewMessage) => {
-      void this.handleMessage(message).catch((error: Error) => this.postError(error.message));
+      const handle = () => this.handleMessage(message);
+      void (this.deps.lease ? this.deps.lease.run(handle) : handle()).catch((error: Error) =>
+        this.postError(error.message),
+      );
     });
     panel.onDidDispose(() => {
       this.panel = undefined;

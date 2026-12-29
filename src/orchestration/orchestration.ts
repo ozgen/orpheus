@@ -226,6 +226,10 @@ export class Orchestration {
     }
   >();
 
+  get hasActiveWork() {
+    return !!(this.active.size || this.compacting.size || this.planExecutions.size);
+  }
+
   constructor(
     agents: AgentStore,
     sessions: SessionStore,

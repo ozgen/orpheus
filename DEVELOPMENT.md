@@ -30,7 +30,7 @@ Codex uses the pinned app-server with either SIWC or an explicit Native Codex lo
 
 ## Known limitations
 
-Simultaneous active windows sharing local storage are blocked before recovery or service initialization. The gate uses a local ownership port: a foreign listener or port collision also blocks activation, without a fallback. It covers cooperating extension hosts in one network namespace, not cross-profile/remote-host coordination. A crashed host releases its lock, but provider descendants and delayed SecretStorage completion are not proved clean; transactional crash recovery remains outside this change. Real VS Code two-window and hosted Windows/macOS acceptance remain open.
+Only one host at a time may write to a workspace. A busy host or a host running an older build can prevent a handoff. The gate uses a local ownership port: a foreign listener or port collision also blocks activation, without a fallback. It covers cooperating extension hosts in one network namespace, not cross-profile/remote-host coordination. A crashed host releases its lock, but provider descendants and delayed SecretStorage completion are not proved clean; transactional crash recovery remains outside this change. Hosted Windows and macOS handoff checks remain open.
 
 ## Verification
 
@@ -126,7 +126,7 @@ The webview and storage tests cover duplicate IDs, stale entries, ownership conf
 
 ## Direct History replies
 
-Selecting a chat attaches its workspace services to the existing sidebar. Each opened scope retains exclusive ownership for the extension host lifetime. New Chat returns to the editor project. An offline host test covers duplicate IDs, stale messages, simulated ownership conflict, thread reuse and reply routing. On 2026-12-29 an F5 development host with isolated storage and an offline Claude simulator verified direct typing after a webview reload, two replies on the same backend thread, unchanged editor workspace and restored draft. Live provider verification remains pending.
+Selecting a chat attaches its workspace services to the existing sidebar. Switching chats or hiding the sidebar releases the previous workspace lock once work finishes. An idle host can also yield on request. Returning writers reacquire the lock before recovery or mutation. New Chat returns to the editor project. An offline host test covers duplicate IDs, stale messages, simulated ownership conflict, thread reuse and reply routing. On 2026-12-29 an F5 development host with isolated storage and an offline Claude simulator verified direct typing after a webview reload, two replies on the same backend thread, unchanged editor workspace and restored draft. Two macOS F5 hosts then verified four turns in the order A → B → A → B. The first handoff followed New Chat. The final handoff kept the thread visible in A. Both hosts stayed open, and the simulator recorded the same thread ID and original working directory for all four turns. Live provider verification remains pending.
 
 ### Previous two-window implementation (superseded)
 

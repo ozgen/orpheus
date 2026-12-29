@@ -4,6 +4,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.13 — 2026-12-29
+
+- Continue an idle conversation from History in another VS Code window while the first window stays open. Replies stay in the original thread and workspace.
+- Switching chats or hiding the sidebar releases the previous workspace lock once active work finishes. Both windows need the updated extension for automatic handoff.
+
 ## 0.1.12 — 2026-12-29
 
 - Select a conversation in History and type directly in the sidebar. Replies use the conversation’s original workspace while your editor stays on the current project.

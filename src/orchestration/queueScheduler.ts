@@ -21,6 +21,9 @@ export class QueueScheduler {
     this.run = run;
     this.settled = settled;
   }
+  get hasPending() {
+    return this.pending.size > 0;
+  }
   get size() {
     return this.active.size;
   }

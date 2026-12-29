@@ -1,3 +1,4 @@
+import { WorkspaceLease } from './storage/workspaceLease.ts';
 import { rememberWorkspace, observeHistorySelection } from './storage/historyWorkspace.ts';
 import { repositoryWriters } from './storage/repositoryWriters.ts';
 import { observeProfile, reconcileBindings } from './storage/profileSync.ts';
@@ -74,9 +75,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath,
     file?.toString(),
   );
-  let owned = false;
+  let owned;
   try {
-    owned = !!(await acquireWindowOwnership(scope.root));
+    owned = await acquireWindowOwnership(scope.root);
   } catch (error) {
     void vscode.window.showErrorMessage(
       `Orpheus could not acquire shared storage ownership: ${error instanceof Error ? error.message : String(error)}`,
@@ -91,7 +92,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       ).catch((error) => console.warn('Orpheus workspace location unavailable', error));
     }
     await importLegacyChats(scope);
-    activateOwned(context, scope);
+    activateOwned(context, scope, new WorkspaceLease(scope.root, owned));
     return;
   }
   const retry = async () => {
@@ -123,6 +124,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 function activateOwned(
   context: vscode.ExtensionContext,
   scope: WorkspaceScope,
+  lease: WorkspaceLease,
   parent?: ChatViewProvider,
   panels = new WeakMap<ChatViewProvider, ManagementPanelProvider>(),
 ): ChatViewProvider {
@@ -135,12 +137,19 @@ function activateOwned(
     delete: (key) => Promise.resolve(context.secrets.delete(key)),
   };
   const credentials = new CodexCredentialStore(profileSecrets);
-  const secrets = workspaceSecrets(profileSecrets, scope.id);
+  const secrets = workspaceSecrets(
+    {
+      get: profileSecrets.get,
+      store: (key, value) => lease.whileOwned(() => profileSecrets.store(key, value)),
+      delete: (key) => lease.whileOwned(() => profileSecrets.delete(key)),
+    },
+    scope.id,
+  );
   const edit = profileEdits(scope.profile);
   const accounts = new AccountStore(storage, edit);
   const agents = new AgentStore(storage, accounts, edit);
   const repositoryGrants = new RepositoryGrants(secrets);
-  const local = new FileStorage(scope.root);
+  const local = lease.storage;
   const sessions = new SessionStore(local, repositoryGrants);
   const attachmentStorage = new AttachmentStorage(join(scope.root, 'attachments'));
   const authorization = new DelegationAuthorization(secrets, agents, sessions, accounts);
@@ -213,14 +222,16 @@ function activateOwned(
       },
     );
   };
-  const ready = syncBindings()
-    .then(() => sessions.recoverInterruptedTasks())
-    .then(async () => {
-      const liveHashes = new Set(
-        (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
-      );
-      await attachmentStorage.sweepOrphans(liveHashes);
-    });
+  const recover = () =>
+    syncBindings()
+      .then(() => sessions.recoverInterruptedTasks())
+      .then(async () => {
+        const liveHashes = new Set(
+          (await sessions.list()).map((s) => createHash('sha256').update(s.id).digest('hex')),
+        );
+        await attachmentStorage.sweepOrphans(liveHashes);
+      });
+  const ready = recover();
   void ready.catch((error: Error) =>
     vscode.window.showErrorMessage(`Orpheus task recovery failed: ${error.message}`),
   );
@@ -311,19 +322,22 @@ function activateOwned(
     },
     accounts,
     (accountId, threadId, usage) => {
-      void (async () => {
-        const matches = await resolveThreadIdentity(agents, sessions, accountId, threadId);
-        for (const match of matches) {
-          const agent = await agents.get(match.agentId);
-          if (!agent) continue;
-          await sessions.setContextUsage(match.sessionId, match.agentId, {
-            ...usage,
-            threadRef: threadId,
-            model: agent.model,
-          });
-        }
-        await chatViewProvider.refresh();
-      })();
+      if (!lease.owned) return;
+      void lease
+        .whileOwned(async () => {
+          const matches = await resolveThreadIdentity(agents, sessions, accountId, threadId);
+          for (const match of matches) {
+            const agent = await agents.get(match.agentId);
+            if (!agent) continue;
+            await sessions.setContextUsage(match.sessionId, match.agentId, {
+              ...usage,
+              threadRef: threadId,
+              model: agent.model,
+            });
+          }
+          await chatViewProvider.refresh();
+        })
+        .catch((error) => output.appendLine('Context update failed: ' + String(error)));
     },
     () => SIWC_AUTHENTICATION_ENABLED,
   );
@@ -530,20 +544,23 @@ function activateOwned(
         throw new Error('Workspace trust is required for Gemini (Antigravity)');
     },
     onContext: (accountId, threadId, usage) => {
-      void (async () => {
-        for (const match of await resolveThreadIdentity(agents, sessions, accountId, threadId)) {
-          const agent = await agents.get(match.agentId);
-          if (agent)
-            await sessions.setContextUsage(match.sessionId, match.agentId, {
-              ...usage,
-              threadRef: threadId,
-              model: agent.model,
-            });
-        }
-        await chatViewProvider.refresh();
-      })().catch((error: Error) =>
-        output.appendLine(`Antigravity context update failed: ${error.message}`),
-      );
+      if (!lease.owned) return;
+      void lease
+        .whileOwned(async () => {
+          for (const match of await resolveThreadIdentity(agents, sessions, accountId, threadId)) {
+            const agent = await agents.get(match.agentId);
+            if (agent)
+              await sessions.setContextUsage(match.sessionId, match.agentId, {
+                ...usage,
+                threadRef: threadId,
+                model: agent.model,
+              });
+          }
+          await chatViewProvider.refresh();
+        })
+        .catch((error: Error) =>
+          output.appendLine(`Antigravity context update failed: ${error.message}`),
+        );
     },
     selectExecutable: () =>
       resolveAntigravityExecutable(
@@ -759,9 +776,24 @@ function activateOwned(
     secrets,
     scope,
     parent,
-    parent ? undefined : (target) => activateOwned(context, target, chatViewProvider, panels),
+    parent
+      ? undefined
+      : (target, lock) =>
+          activateOwned(
+            context,
+            target,
+            new WorkspaceLease(target.root, lock),
+            chatViewProvider,
+            panels,
+          ),
+    lease,
   );
 
+  context.subscriptions.push(lease);
+  void ready.then(
+    () => lease.listen(() => chatViewProvider.canYield(), recover),
+    () => {},
+  );
   const buildSignInDeps = () => ({
     makeProbeAdapter: () =>
       new CodexAdapter(
@@ -915,6 +947,7 @@ function activateOwned(
   };
 
   managementProvider = new ManagementPanelProvider({
+    lease,
     extensionUri: context.extensionUri,
     accounts,
     agents,
@@ -1002,7 +1035,8 @@ function activateOwned(
       scope.profile,
       async () => {
         await ready;
-        await syncBindings();
+        if (!lease.owned) return;
+        await lease.whileOwned(syncBindings);
         await chatViewProvider.refresh();
         await managementProvider.refresh();
       },
