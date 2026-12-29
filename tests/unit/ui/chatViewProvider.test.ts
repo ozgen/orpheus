@@ -3579,3 +3579,161 @@ test('the chat picker previews and queues a bundled skill without a personal ins
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('History routes a reply to the original project in the same webview, even with identical session IDs', async () => {
+  const { workspaceScope } = await import('../../../src/storage/workspaceStorage.ts');
+  const { EventEmitter } = await import('node:events');
+  let occupied = true;
+  const modules = {
+    'node:net': {
+      createServer: () =>
+        Object.assign(new EventEmitter(), {
+          listen(this: InstanceType<typeof EventEmitter>, _options: unknown, ready: () => void) {
+            if (occupied)
+              this.emit('error', Object.assign(new Error('occupied'), { code: 'EADDRINUSE' }));
+            else {
+              occupied = true;
+              ready();
+            }
+          },
+          unref() {},
+          close() {
+            occupied = false;
+          },
+        }),
+    },
+  };
+  const t = await setup(false);
+  try {
+    const other = join(t.dir, 'backend');
+    await mkdir(other);
+    const profile = join(t.dir, 'profile');
+    const a = await workspaceScope(profile, t.repo);
+    const b = await workspaceScope(profile, other);
+    const local = new SessionStore(new FileStorage(a.root));
+    const remote = new SessionStore(new FileStorage(b.root));
+    for (const [store, folder] of [
+      [local, t.repo],
+      [remote, other],
+    ] as const) {
+      await store.create('default');
+      await store.setWorkspacePath('default', folder);
+    }
+    await remote.setThreadRef('default', 'coder', 'existing-thread');
+    Object.assign(t.api.Uri, {
+      joinPath: (_base: unknown, ...parts: string[]) => ({ fsPath: join(...parts) }),
+    });
+    const { ChatViewProvider } = await loadHostModule<
+      typeof import('../../../src/ui/chatViewProvider.ts')
+    >(entry, t.api, modules);
+    const make = (
+      scope: typeof a,
+      parent?: InstanceType<typeof ChatViewProvider>,
+    ): InstanceType<typeof ChatViewProvider> => {
+      const sessions = scope.id === a.id ? local : remote;
+      let chat: InstanceType<typeof ChatViewProvider>;
+      const orch = new Orchestration(
+        t.agents,
+        sessions,
+        () => t.adapter,
+        async () => [],
+        undefined,
+        {
+          prepare: async (id) => ({ cwd: await chat.prepareWorkspace(id) }),
+        },
+      );
+      const registry = {
+        resolve: () => t.adapter,
+        isConnected: () => true,
+        ensureConnected: async () => t.adapter,
+        quotaFor: () => ({ status: 'unavailable' }),
+      };
+      chat = new ChatViewProvider(
+        { fsPath: t.dir } as never,
+        t.accounts,
+        t.agents,
+        sessions,
+        orch,
+        registry as never,
+        registry as never,
+        registry as never,
+        { get: () => 'default', update: async () => {} } as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        scope,
+        parent,
+        (target) => make(target, chat),
+      );
+      return chat;
+    };
+    const root = make(a);
+    let receive!: (m: unknown) => void;
+    const states: ChatRenderState[] = [];
+    const sequences: number[] = [];
+    root.resolveWebviewView({
+      onDidDispose: () => {},
+      webview: {
+        asWebviewUri: (uri: unknown) => uri,
+        onDidReceiveMessage: (handler: typeof receive) => {
+          receive = handler;
+        },
+        postMessage: (msg: HostMessage) => {
+          if (msg.type === 'state') {
+            states.push(msg.state);
+            sequences.push(msg.sequence!);
+          }
+        },
+      },
+    } as never);
+    const wait = async (check: () => boolean) => {
+      for (let i = 0; i < 200; i++) {
+        if (check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail(JSON.stringify({ warnings: t.warnings, last: states.at(-1) }));
+    };
+    await root.showHistory();
+    const id = states.at(-1)?.sessions?.find((s) => s.workspace === other)?.previewId;
+    assert.ok(id);
+    const select = { type: 'openWorkspaceChat', previewId: id };
+    receive(select);
+    await wait(() => t.warnings.length === 1);
+    assert.match(t.warnings[0].message, /Another VS Code window/);
+    assert.equal(root.activeChat, root);
+    occupied = false;
+    receive(select);
+    await wait(() => states.at(-1)?.workspaceId === b.id);
+    assert.equal(states.at(-1)?.view, 'chat');
+    assert.equal(states.at(-1)?.workspacePath, other);
+    const submit = {
+      type: 'submitPrompt',
+      agentAlias: 'coder',
+      sessionId: 'default',
+      text: 'Continue here',
+    };
+    receive({ ...submit, text: 'stale' });
+    receive({ ...submit, workspaceId: b.id });
+    await wait(() => !!states.at(-1)?.history.some((h) => h.content === 'Hello from fake Codex'));
+    assert.equal(t.adapter.calls.length, 1);
+    assert.equal(t.adapter.calls[0].threadRef, 'existing-thread');
+    assert.equal(t.adapter.calls[0].options?.cwd, other);
+    assert.equal((await remote.get('default'))?.history[0].content, 'Continue here');
+    assert.deepEqual((await local.get('default'))?.history, []);
+    await root.activeChat.showHistory();
+    const back = states.at(-1)?.sessions?.find((s) => s.workspace === t.repo)?.previewId;
+    assert.ok(back);
+    receive({ type: 'openWorkspaceChat', previewId: back, workspaceId: b.id });
+    await wait(() => states.at(-1)?.workspacePath === t.repo);
+    assert.equal(root.activeChat, root);
+    assert.equal(t.diffCommands.length, 0);
+    assert.ok(sequences.every((n, i) => !i || n > sequences[i - 1]));
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+});

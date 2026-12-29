@@ -233,13 +233,14 @@ test('the chat shell retains CSP and uses local Markdown scripts without a top a
   assert.ok(html.indexOf('src="local/markdown.js"') < html.indexOf('src="local/chat.js"'));
 });
 
-function mountPresentation() {
+function mountPresentation(requestAnimationFrame = (run: () => void) => run()) {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];
   let receive!: (event: unknown) => void;
   runInNewContext(source, {
     document: doc,
     window: {
+      requestAnimationFrame,
       addEventListener: (_name: string, handler: (event: unknown) => void) => {
         receive = handler;
       },
@@ -1205,8 +1206,11 @@ test('agent search switches the selected recipient without sending a draft and n
   }
 });
 
-test('History shows other workspaces by default and routes duplicate ids to a read-only preview', () => {
-  const ui = mountPresentation();
+test('History shows other workspaces by default and opens duplicate ids directly in the owning chat', () => {
+  let frame!: () => void;
+  const ui = mountPresentation((run) => {
+    frame = run;
+  });
   const previous = globalThis.document;
   globalThis.document = ui.doc as unknown as Document;
   try {
@@ -1238,24 +1242,29 @@ test('History shows other workspaces by default and routes duplicate ids to a re
     search.dispatch('input');
     assert.equal(rows().length, 1);
     rows()[0].dispatch('click');
-    assert.equal(ui.messages.at(-1)?.type, 'previewSession');
-    assert.equal(ui.messages.at(-1)?.previewId, 'preview-b');
-    ui.deliver({
-      type: 'historyPreview',
-      previewId: 'preview-b',
-      messages: [{ speaker: 'You', text: 'My review' }],
-    });
-    assert.ok(ui.doc.getElementById('history-preview').textContent.includes('My review'));
-    const resume = descendants(
-      list,
-      (node) => node.tagName === 'button' && node.textContent === 'Continue in workspace',
-    )[0];
-    resume.dispatch('click');
     assert.deepEqual(
       { ...ui.messages.at(-1) },
-      { type: 'continuePreview', previewId: 'preview-b' },
+      { type: 'openWorkspaceChat', previewId: 'preview-b' },
     );
-    ui.state({ ...state, view: 'chat' });
+    assert.ok(!list.textContent.includes('Continue in workspace'));
+    let focused = false;
+    Object.assign(ui.doc.getElementById('prompt'), {
+      focus: () => {
+        focused = true;
+      },
+    });
+    ui.state({
+      ...state,
+      view: 'chat',
+      workspaceId: 'backend',
+      workspaceLabel: '/work/backend',
+      workspacePath: '/work/backend',
+    });
+    assert.equal(ui.doc.getElementById('workspace-label').textContent, 'backend');
+    assert.equal(focused, false);
+    frame();
+    assert.ok(focused);
+    assert.equal(ui.doc.getElementById('composer').parentElement!.hidden, false);
     ui.state(state);
     assert.equal(rows().length, 2);
   } finally {
@@ -1273,10 +1282,39 @@ test('switching to a resumed conversation keeps the original unsent draft separa
     const input = ui.doc.getElementById('prompt');
     input.value = 'Private draft';
     input.dispatch('input');
+    ui.state({ ...state, workspaceId: 'other' });
+    assert.equal(input.value, '');
+    input.value = 'Other draft';
+    input.dispatch('input');
+    ui.state(state);
+    assert.equal(input.value, 'Private draft');
+    ui.state({ ...state, workspaceId: 'other' });
+    assert.equal(input.value, 'Other draft');
     ui.state({ ...state, sessionId: 'second' });
     assert.equal(input.value, '');
     ui.state(state);
     assert.equal(input.value, 'Private draft');
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('a recreated History webview focuses its first chat only when the document has focus', () => {
+  const previous = globalThis.document;
+  try {
+    for (const focused of [true, false]) {
+      let frame: (() => void) | undefined;
+      const ui = mountPresentation((run) => {
+        frame = run;
+      });
+      globalThis.document = ui.doc as unknown as Document;
+      Object.assign(ui.doc, { hasFocus: () => focused });
+      let calls = 0;
+      Object.assign(ui.doc.getElementById('prompt'), { focus: () => calls++ });
+      ui.state({ ...delegatedState(), workspaceId: 'backend', view: 'chat' });
+      frame?.();
+      assert.equal(calls, focused ? 1 : 0);
+    }
   } finally {
     globalThis.document = previous;
   }

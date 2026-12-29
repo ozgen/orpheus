@@ -1,5 +1,17 @@
 (function () {
-  const vscode = acquireVsCodeApi();
+  const api = acquireVsCodeApi();
+  const vscode = {
+    getState: () => api.getState(),
+    setState: (state) => api.setState(state),
+    postMessage: (message) =>
+      api.postMessage(
+        currentState.workspaceId ? { ...message, workspaceId: currentState.workspaceId } : message,
+      ),
+  };
+  const chatKey = (state) =>
+    state.workspaceId && state.sessionId
+      ? JSON.stringify([state.workspaceId, state.sessionId])
+      : state.sessionId;
   const byId = (id) => document.getElementById(id);
   const agentSelect = byId('agent-select');
   const historyEl = byId('history');
@@ -52,7 +64,7 @@
       drafts: [...drafts],
       agent: agentSelect.value,
       skills: selectedSkills,
-      sessionId: currentState.sessionId,
+      sessionId: chatKey(currentState),
     });
   }
 
@@ -589,7 +601,7 @@
       panel.replaceChildren();
       return;
     }
-    const key = JSON.stringify([currentState.sessionId, row.node.dataset.key, row.sourceId]);
+    const key = JSON.stringify([chatKey(currentState), row.node.dataset.key, row.sourceId]);
     const previous = choiceState?.key === key ? choiceState : undefined;
     if (previous?.dismissed) return;
     const questions = replyQuestions(row.body);
@@ -1461,7 +1473,7 @@
     contextPreview.hidden = mode === 'independent';
     byId('context-explicit').hidden = !discussion;
     const agent = contextRecipient();
-    const scope = JSON.stringify([currentState.sessionId, mode, agent?.id, agent?.accountId]);
+    const scope = JSON.stringify([chatKey(currentState), mode, agent?.id, agent?.accountId]);
     if (contextScope !== scope) {
       picked.clear();
       contextScope = scope;
@@ -1848,7 +1860,7 @@
   function renderConversation() {
     liveRows.clear();
     changedTasks.clear();
-    const changing = renderedSession !== currentState.sessionId;
+    const changing = renderedSession !== chatKey(currentState);
     const nearBottom = changing || atLatest();
     if (changing) {
       rowCache.clear();
@@ -1858,7 +1870,7 @@
       lastRequest = undefined;
       expanded.clear();
       activityGroups.clear();
-      renderedSession = currentState.sessionId;
+      renderedSession = chatKey(currentState);
     }
     const rows = [];
     const pending = (currentState.pendingApprovals || []).filter(
@@ -2037,10 +2049,7 @@
     for (const node of document.querySelectorAll('[data-elapsed-start]'))
       node.textContent = elapsed(Date.now() - Number(node.dataset.elapsedStart));
   }, 1000);
-  let previewId;
   function renderHistoryList() {
-    if (previewId && currentState.sessions?.some((s) => s.previewId === previewId)) return;
-    previewId = undefined;
     const query = historySearchEl.value.trim().toLowerCase();
     const sessions = (currentState.sessions || []).filter(
       (s) =>
@@ -2068,35 +2077,7 @@
           vscode.postMessage({ type: 'openSession', sessionId: session.id });
           return;
         }
-        previewId = session.previewId;
-        historyItemsEl.replaceChildren();
-        const back = document.createElement('button');
-        back.className = 'quiet';
-        back.textContent = '← All conversations';
-        back.addEventListener('click', () => {
-          previewId = undefined;
-          renderHistoryList();
-        });
-        const heading = document.createElement('h3');
-        heading.textContent = session.title;
-        const transcript = document.createElement('div');
-        transcript.id = 'history-preview';
-        transcript.textContent = 'Loading conversation…';
-        const resume = document.createElement('button');
-        resume.textContent = 'Continue in workspace';
-        resume.title = 'Open or focus the original workspace and select this conversation';
-        resume.addEventListener('click', () =>
-          vscode.postMessage({ type: 'continuePreview', previewId: session.previewId }),
-        );
-        historyItemsEl.append(
-          back,
-          heading,
-          contextLine('Workspace', session.workspace),
-          resume,
-          transcript,
-        );
-        historyItemsEl.scrollTop = 0;
-        vscode.postMessage({ type: 'previewSession', previewId });
+        vscode.postMessage({ type: 'openWorkspaceChat', previewId: session.previewId });
       });
       const title = document.createElement('span');
       title.className = 'history-item-title';
@@ -2107,12 +2088,7 @@
       meta.className = 'history-item-meta';
       const agentBadges = session.participantAliases.map((a) => `@${a}`).join(' ');
       const folder = session.workspace?.split(/[\\/]/).filter(Boolean).pop() || session.workspace;
-      meta.textContent = [
-        session.previewId ? 'Preview' : '',
-        folder,
-        formatRelativeTime(session.lastActivity),
-        agentBadges,
-      ]
+      meta.textContent = [folder, formatRelativeTime(session.lastActivity), agentBadges]
         .filter(Boolean)
         .join(' · ');
       open.append(title, meta);
@@ -2146,7 +2122,6 @@
 
   byId('history-back').addEventListener('click', () => vscode.postMessage({ type: 'backToChat' }));
   historySearchEl.addEventListener('input', () => {
-    previewId = undefined;
     renderHistoryList();
   });
 
@@ -2162,7 +2137,6 @@
     const inHistoryView = currentState.view === 'history';
     historyListEl.hidden = !inHistoryView;
     if (inHistoryView) renderHistoryList();
-    else previewId = undefined;
 
     renderAgents();
     notifyComposerSelection();
@@ -2192,7 +2166,13 @@
     renderExecutionControls();
     renderAttachments();
     agentSelect.disabled = !currentState.agents.length;
-    byId('workspace-label').textContent = currentState.workspaceLabel || 'Choose workspace';
+    const label = currentState.workspaceLabel || 'Choose workspace';
+    byId('workspace-label').textContent = currentState.workspaceId
+      ? label.split(/[\\/]/).filter(Boolean).pop() || label
+      : label;
+    byId('change-workspace').title = currentState.workspacePath
+      ? 'Change workspace for this conversation: ' + currentState.workspacePath
+      : 'Change workspace for this conversation';
     byId('repositories').textContent = currentState.repositoryCount
       ? 'Repos (' + currentState.repositoryCount + ')'
       : 'Repos';
@@ -2483,7 +2463,7 @@
     const container = byId('prompt-queue');
     const agent = currentState.agents.find((a) => a.alias === agentSelect.value);
     const sessionId = currentState.sessionId;
-    const context = sessionId + ':' + agent?.id;
+    const context = chatKey(currentState) + ':' + agent?.id;
     if (queueContext !== context) {
       queueMove = undefined;
       queueRows.clear();
@@ -3117,21 +3097,6 @@
   let recovering = false;
   window.addEventListener('message', (event) => {
     const message = event.data;
-    if (message?.type === 'historyPreview') {
-      if (!previewId || message.previewId !== previewId || currentState.view !== 'history') return;
-      const transcript = byId('history-preview');
-      transcript.replaceChildren();
-      if (!message.messages.length)
-        transcript.textContent = 'No messages available. Reopen History to refresh.';
-      for (const entry of message.messages) {
-        const speaker = document.createElement('strong');
-        speaker.textContent = entry.speaker;
-        const body = document.createElement('p');
-        body.textContent = entry.text;
-        transcript.append(speaker, body);
-      }
-      return;
-    }
     if (message?.type === 'skillList') {
       loadingSkills = false;
       if (wantsSkills && currentMentionQuery()?.skill) {
@@ -3227,14 +3192,24 @@
         incoming.planPreview = currentState.planPreview;
         incoming.planPreviewToken = currentState.planPreviewToken;
       }
-      if (currentState.sessionId !== incoming.sessionId) {
-        const previous = currentState.sessionId ?? saved.sessionId;
-        if (previous && previous !== incoming.sessionId) {
+      // Switching attachment roots can recreate the webview. In that case the
+      // first snapshot is already a chat, with focus on the document body.
+      const opened =
+        incoming.view === 'chat' &&
+        (currentState.view === 'history' ||
+          (!currentState.sessionId && incoming.sessionId && document.hasFocus?.()));
+      const next = chatKey(incoming);
+      if (chatKey(currentState) !== next) {
+        const previous = chatKey(currentState) ?? saved.sessionId;
+        lastSentComposerAlias = undefined;
+        pendingPrompt = undefined;
+        if (discussion) clearDiscussion();
+        if (previous && previous !== next) {
           if (promptEl.value)
             drafts.set(previous, { text: promptEl.value, skills: selectedSkills });
           else drafts.delete(previous);
-          const draft = drafts.get(incoming.sessionId);
-          drafts.delete(incoming.sessionId);
+          const draft = drafts.get(next);
+          drafts.delete(next);
           promptEl.value = draft?.text || '';
           selectedSkills = draft?.skills || [];
           resizePrompt();
@@ -3251,6 +3226,18 @@
         loadingSkills = false;
       }
       render();
+      if (opened) {
+        save();
+        // VS Code can restore focus to the webview when the selected History
+        // row disappears. Focus after layout, unless the user moved elsewhere.
+        const focusComposer = () => {
+          if (currentState.view !== 'chat' || chatKey(currentState) !== next) return;
+          const active = document.activeElement;
+          if (!active || active === document.body || historyListEl.contains(active))
+            promptEl.focus({ preventScroll: true });
+        };
+        window.requestAnimationFrame(focusComposer);
+      }
     }
   });
   vscode.postMessage({ type: 'ready' });

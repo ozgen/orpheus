@@ -372,7 +372,9 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 ### All-workspace history
 
 - [x] Verify workspace resolution, selection on startup and in a running owner, and draft isolation.
-- [x] Verify Continue in workspace and reply routing in two F5 windows.
+- [x] Test direct History replies in one sidebar with duplicate IDs, separate drafts and a simulated provider.
+- [x] Verify direct typing, reply routing and draft restoration in F5 with the editor on a different project and an offline simulator.
+- [ ] Verify direct replies with a live provider in an installed VS Code window.
 
 - [x] Verify duplicate session IDs, legacy imports, read-only previews and local action routing.
 - [x] Test cross-workspace rename, deletion, attachment isolation and simulated ownership conflicts.

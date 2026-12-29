@@ -124,6 +124,10 @@ The webview and storage tests cover duplicate IDs, stale entries, ownership conf
 
 [Release 0.1.9](https://github.com/ozgen/orpheus/actions/runs/52591689199) published to Marketplace and GitHub on 2026-12-29. Preflight passed 771 tests with one skip and no failures. Both Linux and both Windows release checks passed.
 
-## Continue in workspace
+## Direct History replies
+
+Selecting a chat attaches its workspace services to the existing sidebar. Each opened scope retains exclusive ownership for the extension host lifetime. New Chat returns to the editor project. An offline host test covers duplicate IDs, stale messages, simulated ownership conflict, thread reuse and reply routing. On 2026-12-29 an F5 development host with isolated storage and an offline Claude simulator verified direct typing after a webview reload, two replies on the same backend thread, unchanged editor workspace and restored draft. Live provider verification remains pending.
+
+### Previous two-window implementation (superseded)
 
 Two F5 hosts running the 0.1.10 candidate with isolated storage verified automatic focus, non-default chat selection and an offline reply from the owning Git folder. Only the selected conversation changed. Restarting with a pending selection opened the requested chat. A fresh window launched from an installed extension and live provider replies remain unverified. Local Node 25.4.0 passed 30 focused tests. The full suite passed 736 with two skips and the same 38 failures as the unchanged baseline.

@@ -163,7 +163,9 @@ After a restart, check **Needs attention** in the agent’s queue. **Retry** put
 
 ## Find a conversation across workspaces
 
-Open **History** in a trusted window to see conversations from all workspaces in this VS Code profile. Search by title, folder or agent. Preview messages, rename conversations or delete them after confirmation. If another window has the workspace open, use that window to make changes. Select a preview and choose **Continue in workspace**. VS Code opens or focuses the original local folder or saved workspace and selects the conversation there. If Orpheus cannot identify an older workspace, open it manually once. Tasks, approvals and attachments stay in the original workspace.
+Open **History** in a trusted window and select a conversation to start typing. The chat switches to its original workspace while your editor stays on the current project. Check the workspace label before sending. Drafts, attachments, permissions and provider threads stay with the conversation. **New Chat** starts in the editor’s project.
+
+Orpheus keeps ownership of each workspace it opens until the extension host exits. If another window owns the workspace, close that window before selecting its chat here. If an older conversation has no identifiable workspace, open its original folder once.
 
 ## Approve a pending operation
 

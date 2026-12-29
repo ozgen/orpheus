@@ -120,7 +120,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   void retry();
 }
 
-function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope): void {
+function activateOwned(
+  context: vscode.ExtensionContext,
+  scope: WorkspaceScope,
+  parent?: ChatViewProvider,
+  panels = new WeakMap<ChatViewProvider, ManagementPanelProvider>(),
+): ChatViewProvider {
   const output = vscode.window.createOutputChannel('Orpheus');
   const storage = new FileStorage(context.globalStorageUri.fsPath);
   // Adapt VS Code Thenables to SecretStore's native Promise contract.
@@ -753,6 +758,8 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
     fileGrants,
     secrets,
     scope,
+    parent,
+    parent ? undefined : (target) => activateOwned(context, target, chatViewProvider, panels),
   );
 
   const buildSignInDeps = () => ({
@@ -1065,27 +1072,36 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
   context.subscriptions.push(authorizationSettings);
 
   let signInPending = false;
-  context.subscriptions.push(
-    {
-      dispose: () => {
-        orchestration.cancelAll();
-        codexAdapters.disposeAll();
-        copilotAdapters.disposeAll();
-        claudeAdapters.disposeAll();
-        antigravityAdapters.disposeAll();
-        chatViewProvider.rejectAllApprovals();
-        output.dispose();
-      },
+  context.subscriptions.push({
+    dispose: () => {
+      orchestration.cancelAll();
+      codexAdapters.disposeAll();
+      copilotAdapters.disposeAll();
+      claudeAdapters.disposeAll();
+      antigravityAdapters.disposeAll();
+      chatViewProvider.rejectAllApprovals();
+      output.dispose();
     },
+  });
+  // A History workspace has its own stores and execution services, but shares
+  // the existing sidebar and must never register a second set of commands.
+  panels.set(chatViewProvider, managementProvider);
+  if (parent) return chatViewProvider;
+  const activePanel = () => panels.get(chatViewProvider.activeChat)!;
+  context.subscriptions.push(
     vscode.commands.registerCommand('orpheus.openChat', () =>
       vscode.commands.executeCommand('orpheus.chatView.focus'),
     ),
     vscode.commands.registerCommand('orpheus.manageAgents', (section?: ManagementSection) =>
-      managementProvider.show(section),
+      activePanel().show(section),
     ),
-    vscode.commands.registerCommand('orpheus.newChat', () => chatViewProvider.newChat()),
-    vscode.commands.registerCommand('orpheus.history', () => chatViewProvider.showHistory()),
-    vscode.commands.registerCommand('orpheus.settings', () => chatViewProvider.showSettings()),
+    vscode.commands.registerCommand('orpheus.newChat', () => chatViewProvider.newEditorChat()),
+    vscode.commands.registerCommand('orpheus.history', () =>
+      chatViewProvider.activeChat.showHistory(),
+    ),
+    vscode.commands.registerCommand('orpheus.settings', () =>
+      chatViewProvider.activeChat.showSettings(),
+    ),
     vscode.commands.registerCommand('orpheus.checkClaudeRuntime', async () => {
       try {
         const executable = await detectClaude();
@@ -1105,7 +1121,12 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
       scope,
       async (id) => {
         await ready;
-        if (!vscode.workspace.isTrusted || !(await sessions.get(id))) return;
+        if (
+          !vscode.workspace.isTrusted ||
+          !(await sessions.get(id)) ||
+          chatViewProvider.activeChat !== chatViewProvider
+        )
+          return;
         await chatViewProvider.openSession(id);
         await vscode.commands.executeCommand('orpheus.chatView.focus');
       },
@@ -1180,14 +1201,11 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
       await managementProvider.refresh();
     }),
 
-    vscode.commands.registerCommand('orpheus.configureAgent', () =>
-      managementProvider.show('agents'),
-    ),
+    vscode.commands.registerCommand('orpheus.configureAgent', () => activePanel().show('agents')),
 
-    vscode.commands.registerCommand('orpheus.delegateTask', () =>
-      managementProvider.show('delegation'),
-    ),
+    vscode.commands.registerCommand('orpheus.delegateTask', () => activePanel().show('delegation')),
   );
+  return chatViewProvider;
 }
 
 export function deactivate(): void {}

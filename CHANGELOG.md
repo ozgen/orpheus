@@ -4,6 +4,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+## 0.1.12 — 2026-12-29
+
+- Select a conversation in History and type directly in the sidebar. Replies use the conversation’s original workspace while your editor stays on the current project.
+- Keep unsent drafts separate when switching between projects, even when both conversations have the same ID. The workspace label shows the folder name. Hover over it for the full path.
+
 ## 0.1.11 — 2026-12-29
 
 - Correct the changelog to show which changes shipped in 0.1.10. Extension behavior is unchanged.

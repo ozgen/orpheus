@@ -57,6 +57,7 @@ export interface ChatRenderState {
   contextUsage?: Record<string, ContextUsage>;
   workspacePath?: string;
   sessionId?: string;
+  workspaceId?: string;
   streaming?: { agentAlias: string; partialText: string; parts?: ResponsePart[] };
   busy?: boolean;
   activeAlias?: string;
@@ -80,7 +81,6 @@ export interface ChatRenderState {
 
 // Full snapshots establish a baseline. Each sequenced update replaces one running response.
 export type HostMessage =
-  | { type: 'historyPreview'; previewId: string; messages: { speaker: string; text: string }[] }
   | { type: 'skillList'; skills: SkillSummary[] }
   | { type: 'skillPreview'; name: string; digest: string; instructions: string }
   | { type: 'state'; state: ChatRenderState; sequence?: number }
@@ -171,7 +171,7 @@ export type WebviewMessage =
   | { type: 'configureAgent' }
   | { type: 'resolveApproval'; requestId: string; decision: string }
   | {
-      type: 'previewSession' | 'continuePreview' | 'renamePreview' | 'deletePreview';
+      type: 'openWorkspaceChat' | 'renamePreview' | 'deletePreview';
       previewId: string;
     }
   | { type: 'openSession'; sessionId: string }
