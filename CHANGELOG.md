@@ -2,6 +2,11 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.7 — 2026-12-29
+
+- Open local files outside the conversation workspace from chat links without adding a repository or changing agent permissions. Previews preserve the requested line and column.
+- Confirm before opening common credential paths or relative links that resolve outside the selected repositories.
+
 ## 0.1.6 — 2026-12-29
 
 - Updated the Marketplace name, description and search keywords to highlight multi-agent AI chat, delegation and code review. The extension ID remains `ozgen.orpheus`.

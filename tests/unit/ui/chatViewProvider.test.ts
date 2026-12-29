@@ -3503,3 +3503,41 @@ test('conversation context reaches the intended provider while stored prompts re
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('external file previews preserve session scope and require one-time consent for credentials', async () => {
+  const { dir, repo, sessions, host, opened, warnings, setWarningChoice } = await setup(false);
+  try {
+    await sessions.create('default');
+    const file = join(dir, 'other.ts');
+    const secret = join(dir, '.env.local');
+    await writeFile(file, 'export {}');
+    await writeFile(secret, 'fixture');
+    const click = (reference: string) =>
+      host.handleMessage({ type: 'openFile', sessionId: 'default', reference });
+    await click(file);
+    assert.equal(opened.length, 1);
+    await sessions.setWorkspacePath('default', repo);
+    const before = await sessions.get('default');
+    await click(file + '#L8C3');
+    assert.equal(opened.length, 2);
+    assert.equal(warnings.length, 0);
+    const options = opened[1].options as {
+      preview: boolean;
+      selection: { start: { line: number; character: number } };
+    };
+    assert.equal(options.preview, true);
+    assert.deepEqual(options.selection.start, { line: 7, character: 2 });
+    await click(secret);
+    assert.match(warnings[0].detail ?? '', /\.env\.local/);
+    assert.equal(opened.length, 2);
+    setWarningChoice('Open once');
+    await click(secret);
+    assert.equal(opened.length, 3);
+    setWarningChoice('Cancel');
+    await click(secret);
+    assert.equal(opened.length, 3);
+    assert.deepEqual(await sessions.get('default'), before);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

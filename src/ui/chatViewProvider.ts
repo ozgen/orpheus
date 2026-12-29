@@ -36,7 +36,7 @@ import {
   codexPermissionModes,
   codexApprovalPolicies,
 } from '../providers/codex/codexPermissions.ts';
-import { resolveWorkspaceFile } from './workspaceFile.ts';
+import { resolvePreviewFile } from './workspaceFile.ts';
 import { externalLink } from './fileReferences.ts';
 import { applyResponseEvent, responseText } from '../sessions/responseParts.ts';
 import { resolveThreadIdentity } from '../providers/mcp/threadIdentity.ts';
@@ -358,21 +358,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'openFile': {
         if (message.sessionId !== this.sessionId || typeof message.reference !== 'string') return;
         const session = await this.sessions.get(this.sessionId);
-        if (!session?.workspacePath)
-          throw new Error('Select a conversation workspace before opening repository files');
+        if (!session) return;
         if (session.repositories) validateRepositories(session.repositories, session.workspacePath);
-        const matches = session.repositories
-          ? (
-              await Promise.all(
-                session.repositories.map((r) =>
-                  resolveWorkspaceFile(message.reference, r.path).catch(() => undefined),
-                ),
-              )
-            ).filter(Boolean)
-          : [await resolveWorkspaceFile(message.reference, session.workspacePath)];
-        if (matches.length !== 1 || !matches[0])
-          throw new Error('Use an absolute file path in one of the selected repositories.');
-        const reference = matches[0];
+        const roots =
+          session.repositories?.map((r) => r.path) ??
+          (session.workspacePath ? [session.workspacePath] : []);
+        const reference = await resolvePreviewFile(message.reference, roots);
+        if (reference.confirm) {
+          const choice = await vscode.window.showWarningMessage(
+            'Open this file outside the conversation workspace?',
+            {
+              modal: true,
+              detail: reference.path + '\n\nOpening this file does not grant agents access.',
+            },
+            'Open once',
+          );
+          if (choice !== 'Open once') return;
+        }
+        if (message.sessionId !== this.sessionId) return;
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(reference.path));
         const line = Math.min(reference.line - 1, Math.max(0, document.lineCount - 1));
         const column = Math.min(reference.column - 1, document.lineAt(line).text.length);

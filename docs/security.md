@@ -122,4 +122,9 @@ Shorter approval labels retain request-scoped IDs and exact native decisions;
 complete proposed persistent rules are exposed as expandable details, never
 pre-authorized. Code and response copy actions use the VS Code clipboard API,
 acknowledge successful writes before showing confirmation, and never invoke shell
-or provider execution. Model HTML remains inert and file links retain host checks.
+or provider execution. Model HTML remains inert. Clicking a local file link opens a VS Code text preview.
+Absolute links can point outside the conversation, including in general chat. Relative
+links need a unique match across selected roots. External relative links and common
+sensitive paths such as dotfiles and private keys require confirmation. This check
+uses path names and cannot identify every file containing secrets. A preview never
+adds a repository, attaches file content or changes agent permissions.
