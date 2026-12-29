@@ -69,6 +69,29 @@ export interface PromptOptions {
   attachments?: PromptAttachment[];
 }
 
+// Keep agent-authored instructions intact. Only workspace turns can use native prompts.
+export function workspaceInstructions(
+  provider: 'codex' | 'copilot' | 'claude',
+  options?: PromptOptions,
+) {
+  if (
+    options?.workspaceFree !== false ||
+    options.repositories ||
+    (provider === 'codex' && options.approvalPolicy === 'never')
+  )
+    return options?.instructions;
+  return [
+    options.instructions,
+    'When a necessary operation needs access, request the narrowest native approval before reporting a blocker. Explain what you need and why. Use the provider permission mechanism instead of asking in chat.',
+    provider === 'codex' && (options.approvalPolicy ?? 'on-request') === 'on-request'
+      ? 'For a sandbox-blocked command, request approval with sandbox_permissions=require_escalated and a specific justification if supported.'
+      : undefined,
+    'After approval continue the same task automatically. Do not repeat completed actions. If denied or unavailable, respect the restriction, finish accessible work and explain what remains blocked.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export interface SubmitPromptResult {
   threadRef: string;
 }

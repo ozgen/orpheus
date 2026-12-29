@@ -195,6 +195,7 @@ interface ActiveTask {
   agent: Agent;
   task: SessionTask;
   controller: AbortController;
+  pauseForApproval?: () => () => void;
   stop?: () => Promise<void>;
   writer?: { paths: string[]; unrestricted: boolean };
 }
@@ -1506,11 +1507,32 @@ export class Orchestration {
       const effectiveCwd = cwd ?? conversationDirectory;
       task.workspacePath = effectiveCwd;
       const seconds = this.hooks.timeoutSeconds?.(agent) ?? agent.executionTimeoutSeconds ?? 0;
-      if (seconds > 0)
-        timer = setTimeout(() => {
-          executionTimedOut = true;
-          controller.abort(new Error('Task execution timeout'));
-        }, seconds * 1000);
+      let remaining = seconds * 1000;
+      let started = 0;
+      let waiting = 0;
+      const arm = () => {
+        if (seconds <= 0 || controller.signal.aborted || !active.pauseForApproval) return;
+        started = performance.now();
+        timer = setTimeout(
+          () => {
+            executionTimedOut = true;
+            controller.abort(new Error('Task execution timeout'));
+          },
+          Math.max(0, remaining),
+        );
+      };
+      active.pauseForApproval = () => {
+        const resumeParent = parent?.pauseForApproval?.();
+        if (++waiting === 1 && timer) {
+          clearTimeout(timer);
+          remaining -= performance.now() - started;
+        }
+        return () => {
+          resumeParent?.();
+          if (--waiting === 0) arm();
+        };
+      };
+      arm();
       if (permissions.permissionMode !== 'readOnly' && effectiveCwd) {
         const paths = scope
           ? scope.filter((r) => r.mode === 'workspaceWrite').map((r) => r.path)
@@ -1665,6 +1687,7 @@ export class Orchestration {
         : 'failed';
       throw error;
     } finally {
+      active.pauseForApproval = undefined;
       if (timer) clearTimeout(timer);
       await buffer.close();
       if (checkpointError) {
@@ -1710,6 +1733,12 @@ export class Orchestration {
   cancelAll(): void {
     for (const active of this.active.values())
       active.controller.abort(new ExtensionStopped('Extension stopped'));
+  }
+
+  pauseForApproval(sessionId: string, agentId: string, taskId: string) {
+    const active = this.active.get(`${sessionId}:${agentId}`);
+    if (active?.task.id === taskId) return active.pauseForApproval?.();
+    return undefined;
   }
 
   activeTaskId(sessionId: string, agentId: string): string | undefined {

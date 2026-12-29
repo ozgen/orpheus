@@ -1,5 +1,8 @@
 import { eligibleSource } from '../../../src/orchestration/takeover.ts';
-import { SteeringRejectedError } from '../../../src/providers/provider.contract.ts';
+import {
+  SteeringRejectedError,
+  workspaceInstructions,
+} from '../../../src/providers/provider.contract.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -955,3 +958,63 @@ for (const stopFirst of [false, true]) {
     },
   );
 }
+
+test('workspace approvals pause overlapping waits and continue the same task on new and resumed threads', async () => {
+  const { dir, agents, sessions } = await setup();
+  try {
+    const adapter = createFakeCodexAdapter();
+    const orchestration = new Orchestration(
+      agents,
+      sessions,
+      () => adapter,
+      async () => [],
+      undefined,
+      { timeoutSeconds: () => 0.25 },
+    );
+    adapter.streamResponse = async function* () {
+      const id = orchestration.activeTaskId('session-1', 'agent-1')!;
+      const first = orchestration.pauseForApproval('session-1', 'agent-1', id)!;
+      const second = orchestration.pauseForApproval('session-1', 'agent-1', id)!;
+      first();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      second();
+      yield { type: 'delta', text: 'reviewed' };
+      yield { type: 'done' };
+    };
+    for (const prompt of ['review', 'follow up']) {
+      for await (const _event of orchestration.handlePrompt('session-1', 'cox', prompt, dir)) {
+        /* drain */
+      }
+    }
+    assert.equal(adapter.calls.length, 2);
+    for (const call of adapter.calls)
+      assert.match(workspaceInstructions('codex', call.options) ?? '', /narrowest native approval/);
+    assert.deepEqual(
+      (await sessions.get('session-1'))?.tasks?.map((task) => task.status),
+      ['completed', 'completed'],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('access guidance respects conversation mode and Codex Never ask', () => {
+  for (const provider of ['codex', 'claude', 'copilot'] as const) {
+    assert.equal(
+      workspaceInstructions(provider, { workspaceFree: true, instructions: 'custom' }),
+      'custom',
+    );
+    assert.match(
+      workspaceInstructions(provider, { workspaceFree: false, instructions: 'custom' }) ?? '',
+      /^custom[\s\S]*narrowest native approval/,
+    );
+  }
+  assert.equal(
+    workspaceInstructions('codex', { workspaceFree: false, approvalPolicy: 'never' }),
+    undefined,
+  );
+  assert.equal(
+    workspaceInstructions('codex', { workspaceFree: false, repositories: [] }),
+    undefined,
+  );
+});

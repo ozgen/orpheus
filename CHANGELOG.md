@@ -2,6 +2,11 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.8 — 2026-12-29
+
+- Ask Codex, Claude and Copilot to request available tool permissions before reporting an access blocker. Approval continues the pending operation without repeating the task.
+- Pause the task timeout while you review a tool request, including for parent tasks waiting on a delegated review.
+
 ## 0.1.7 — 2026-12-29
 
 - Open local files outside the conversation workspace from chat links without adding a repository or changing agent permissions. Previews preserve the requested line and column.

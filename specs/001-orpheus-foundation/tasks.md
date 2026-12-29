@@ -363,3 +363,7 @@ Coordination feasibility results are preserved in [research](research.md). No da
 ## Workspace chats — accepted 2026-12-29
 
 Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery isolation, migration, attachment cleanup and reload. Exercise the installed extension without signing into live providers.
+
+### Workspace approvals
+
+- [x] Route native approvals, preserve task time while waiting and test continuation and rejection.

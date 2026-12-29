@@ -1722,8 +1722,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const threadId = typeof maybeThreadId === 'string' ? maybeThreadId : undefined;
     if (!threadId) return {};
 
-    const [match] = await resolveThreadIdentity(this.agents, this.sessions, accountId, threadId);
-    return match ?? { threadId };
+    const matches = await resolveThreadIdentity(this.agents, this.sessions, accountId, threadId);
+    return matches.length === 1 ? matches[0] : { threadId };
   }
 
   // Deny if neither inline approval nor the native picker is available.
@@ -1844,6 +1844,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return { ...identity, taskId };
     };
     const requestId = randomUUID();
+    let resume: (() => void) | undefined;
     const cancel = () => {
       this.approvalRegistry.rejectAll((entry) => entry.requestId === requestId);
       void this.postState().catch(() => {});
@@ -1882,6 +1883,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       };
       if (scope && (await this.fileGrants?.find(scope, sessionId).catch(() => undefined)))
         return await stillCurrent();
+      resume = this.orchestration.pauseForApproval(sessionId, before.agentId, before.taskId);
       await vscode.commands.executeCommand('orpheus.openChat');
       if (!this.view || signal.aborted || !vscode.workspace.isTrusted) return false;
       const decision = this.approvalRegistry.register({
@@ -1925,6 +1927,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       cancel();
       return false;
     } finally {
+      resume?.();
       signal.removeEventListener('abort', cancel);
     }
   }
@@ -2012,34 +2015,50 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       summary: summarizeApproval(request),
     };
 
-    if (this.view) {
-      try {
-        await vscode.commands.executeCommand('orpheus.openChat');
-        const promise = this.approvalRegistry.register(approval);
-        await this.postState();
-        const selection = await promise;
-        return vscode.workspace.isTrusted ? selection : false;
-      } catch {
-        this.approvalRegistry.rejectAll((entry) => entry.requestId === requestId);
-      }
-    }
-
+    const { sessionId, agentId } = context;
+    if (!sessionId || !agentId) return false;
+    const current = () =>
+      vscode.workspace.isTrusted &&
+      this.orchestration.activeTaskId(sessionId, agentId) === approval.taskId;
+    if (!current()) return false;
+    const resume = approval.taskId
+      ? this.orchestration.pauseForApproval(sessionId, agentId, approval.taskId)
+      : undefined;
     try {
-      const label = approval.agentAlias ?? (await this.accounts.get(accountId))?.label ?? provider;
-      const options = request.options ?? [
-        { id: 'approve', label: 'Approve once' },
-        { id: 'deny', label: 'Deny' },
-      ];
-      const choice = await vscode.window.showQuickPick(
-        options.map((option) => ({ ...option, description: approval.cwd })),
-        {
-          title: `Orpheus: ${label} requests approval`,
-          placeHolder: approval.summary,
-        },
-      );
-      return vscode.workspace.isTrusted ? (choice?.id ?? false) : false;
-    } catch {
-      return false;
+      if (this.view) {
+        try {
+          await vscode.commands.executeCommand('orpheus.openChat');
+          if (!current()) return false;
+          const promise = this.approvalRegistry.register(approval);
+          await this.postState();
+          const selection = await promise;
+          return current() ? selection : false;
+        } catch {
+          this.approvalRegistry.rejectAll((entry) => entry.requestId === requestId);
+        }
+      }
+
+      try {
+        const label =
+          approval.agentAlias ?? (await this.accounts.get(accountId))?.label ?? provider;
+        if (!current()) return false;
+        const options = request.options ?? [
+          { id: 'approve', label: 'Approve once' },
+          { id: 'deny', label: 'Deny' },
+        ];
+        const choice = await vscode.window.showQuickPick(
+          options.map((option) => ({ ...option, description: approval.cwd })),
+          {
+            title: `Orpheus: ${label} requests approval`,
+            placeHolder: approval.summary,
+          },
+        );
+        return current() ? (choice?.id ?? false) : false;
+      } catch {
+        return false;
+      }
+    } finally {
+      resume?.();
     }
   }
 

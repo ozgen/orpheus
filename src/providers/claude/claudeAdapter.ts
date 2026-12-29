@@ -1,3 +1,4 @@
+import { workspaceInstructions } from '../provider.contract.ts';
 import { ClaudePermissions, type ClaudeToolApproval } from './claudePermissions.ts';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -269,7 +270,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       args.push(threadRef === undefined ? '--session-id' : '--resume', id);
       if (options.model !== undefined) args.push('--model', options.model);
       if (options.reasoningEffort !== undefined) args.push('--effort', options.reasoningEffort);
-      if (options.instructions) args.push('--append-system-prompt', options.instructions);
+      const instructions = turn.permissions
+        ? workspaceInstructions('claude', options)
+        : options.instructions;
+      if (instructions) args.push('--append-system-prompt', instructions);
       if (turn.mcp) {
         args.push(
           '--mcp-config',

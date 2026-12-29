@@ -1,3 +1,4 @@
+import { workspaceInstructions } from '../provider.contract.ts';
 import { delegationTaskGuidance } from '../../context/context.ts';
 import { validQuestions } from './userInput.ts';
 import { SteeringRejectedError } from '../provider.contract.ts';
@@ -705,7 +706,7 @@ export class CodexAdapter implements ProviderAdapter {
     const config = {
       model,
       serviceTier,
-      developerInstructions: options?.instructions,
+      developerInstructions: workspaceInstructions('codex', options),
       cwd,
       // Native already has its own logged-in provider; only SIWC needs an explicit
       // override (the custom provider registered in defaultProcessSpec's -c flags).
@@ -1112,6 +1113,9 @@ export class CodexAdapter implements ProviderAdapter {
       });
       if (this.approvals.has(key)) {
         this.approvals.delete(key);
+        const threadId = (request.params as { threadId?: string })?.threadId;
+        const stream = threadId && this.streams.get(threadId);
+        if (stream) stream.lastActivityAt = Date.now();
         client.respond(
           request.id,
           nativeApprovalResponse(request.method, request.params, selection),

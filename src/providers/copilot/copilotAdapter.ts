@@ -1,3 +1,4 @@
+import { workspaceInstructions } from '../provider.contract.ts';
 import { copilotSessionApproval, type CopilotApprovalDecision } from './copilotPermissions.ts';
 import { copilotEnvironment } from './copilotAuth.ts';
 import { resolveCopilotCliBinaryPathForCurrentPlatform } from './copilotRuntime.ts';
@@ -276,8 +277,9 @@ export class CopilotAdapter implements ProviderAdapter {
       }
     }
     const mcp = this.mcpSessions.get(sessionId);
-    const systemMessage = options?.instructions
-      ? { mode: 'append' as const, content: options.instructions }
+    const instructions = workspaceInstructions('copilot', options);
+    const systemMessage = instructions
+      ? { mode: 'append' as const, content: instructions }
       : undefined;
     let session = sessionId ? this.sessions.get(sessionId) : undefined;
     if (threadRef) {

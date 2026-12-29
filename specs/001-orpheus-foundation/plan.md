@@ -385,3 +385,7 @@ Do not start a download during a passive Claude status check. Publication remain
 Supersede profile-wide exclusion. Use a canonical folder or workspace file identity under profile storage and retain the process-lifetime listener per workspace. Empty windows share one general scope. Serialize shared account and agent edits with a short profile lock. Separate provider sign-ins from workspace permission keys. Import legacy folder history once by its saved primary path and keep unbound history in the general scope.
 
 Accepted writer coordination. Keep same-host delegation rules and check other hosts' active write roots under a short profile lock. A live listener backs each reservation. Remove stale records only after exclusive reacquisition. Retain the reservation if provider interruption is unconfirmed.
+
+### Native continuation (accepted)
+
+Reuse Codex RPCs and Copilot callbacks. Keep the existing Claude tool approval and scoped file grants. Pause the execution budget of the task and waiting ancestors while approval is pending. Preserve conversation-only restrictions, provider policy and delegation ceilings. Never infer authorization from generated text.

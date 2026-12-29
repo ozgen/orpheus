@@ -218,3 +218,7 @@ A verified installation is reusable offline. Native sign-in still belongs to eac
 ## Workspace chats — accepted 2026-12-29
 
 Distinct VS Code workspaces in one profile can chat concurrently using shared account and agent definitions. History, drafts, attachments, task recovery and approvals belong to the originating workspace even after changing the chat target. A duplicate of the same workspace offers retry.
+
+### Workspace tool approvals (accepted)
+
+Before reporting an access blocker, workspace agents should request the narrowest available native approval. Continue the pending operation without resubmitting the task. Denial, cancellation and unavailable permissions must never trigger automatic escalation.

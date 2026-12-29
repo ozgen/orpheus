@@ -161,6 +161,12 @@ The recipient receives the edited text and your guidance alongside its own exist
 
 After a restart, check **Needs attention** in the agent’s queue. **Retry** puts an interrupted prompt back in the queue. If the queue is paused, select **Run now** to run just that prompt or **Resume queue** to continue all pending prompts for that agent. Check for partial work before retrying. Reviews and returns require a separate turn, so **Steer now** is disabled for them.
 
+## Approve a pending operation
+
+In a trusted single workspace, Codex, Claude and Copilot agents are instructed to request narrow tool permissions when needed. Review the request and approve it to continue the pending operation automatically. Orpheus pauses the execution timeout of the task and its waiting parents during the decision. Denying a request does not trigger an automatic retry.
+
+Provider rules can prevent a request. Codex Never ask, multi-repository restrictions and conversation-only mode still apply. An approval cannot grant GitHub membership or restart an already completed turn.
+
 ## Remember Claude file approvals
 
 Select a workspace and your Claude agent, then click **File approvals** beside the composer. Choose **Read**, **Edit** or **Write** separately. Select **Ask when Claude requests permission**, **Allow for this conversation** or **Always allow in this workspace**. You can also remember a choice on an eligible approval card or choose **Allow once** or **Deny**.
