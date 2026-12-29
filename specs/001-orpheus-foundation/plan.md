@@ -392,7 +392,7 @@ Reuse Codex RPCs and Copilot callbacks. Keep the existing Claude tool approval a
 
 ### All-workspace history (accepted)
 
-Read summaries on opening History. Read only the selected transcript for preview. Use opaque preview IDs to route edits. After confirmation, acquire exclusive ownership of the target workspace and verify the snapshot before writing. Reject stale entries and release ownership after the edit. Keep execution commands, provider threads, attachment paths and approvals local to their owner. Exclude legacy backups after the owning workspace has imported them.
+Read summaries on opening History. Read only the selected transcript for preview. Use opaque preview IDs to route edits. After confirmation, acquire exclusive ownership of the target workspace and verify the snapshot before writing. Reject stale entries and release ownership after the edit. Keep execution commands, provider threads, attachment paths and approvals local to their owner. Exclude legacy backups after the owning workspace has imported them. Bind continuation to the owning workspace identifier and session ID. Record the original local folder or saved workspace file on activation. For older conversations, use the working folder only if its canonical workspace identifier matches.
 
 ### Bundled engineering skills (accepted)
 

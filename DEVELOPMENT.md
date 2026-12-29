@@ -123,3 +123,7 @@ The bundled catalog and picker are covered by offline tests. The package check c
 The webview and storage tests cover duplicate IDs, stale entries, ownership conflicts and attachment isolation. The separate-process test needs a loopback listener, which the managed sandbox blocks. Two live F5 development hosts verified the 0.1.9 candidate with isolated storage and matching session IDs. Both edits were blocked while the other window owned its workspace. After it closed, rename, cancellation and confirmed deletion worked. The local conversation retained its original content.
 
 [Release 0.1.9](https://github.com/ozgen/orpheus/actions/runs/52591689199) published to Marketplace and GitHub on 2026-12-29. Preflight passed 771 tests with one skip and no failures. Both Linux and both Windows release checks passed.
+
+## Continue in workspace
+
+Two F5 hosts running the 0.1.10 candidate with isolated storage verified automatic focus, non-default chat selection and an offline reply from the owning Git folder. Only the selected conversation changed. Restarting with a pending selection opened the requested chat. A fresh window launched from an installed extension and live provider replies remain unverified. Local Node 25.4.0 passed 30 focused tests. The full suite passed 736 with two skips and the same 38 failures as the unchanged baseline.

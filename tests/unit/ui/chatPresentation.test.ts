@@ -1246,9 +1246,37 @@ test('History shows other workspaces by default and routes duplicate ids to a re
       messages: [{ speaker: 'You', text: 'My review' }],
     });
     assert.ok(ui.doc.getElementById('history-preview').textContent.includes('My review'));
+    const resume = descendants(
+      list,
+      (node) => node.tagName === 'button' && node.textContent === 'Continue in workspace',
+    )[0];
+    resume.dispatch('click');
+    assert.deepEqual(
+      { ...ui.messages.at(-1) },
+      { type: 'continuePreview', previewId: 'preview-b' },
+    );
     ui.state({ ...state, view: 'chat' });
     ui.state(state);
     assert.equal(rows().length, 2);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('switching to a resumed conversation keeps the original unsent draft separate', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    ui.state(state);
+    const input = ui.doc.getElementById('prompt');
+    input.value = 'Private draft';
+    input.dispatch('input');
+    ui.state({ ...state, sessionId: 'second' });
+    assert.equal(input.value, '');
+    ui.state(state);
+    assert.equal(input.value, 'Private draft');
   } finally {
     globalThis.document = previous;
   }

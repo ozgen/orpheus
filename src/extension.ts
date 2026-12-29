@@ -1,3 +1,4 @@
+import { rememberWorkspace, observeHistorySelection } from './storage/historyWorkspace.ts';
 import { repositoryWriters } from './storage/repositoryWriters.ts';
 import { observeProfile, reconcileBindings } from './storage/profileSync.ts';
 import { profileEdits } from './storage/profileEdits.ts';
@@ -82,6 +83,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
   }
   if (owned) {
+    const folder = vscode.workspace?.workspaceFolders?.[0]?.uri;
+    if (file?.scheme === 'file' || (!file && folder?.scheme === 'file')) {
+      await rememberWorkspace(
+        scope,
+        file ? { file: file.toString() } : { folder: folder?.fsPath },
+      ).catch((error) => console.warn('Orpheus workspace location unavailable', error));
+    }
     await importLegacyChats(scope);
     activateOwned(context, scope);
     return;
@@ -1093,6 +1101,18 @@ function activateOwned(context: vscode.ExtensionContext, scope: WorkspaceScope):
       }
     }),
     vscode.window.registerWebviewViewProvider('orpheus.chatView', chatViewProvider),
+    observeHistorySelection(
+      scope,
+      async (id) => {
+        await ready;
+        if (!vscode.workspace.isTrusted || !(await sessions.get(id))) return;
+        await chatViewProvider.openSession(id);
+        await vscode.commands.executeCommand('orpheus.chatView.focus');
+      },
+      (error) => {
+        void vscode.window.showWarningMessage('Could not resume conversation: ' + String(error));
+      },
+    ),
 
     vscode.commands.registerCommand('orpheus.signIn', async () => {
       if (signInPending) return;

@@ -1,3 +1,4 @@
+import { requestHistorySelection, resolveHistoryWorkspace } from '../storage/historyWorkspace.ts';
 import {
   otherConversations,
   type HistoryTarget,
@@ -595,6 +596,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.approvalRegistry.resolve(message.requestId, message.decision);
         await this.postState();
         return;
+      case 'continuePreview':
+        await this.continuePreview(message.previewId);
+        return;
       case 'previewSession': {
         if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
         const session = await this.previews.get(message.previewId)?.read();
@@ -1051,7 +1055,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  private previews = new Map<string, HistoryTarget>();
+  private previews = new Map<string, HistoryTarget & { owner: string }>();
   private remoteHistory: SessionSummary[] = [];
 
   private async buildSessionSummaries() {
@@ -2544,11 +2548,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!this.historyScope || !vscode.workspace.isTrusted) return;
     const agents = await this.agents.list();
     const summaries: SessionSummary[] = [];
-    const previews = new Map<string, HistoryTarget>();
+    const previews = new Map<string, HistoryTarget & { owner: string }>();
     for await (const { owner, session, read, edit } of otherConversations(this.historyScope)) {
       if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
       const previewId = randomUUID();
-      previews.set(previewId, { read, edit });
+      previews.set(previewId, { read, edit, owner });
       summaries.push({
         ...summarizeSession(session, agents),
         previewId,
@@ -2587,7 +2591,37 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (allowed()) await this.showHistory();
   }
 
-  private async openSession(sessionId: string): Promise<void> {
+  private async continuePreview(id: string) {
+    const entry = this.previews.get(id);
+    const valid = () =>
+      vscode.workspace.isTrusted &&
+      this.renderView === 'history' &&
+      this.previews.get(id) === entry;
+    if (!this.historyScope || !entry || !valid()) return;
+    try {
+      const session = await entry.read();
+      if (!session) throw new Error('Conversation unavailable. Reopen History.');
+      const location = await resolveHistoryWorkspace(
+        this.historyScope.profile,
+        entry.owner,
+        session.workspacePath,
+      );
+      if (!location)
+        throw new Error(
+          'Cannot identify the original workspace. Open it manually and select this conversation in History.',
+        );
+      if (!valid()) return;
+      await requestHistorySelection(location.target, session.id, () =>
+        vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.parse(location.uri), {
+          forceNewWindow: true,
+        }),
+      );
+    } catch (error) {
+      void vscode.window.showWarningMessage((error as Error).message);
+    }
+  }
+
+  async openSession(sessionId: string): Promise<void> {
     this.sessionId = sessionId;
     this.renderView = 'chat';
     await this.workspaceState.update('orpheus.activeSession', this.sessionId);

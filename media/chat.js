@@ -14,6 +14,7 @@
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
   let selectedSkills = saved.skills || [];
+  const drafts = new Map(saved.drafts || []);
   let skillCatalog;
   let loadingSkills = false;
   let wantsSkills = false;
@@ -48,6 +49,7 @@
   function save() {
     vscode.setState({
       draft: promptEl.value,
+      drafts: [...drafts],
       agent: agentSelect.value,
       skills: selectedSkills,
       sessionId: currentState.sessionId,
@@ -2080,10 +2082,17 @@
         const transcript = document.createElement('div');
         transcript.id = 'history-preview';
         transcript.textContent = 'Loading conversation…';
+        const resume = document.createElement('button');
+        resume.textContent = 'Continue in workspace';
+        resume.title = 'Open or focus the original workspace and select this conversation';
+        resume.addEventListener('click', () =>
+          vscode.postMessage({ type: 'continuePreview', previewId: session.previewId }),
+        );
         historyItemsEl.append(
           back,
           heading,
-          contextLine('Read only', session.workspace),
+          contextLine('Workspace', session.workspace),
+          resume,
           transcript,
         );
         historyItemsEl.scrollTop = 0;
@@ -3219,7 +3228,17 @@
         incoming.planPreviewToken = currentState.planPreviewToken;
       }
       if (currentState.sessionId !== incoming.sessionId) {
-        if ((currentState.sessionId ?? saved.sessionId) !== incoming.sessionId) selectedSkills = [];
+        const previous = currentState.sessionId ?? saved.sessionId;
+        if (previous && previous !== incoming.sessionId) {
+          if (promptEl.value)
+            drafts.set(previous, { text: promptEl.value, skills: selectedSkills });
+          else drafts.delete(previous);
+          const draft = drafts.get(incoming.sessionId);
+          drafts.delete(incoming.sessionId);
+          promptEl.value = draft?.text || '';
+          selectedSkills = draft?.skills || [];
+          resizePrompt();
+        }
         wantsSkills = false;
         hideMentions();
         renderSkills();

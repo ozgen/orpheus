@@ -371,6 +371,9 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 
 ### All-workspace history
 
+- [x] Verify workspace resolution, selection on startup and in a running owner, and draft isolation.
+- [x] Verify Continue in workspace and reply routing in two F5 windows.
+
 - [x] Verify duplicate session IDs, legacy imports, read-only previews and local action routing.
 - [x] Test cross-workspace rename, deletion, attachment isolation and simulated ownership conflicts.
 - [x] Verify deletion is blocked with a second live workspace owner and succeeds after it exits.

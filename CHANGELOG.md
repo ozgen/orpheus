@@ -2,6 +2,11 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Continue a conversation from History in its original VS Code workspace. Unsent drafts stay with their own conversations.
+- Run macOS checks separately from CI and Release.
+
 ## 0.1.9 — 2026-12-29
 
 - Rename and delete conversations from other workspaces in History. Orpheus blocks changes while another window owns the workspace.
