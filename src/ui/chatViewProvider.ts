@@ -1,5 +1,8 @@
-import { otherConversations, type WorkspaceScope } from '../storage/workspaceStorage.ts';
-import type { Session as HistorySession } from '../sessions/sessions.types.ts';
+import {
+  otherConversations,
+  type HistoryTarget,
+  type WorkspaceScope,
+} from '../storage/workspaceStorage.ts';
 import type { SessionSummary } from './historyState.ts';
 import { Takeovers } from './takeovers.ts';
 import { eligibleSource } from '../orchestration/takeover.ts';
@@ -594,7 +597,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       case 'previewSession': {
         if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
-        const session = await this.previews.get(message.previewId)?.();
+        const session = await this.previews.get(message.previewId)?.read();
         if (!vscode.workspace.isTrusted || this.renderView !== 'history') return;
         this.post({
           type: 'historyPreview',
@@ -607,6 +610,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         });
         return;
       }
+      case 'renamePreview':
+      case 'deletePreview':
+        await this.editPreview(message.previewId, message.type);
+        return;
       case 'openSession':
         await this.openSession(message.sessionId);
         return;
@@ -1044,7 +1051,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  private previews = new Map<string, () => Promise<HistorySession | undefined>>();
+  private previews = new Map<string, HistoryTarget>();
   private remoteHistory: SessionSummary[] = [];
 
   private async buildSessionSummaries() {
@@ -2537,11 +2544,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!this.historyScope || !vscode.workspace.isTrusted) return;
     const agents = await this.agents.list();
     const summaries: SessionSummary[] = [];
-    const previews = new Map<string, () => Promise<HistorySession | undefined>>();
-    for await (const { owner, session, read } of otherConversations(this.historyScope)) {
+    const previews = new Map<string, HistoryTarget>();
+    for await (const { owner, session, read, edit } of otherConversations(this.historyScope)) {
       if (this.renderView !== 'history' || !vscode.workspace.isTrusted) return;
       const previewId = randomUUID();
-      previews.set(previewId, read);
+      previews.set(previewId, { read, edit });
       summaries.push({
         ...summarizeSession(session, agents),
         previewId,
@@ -2552,6 +2559,32 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.previews = previews;
     this.remoteHistory = summaries;
     await this.postState();
+  }
+
+  private async editPreview(id: string, action: 'renamePreview' | 'deletePreview'): Promise<void> {
+    const target = this.previews.get(id);
+    const summary = this.remoteHistory.find((row) => row.previewId === id);
+    const allowed = () =>
+      this.renderView === 'history' &&
+      vscode.workspace.isTrusted &&
+      this.previews.get(id) === target;
+    if (!target || !summary || !allowed()) return;
+    let change: { title: string } | { delete: true };
+    if (action === 'renamePreview') {
+      const title = await this.promptTitle(summary.title, summary.workspace);
+      if (!title) return;
+      change = { title };
+    } else {
+      if (!(await this.confirmDelete(summary.title, summary.workspace))) return;
+      change = { delete: true };
+    }
+    if (!allowed()) return;
+    try {
+      await target.edit(change, allowed);
+    } catch (error) {
+      void vscode.window.showWarningMessage((error as Error).message);
+    }
+    if (allowed()) await this.showHistory();
   }
 
   private async openSession(sessionId: string): Promise<void> {
@@ -2565,14 +2598,29 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const session = await this.sessions.get(sessionId);
     if (!session) return;
     const currentTitle = summarizeSession(session, await this.agents.list()).title;
-    // Use native dialogs because VS Code webviews disable window.prompt().
+    const title = await this.promptTitle(currentTitle);
+    if (title) await this.sessions.rename(sessionId, title);
+    await this.postState();
+  }
+
+  private async promptTitle(currentTitle: string, workspace?: string) {
     const title = await vscode.window.showInputBox({
-      prompt: 'Rename conversation',
+      prompt: workspace ? 'Rename conversation in ' + workspace : 'Rename conversation',
       value: currentTitle,
       validateInput: (value) => (value.trim() ? undefined : 'Title cannot be empty'),
     });
-    if (title && title.trim()) await this.sessions.rename(sessionId, title.trim());
-    await this.postState();
+    return title?.trim();
+  }
+
+  private async confirmDelete(title: string, workspace?: string) {
+    const location = workspace ? ' from ' + workspace : '';
+    return (
+      (await vscode.window.showWarningMessage(
+        `Delete "${title}"${location}? This cannot be undone.`,
+        { modal: true },
+        'Delete',
+      )) === 'Delete'
+    );
   }
 
   private async deleteSession(sessionId: string): Promise<void> {
@@ -2580,12 +2628,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const session = await this.sessions.get(sessionId);
     if (!session) return;
     const title = summarizeSession(session, await this.agents.list()).title;
-    const choice = await vscode.window.showWarningMessage(
-      `Delete "${title}"? This cannot be undone.`,
-      { modal: true },
-      'Delete',
-    );
-    if (choice !== 'Delete') return;
+    if (!(await this.confirmDelete(title))) return;
     await this.sessions.remove(sessionId);
     await this.attachmentStorage?.removeSession(sessionId).catch(() => {});
     if (sessionId === this.sessionId) {

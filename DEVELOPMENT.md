@@ -116,4 +116,8 @@ Use **validate-only** on the branch. This mode skips release commits, tags, envi
 
 ## Local 0.1.8 verification
 
-The bundled catalog and picker are covered by offline tests. The package check compares skill resources, including license files, with the source tree. Live F5 validation of the picker, history and permission continuation remains open. macOS Launch Services denied the development host launch in the managed environment (–10826).
+The bundled catalog and picker are covered by offline tests. The package check compares skill resources, including license files, with the source tree. F5 verified the picker, History previews and approval continuation with an offline provider simulator.
+
+## Cross-workspace History edits
+
+The webview and storage tests cover duplicate IDs, stale entries, ownership conflicts and attachment isolation. The separate-process test needs a loopback listener, which the managed sandbox blocks. Live two-window validation remains open.

@@ -2,6 +2,10 @@
 
 Notable changes are recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Rename and delete conversations from other workspaces in History. Orpheus blocks changes while another window owns the workspace.
+
 ## 0.1.8 — 2026-12-29
 
 - Choose from 15 included engineering skills in the `$` picker without changing your personal installation.

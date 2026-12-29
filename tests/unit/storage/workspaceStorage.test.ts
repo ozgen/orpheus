@@ -221,3 +221,62 @@ test('profile history separates identical IDs, skips broken files and never revi
   assert.equal(await entries[0].read(), undefined);
   assert.deepEqual(await list(), []);
 });
+
+test('History edits lock the owner, reject stale or untrusted actions and isolate duplicate IDs', async (t) => {
+  const { root, a, b } = await fixture(t);
+  const x = await workspaceScope(root, a),
+    y = await workspaceScope(root, b);
+  const local = new FileStorage(x.root),
+    remote = new FileStorage(y.root);
+  const key = 'sessions/default';
+  const chat = { id: 'default', title: 'Original', history: [], participatingAgentIds: [] };
+  await local.write(key, chat);
+  await remote.write(key, chat);
+  const attach = (dir: string) =>
+    new AttachmentStorage(join(dir, 'attachments')).write(
+      'default',
+      'sample.txt',
+      Buffer.from('test'),
+    );
+  const here = await attach(x.root),
+    there = await attach(y.root);
+  let held = true;
+  const claim = async (directory: string) => {
+    assert.equal(directory, y.root);
+    if (held) return;
+    held = true;
+    return {
+      close() {
+        held = false;
+      },
+    };
+  };
+  const lookup = async () => {
+    for await (const entry of otherConversations(x, claim)) return entry;
+    throw Error('Missing chat');
+  };
+  const first = await lookup();
+  await assert.rejects(
+    first.edit({ delete: true }, () => true),
+    /another VS Code window/,
+  );
+  assert.deepEqual(await remote.read(key), chat);
+  held = false;
+  await assert.rejects(
+    first.edit({ delete: true }, () => false),
+    /changed/,
+  );
+  await first.edit({ title: 'Updated' }, () => true);
+  assert.deepEqual(await remote.read(key), { ...chat, title: 'Updated' });
+  await assert.rejects(
+    first.edit({ delete: true }, () => true),
+    /changed/,
+  );
+  assert.equal(await readFile(there.path, 'utf8'), 'test');
+  await (await lookup()).edit({ delete: true }, () => true);
+  assert.equal(held, false);
+  assert.equal(await remote.read(key), undefined);
+  await assert.rejects(readFile(there.path), { code: 'ENOENT' });
+  assert.deepEqual(await local.read(key), chat);
+  assert.equal(await readFile(here.path, 'utf8'), 'test');
+});

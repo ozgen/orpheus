@@ -163,7 +163,7 @@ After a restart, check **Needs attention** in the agent’s queue. **Retry** put
 
 ## Find a conversation across workspaces
 
-Open **History** in a trusted window to see conversations from all workspaces in this VS Code profile. Search by title, folder or agent. Select a **Read only** result to read its messages here. Open the original workspace to continue, rename or delete that conversation. Tasks, approvals and attachments stay in the original workspace.
+Open **History** in a trusted window to see conversations from all workspaces in this VS Code profile. Search by title, folder or agent. Preview messages, rename conversations or delete them after confirmation. If another window has the workspace open, use that window to make changes. Open the original workspace to continue chatting. Tasks, approvals and attachments stay in the original workspace.
 
 ## Approve a pending operation
 

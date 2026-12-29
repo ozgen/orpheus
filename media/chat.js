@@ -2099,7 +2099,7 @@
       const agentBadges = session.participantAliases.map((a) => `@${a}`).join(' ');
       const folder = session.workspace?.split(/[\\/]/).filter(Boolean).pop() || session.workspace;
       meta.textContent = [
-        session.previewId ? 'Read only' : '',
+        session.previewId ? 'Preview' : '',
         folder,
         formatRelativeTime(session.lastActivity),
         agentBadges,
@@ -2108,21 +2108,25 @@
         .join(' · ');
       open.append(title, meta);
       row.appendChild(open);
-      if (session.previewId) {
-        historyItemsEl.appendChild(row);
-        continue;
-      }
 
       const actions = document.createElement('div');
       actions.className = 'history-item-actions';
       const renameBtn = OrpheusMarkdown.iconButton('Rename conversation', 'rename');
       // Use host dialogs because VS Code webviews disable prompt() and confirm().
       renameBtn.addEventListener('click', () => {
-        vscode.postMessage({ type: 'renameSession', sessionId: session.id });
+        vscode.postMessage(
+          session.previewId
+            ? { type: 'renamePreview', previewId: session.previewId }
+            : { type: 'renameSession', sessionId: session.id },
+        );
       });
       const deleteBtn = OrpheusMarkdown.iconButton('Delete conversation', 'delete');
       deleteBtn.addEventListener('click', () => {
-        vscode.postMessage({ type: 'deleteSession', sessionId: session.id });
+        vscode.postMessage(
+          session.previewId
+            ? { type: 'deletePreview', previewId: session.previewId }
+            : { type: 'deleteSession', sessionId: session.id },
+        );
       });
       actions.append(renameBtn, deleteBtn);
       row.appendChild(actions);

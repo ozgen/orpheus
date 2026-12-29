@@ -170,7 +170,7 @@ export type WebviewMessage =
   | { type: 'requestSignIn' }
   | { type: 'configureAgent' }
   | { type: 'resolveApproval'; requestId: string; decision: string }
-  | { type: 'previewSession'; previewId: string }
+  | { type: 'previewSession' | 'renamePreview' | 'deletePreview'; previewId: string }
   | { type: 'openSession'; sessionId: string }
   | { type: 'backToChat' }
   | { type: 'renameSession'; sessionId: string }

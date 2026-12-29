@@ -1227,7 +1227,12 @@ test('History shows other workspaces by default and routes duplicate ids to a re
     const list = ui.doc.getElementById('history-items');
     const rows = () => descendants(list, (node) => node.className === 'history-item-open');
     assert.equal(rows().length, 2);
-    assert.equal(descendants(list, (node) => node.className === 'history-item-actions').length, 1);
+    const actions = descendants(list, (node) => node.className === 'history-item-actions');
+    assert.equal(actions.length, 2);
+    for (const [index, type] of ['renamePreview', 'deletePreview'].entries()) {
+      actions[1].children[index].dispatch('click');
+      assert.deepEqual({ ...ui.messages.at(-1) }, { type, previewId: 'preview-b' });
+    }
     const search = ui.doc.getElementById('history-search');
     search.value = 'backend';
     search.dispatch('input');

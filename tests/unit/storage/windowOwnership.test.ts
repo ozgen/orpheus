@@ -1,3 +1,5 @@
+import { FileStorage } from '../../../src/storage/storage.ts';
+import { otherConversations, workspaceScope } from '../../../src/storage/workspaceStorage.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
@@ -118,4 +120,29 @@ test('two host processes can own different workspaces under one profile', async 
     await Promise.all(children.map(stop));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('History cannot delete a chat owned by another VS Code process until it exits', async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), 'orpheus-history-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const local = await workspaceScope(profile),
+    remote = await workspaceScope(profile, join(profile, 'project'));
+  const chat = { id: 'default', history: [], participatingAgentIds: [] };
+  const store = new FileStorage(remote.root);
+  await store.write('sessions/default', chat);
+  const entry = (await otherConversations(local).next()).value;
+  assert.ok(entry);
+  const { child, owned } = await ownerProcess(remote.root);
+  try {
+    assert.ok(owned);
+    await assert.rejects(
+      entry.edit({ delete: true }, () => true),
+      /another VS Code window/,
+    );
+    assert.deepEqual(await store.read('sessions/default'), chat);
+  } finally {
+    await stop(child);
+  }
+  await entry.edit({ delete: true }, () => true);
+  assert.equal(await store.read('sessions/default'), undefined);
 });
