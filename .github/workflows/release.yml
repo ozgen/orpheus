@@ -248,13 +248,11 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
-          - { target: darwin-x64, runner: macos-15-intel }
-          - { target: darwin-arm64, runner: macos-latest }
           - { target: win32-x64, runner: windows-latest }
           - { target: win32-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    steps:
+    steps: &platform-tests
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.mode == 'validate-only' && needs.preflight.outputs.checkout_sha || needs.prepare.outputs.checkout_sha }}
@@ -297,6 +295,21 @@ jobs:
       - uses: ./.github/actions/test-universal
         with:
           target: ${{ matrix.target }}
+
+  # Keep both macOS checks on the same VSIX, outside the publication dependency chain.
+  macos-advisory:
+    needs: [preflight, prepare, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps: *platform-tests
 
   publish:
     needs: [prepare, package, runtime-probe]

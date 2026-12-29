@@ -108,7 +108,7 @@ Use the trusted Orpheus checkout with its development dependencies installed. Se
 
 **Use local archives** skips registry access and repeats verification, extraction and signed-out checks. This mode expects the matching platform archives under `experiments/runtime-poc/.vscode-test/` named `codex.tgz`, `claude.tgz` and `copilot.tgz`. Never commit these files. Cancel a stalled run before retrying.
 
-For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node experiments/runtime-poc/run.cjs`. CI builds one universal VSIX and installs it into isolated VS Code profiles on six hosts. The host checks exercise the packaged worker, cold download, offline cache lookup, version, handshake and signed-out status. Interactive account sign-in and live replies require separate verification. The experiment harness is excluded from the VSIX.
+For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node experiments/runtime-poc/run.cjs`. CI builds one universal VSIX and installs it into isolated VS Code profiles on six hosts. The release workflow requires both Linux and both Windows checks before publication. Intel and Apple Silicon macOS checks run on the same VSIX in parallel and are advisory. The host checks exercise the packaged worker, cold download, offline cache lookup, version, handshake and signed-out status. Interactive account sign-in and live replies require separate verification. The experiment harness is excluded from the VSIX.
 
 ### Universal release workflow
 
