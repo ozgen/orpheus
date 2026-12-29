@@ -340,6 +340,7 @@ function activateOwned(
         .catch((error) => output.appendLine('Context update failed: ' + String(error)));
     },
     () => SIWC_AUTHENTICATION_ENABLED,
+    (path) => runtime.connected('codex', path),
   );
   const copilotAdapters = new CopilotAdapterRegistry(
     vscode.Uri.joinPath(context.globalStorageUri, 'copilot').fsPath,
@@ -380,6 +381,7 @@ function activateOwned(
           };
         },
         copilotRuntime,
+        (path) => runtime.connected('copilot', path),
       ),
     (message) => output.appendLine(message),
     () => {
@@ -418,6 +420,7 @@ function activateOwned(
         .getConfiguration?.('orpheus')
         ?.get<number>('protocolRequestTimeoutSeconds', 0) * 1000 || 0,
     selectExecutable: detectClaude,
+    onConnected: (path) => runtime.connected('claude', path),
     interactiveLogin: async (handle, signal) => {
       assertClaudeAccountAccess(claudeHostEnabled);
       if (!vscode.workspace.isTrusted)

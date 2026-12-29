@@ -14,6 +14,7 @@ const { join } = require('node:path');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const { download, target } = require('./download.cjs');
 const manifest = require('./manifest.json');
+const { directory, stamp, reserve, cleanup, adopt } = require('./retirement.cjs');
 
 // Verify helpers as well as the main executable. Never follow links out of the installation.
 async function fingerprint(dir, signal) {
@@ -56,8 +57,7 @@ async function install(root, provider, allowDownload, signal, fetchArchive = dow
   const entry = manifest[target]?.[provider];
   if (!entry?.integrity) throw Error('Unsupported runtime or host: ' + target);
   signal.throwIfAborted();
-  const id = createHash('sha256').update(entry.integrity).digest('hex').slice(0, 16);
-  const dest = join(root, [provider, target, entry.version, id].join('-'));
+  const dest = join(root, directory(provider));
   const existing = await lstat(dest).catch((e) => {
     if (e.code !== 'ENOENT') throw e;
   });
@@ -85,22 +85,46 @@ async function install(root, provider, allowDownload, signal, fetchArchive = dow
       mode: 0o600,
     });
     signal.throwIfAborted();
-    await rename(stage, dest);
+    await stamp(stage, provider);
+    try {
+      await rename(stage, dest);
+    } catch (error) {
+      // Another window may have installed the same pin during the download.
+      if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code)) throw error;
+      const winner = await install(root, provider, false, signal);
+      if (!winner) throw error;
+      return winner;
+    }
     return executable(dest, provider);
   } finally {
     await rm(stage, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-module.exports = { install };
+async function prepare(root, provider, mode, signal, pid) {
+  if (!Object.hasOwn(manifest[target] ?? {}, provider))
+    throw Error('Unsupported runtime or host: ' + target);
+  const dest = join(root, directory(provider));
+  if (mode === 'cleanup') {
+    const busy = await cleanup(root, provider, fingerprint, signal);
+    return { path: null, busy };
+  }
+  const path = await install(root, provider, mode === 'download', signal);
+  if (path) {
+    await reserve(dest, pid);
+    await adopt(dest, provider);
+  }
+  return { path };
+}
+module.exports = { install, prepare, fingerprint };
 if (require.main === module) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   process.once('message', abort);
   process.once('disconnect', abort);
-  const [root, provider, mode] = process.argv.slice(2);
-  install(root, provider, mode === 'download', controller.signal)
-    .then((path) => {
-      if (process.connected) process.send({ path });
+  const [root, provider, mode, host] = process.argv.slice(2);
+  prepare(root, provider, mode, controller.signal, Number(host ?? process.ppid))
+    .then((result) => {
+      if (process.connected) process.send(result);
     })
     .catch((error) => {
       if (process.connected) process.send({ error: error.message });

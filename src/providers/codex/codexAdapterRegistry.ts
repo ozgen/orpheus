@@ -44,6 +44,7 @@ export class CodexAdapterRegistry {
     usage: ContextUsage,
   ) => void;
   private readonly accounts?: AccountStore;
+  private readonly onConnected?: (path: string) => void;
   private readonly siwcAuthenticationEnabled: () => boolean;
   private nativeSignInAccount: string | undefined;
   get nativeAuthenticationPending(): boolean {
@@ -75,6 +76,7 @@ export class CodexAdapterRegistry {
     // Product-level policy, applied only by the real composition root; defaults to enabled so
     // the SIWC connection/refresh path stays independently testable here.
     siwcAuthenticationEnabled: () => boolean = () => true,
+    onConnected?: (path: string) => void,
   ) {
     this.accounts = accounts;
     this.runtimeRoot = runtimeRoot;
@@ -86,6 +88,7 @@ export class CodexAdapterRegistry {
     this.log = log;
     this.onQuotaChange = onQuotaChange;
     this.onContextUsageChange = onContextUsageChange;
+    this.onConnected = onConnected;
     this.siwcAuthenticationEnabled = siwcAuthenticationEnabled;
   }
 
@@ -206,6 +209,7 @@ export class CodexAdapterRegistry {
       }
       if (tokens) this.expiries.set(accountId, tokens.expiresAt);
       this.live.set(accountId, adapter);
+      if (adapter.executable) this.onConnected?.(adapter.executable);
       const unsubscribe = adapter.onQuotaUpdated?.((info) => {
         const previous = this.quotas.get(accountId);
         this.quotas.set(accountId, {

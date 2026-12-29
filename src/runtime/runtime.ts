@@ -2,6 +2,7 @@ import { fork } from 'node:child_process';
 import { join } from 'node:path';
 import { familySync, GLIBC } from 'detect-libc';
 import * as vscode from 'vscode';
+import manifest from './manifest.json' with { type: 'json' };
 
 type Runtime = 'codex' | 'copilot' | 'claude';
 
@@ -9,14 +10,17 @@ type Runtime = 'codex' | 'copilot' | 'claude';
 export function runtimeResolver(context: vscode.ExtensionContext) {
   const root = join(context.globalStorageUri.fsPath, 'runtimes');
   const worker = vscode.Uri.joinPath(context.extensionUri, 'dist', 'runtimeWorker.js').fsPath;
+  const pins = manifest[(process.platform + '-' + process.arch) as keyof typeof manifest];
+  const verified = new Map<Runtime, string>();
+  const cleaning = new Set<Runtime>();
   const pending = new Map<Runtime, Promise<string>>();
   const lifetime = new AbortController();
   context.subscriptions.push({ dispose: () => lifetime.abort() });
 
-  function run(provider: Runtime, mode: 'check' | 'download', signal: AbortSignal) {
+  function run(provider: Runtime, mode: 'check' | 'download' | 'cleanup', signal: AbortSignal) {
     signal.throwIfAborted();
-    return new Promise<string | null>((resolve, reject) => {
-      const child = fork(worker, [root, provider, mode], {
+    return new Promise<{ path: string | null; busy?: boolean }>((resolve, reject) => {
+      const child = fork(worker, [root, provider, mode, String(process.pid)], {
         execArgv: [],
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -26,7 +30,7 @@ export function runtimeResolver(context: vscode.ExtensionContext) {
         if (child.connected) child.send('cancel', () => {});
       };
       signal.addEventListener('abort', stop, { once: true });
-      let result: { path: string | null; error?: string } | undefined;
+      let result: { path: string | null; error?: string; busy?: boolean } | undefined;
       child.once('message', (message) => {
         result = message as typeof result;
       });
@@ -36,7 +40,7 @@ export function runtimeResolver(context: vscode.ExtensionContext) {
         if (signal.aborted) reject(Error('Runtime preparation cancelled'));
         else if (code !== 0 || !result || result.error)
           reject(Error(result?.error ?? 'Runtime worker stopped unexpectedly'));
-        else resolve(result.path);
+        else resolve(result);
       });
     });
   }
@@ -46,13 +50,18 @@ export function runtimeResolver(context: vscode.ExtensionContext) {
       throw Error('Trust this workspace before installing provider runtimes');
     if (process.platform === 'linux' && familySync() !== GLIBC)
       throw Error('Managed Linux runtimes require glibc');
-    const cached = await run(provider, 'check', lifetime.signal);
+    const { path: cached } = await run(provider, 'check', lifetime.signal);
     if (cached) return cached;
-    if (!interactive) throw Error('Select Authenticate to download the ' + provider + ' runtime.');
+    if (!interactive)
+      throw Error(
+        'Select Authenticate to download ' +
+          provider +
+          ' ' +
+          pins[provider].version +
+          '. Your existing account is preserved.',
+      );
     const answer = await vscode.window.showInformationMessage(
-      'Download the official ' +
-        provider +
-        ' runtime from registry.npmjs.org into Orpheus storage? The provider’s license applies. Orpheus verifies the pinned archive before installation.',
+      `Download the official ${provider} ${pins[provider].version} runtime from registry.npmjs.org? Orpheus verifies the archive and keeps your account settings and chats. Older managed versions are removed only after a successful connection and when unused. The provider’s license applies.`,
       { modal: true },
       'Download',
     );
@@ -60,14 +69,14 @@ export function runtimeResolver(context: vscode.ExtensionContext) {
     return vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: 'Orpheus · Installing ' + provider,
+        title: 'Orpheus · Installing ' + provider + ' ' + pins[provider].version,
         cancellable: true,
       },
       async (_, token) => {
         const controller = new AbortController();
         const cancel = token.onCancellationRequested(() => controller.abort());
         try {
-          const path = await run(
+          const { path } = await run(
             provider,
             'download',
             AbortSignal.any([lifetime.signal, controller.signal]),
@@ -80,12 +89,49 @@ export function runtimeResolver(context: vscode.ExtensionContext) {
       },
     );
   }
-  return (provider: Runtime, interactive = true): Promise<string> => {
+  const resolve = (provider: Runtime, interactive = true): Promise<string> => {
     const current = pending.get(provider);
     if (current) return current;
-    if (!interactive) return prepare(provider, false);
-    const work = prepare(provider, true).finally(() => pending.delete(provider));
+    const preparePath = async () => {
+      const path = await prepare(provider, interactive);
+      verified.set(provider, path);
+      return path;
+    };
+    if (!interactive) return preparePath();
+    const work = preparePath().finally(() => pending.delete(provider));
     pending.set(provider, work);
     return work;
   };
+
+  // The download, version probe and sign-in helpers never activate an upgrade.
+  function connected(provider: Runtime, executable: string) {
+    if (
+      !executable ||
+      verified.get(provider) !== executable ||
+      cleaning.has(provider) ||
+      lifetime.signal.aborted
+    )
+      return;
+    cleaning.add(provider);
+    const attempt = async () => {
+      try {
+        const { busy } = await run(provider, 'cleanup', lifetime.signal);
+        if (busy && !lifetime.signal.aborted) {
+          const timer = setTimeout(() => {
+            lifetime.signal.removeEventListener('abort', stop);
+            void attempt();
+          }, 60_000);
+          const stop = () => clearTimeout(timer);
+          lifetime.signal.addEventListener('abort', stop, { once: true });
+          timer.unref();
+          return;
+        }
+      } catch (error) {
+        if (!lifetime.signal.aborted) console.warn('Orpheus deferred runtime cleanup', error);
+      }
+      cleaning.delete(provider);
+    };
+    void attempt();
+  }
+  return Object.assign(resolve, { connected });
 }

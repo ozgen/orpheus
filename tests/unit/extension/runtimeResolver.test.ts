@@ -56,4 +56,10 @@ test('runtime setup respects trust, silent checks, refusal and simultaneous firs
   const both = await Promise.all([resolve('codex'), resolve('codex')]);
   assert.deepEqual(both, ['/verified/codex', '/verified/codex']);
   assert.deepEqual(calls, ['codex check', 'prompt', 'codex download']);
+  resolve.connected('codex', '/custom/codex');
+  resolve.connected('claude', '/verified/codex');
+  assert.equal(calls.length, 3);
+  resolve.connected('codex', both[0]);
+  resolve.connected('codex', both[0]);
+  assert.deepEqual(calls.slice(3), ['codex cleanup']);
 });

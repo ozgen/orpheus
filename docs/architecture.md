@@ -386,3 +386,7 @@ Native authentication requires confirmation before opening the original runtime;
 ### Accepted: idle workspace handoff
 
 A History selection may ask another local host to yield a workspace. The request carries no instruction to open a chat or execute a prompt. Only the existing exclusive ownership port authorizes a writer. While initialization, workspace changes, submissions, queues or provider tasks run, the current host keeps the port. An idle host may release it and retain its view. A later write must reacquire ownership and reconcile persisted state. Older hosts and unrelated listeners cannot grant a handoff. This supersedes lifetime ownership for cooperating idle windows.
+
+### Accepted: managed runtime upgrades
+
+SDKs ship with the extension. An updated CLI pin uses a separate verified directory under the same profile. A managed executable reserves its directory before Orpheus hands the path to any caller, including sign-in and status probes. The reservation lasts for the extension host process because adapters can cache the path between turns. A normal provider connection with account checks, never a download or a probe alone, allows cleanup of strictly older managed builds for the same provider and target. A retirement guard excludes new readers while cleanup checks existing reservations. Uncertain ownership, modified packages and unknown directories are retained. User executables, account homes, secrets, grants and sessions are outside the cleanup boundary.

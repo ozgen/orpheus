@@ -66,7 +66,9 @@ else if (args.join(' ') === 'auth status') {
   let login = async (handle: { configDirectory: string }, _signal: AbortSignal) => {
     await writeFile(join(handle.configDirectory, 'fixture-login'), 'test identity');
   };
+  const connected: string[] = [];
   const options = {
+    onConnected: (file: string) => connected.push(file),
     hostEnabled: true,
     accounts,
     runtimeRoot: join(dir, 'native'),
@@ -86,6 +88,7 @@ else if (args.join(' ') === 'auth status') {
     accounts,
     agents,
     registry,
+    connected,
     options,
     Registry,
     create: () => createClaudeAccount({ accounts, claudeAdapters: registry }, 'Claude account'),
@@ -136,7 +139,10 @@ test('real account management persists records, isolates native authentication, 
     assert.equal(t.registry.statusFor(first.id).inferenceReady, true);
     assert.equal(t.registry.statusFor(first.id).delegation, 'requiresAuthorization');
     assert.equal(t.registry.isConnected(first.id), false);
+    await assert.rejects(t.registry.ensureConnected(second.id), /authentication/i);
+    assert.deepEqual(t.connected, []);
     const adapter = await t.registry.ensureConnected(first.id);
+    assert.deepEqual(t.connected, [t.registry.statusFor(first.id).executable]);
     assert.equal(t.registry.resolve(first.id), adapter);
     assert.equal(t.registry.isConnected(first.id), true);
     const reloadedDirect = new t.Registry(t.options);

@@ -41,6 +41,14 @@ The extension itself is about **2.1 MiB**. It runs inside your existing VS Code.
 
 Downloads vary by platform and version. Extraction needs extra disk space. Orpheus verifies the pinned SHA-512 digest, extracts with system tar and removes the archive. A new runtime version needs a new download. Managed downloads need direct HTTPS access to `registry.npmjs.org`. An invalid explicit Claude path stops setup until corrected. Gemini still requires a separate Antigravity installation.
 
+### Updating provider runtimes
+
+Update Orpheus in VS Code. The extension includes the SDK code you need. When a managed CLI version changes, Orpheus shows the provider and version before downloading it on first use. Choose **Download** to install it alongside the previous version. If you cancel, you can retry later.
+
+Orpheus reuses the same account directories and credential storage. If a provider rejects an expired login, authenticate the existing account again under **Management → Accounts**. You do not need to delete the account or its chats.
+
+After the new runtime connects, Orpheus checks older managed versions for that provider and platform. An open window may still need the old version even between messages. Finish any work there and reload that window when convenient. Orpheus retries cleanup automatically. It leaves unrecognized installations, modified packages and separately installed CLIs alone. Keeping the old files does not switch you back to an older CLI automatically.
+
 ### Try a two-agent review
 
 Send this to your first agent.

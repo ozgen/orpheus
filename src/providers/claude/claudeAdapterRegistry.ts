@@ -49,6 +49,7 @@ interface ClaudeRegistryOptions {
   accounts: AccountStore;
   interactiveLogin(handle: ClaudeAccountHandle, signal: AbortSignal): Promise<void>;
   selectExecutable?(interactive?: boolean): Promise<string>;
+  onConnected?(path: string): void;
   approveTool?(accountId: string, request: ClaudeToolRequest): Promise<boolean>;
   confirmNativeExecution?(
     accountId: string,
@@ -351,6 +352,7 @@ export class ClaudeAdapterRegistry implements AdapterRegistry {
       await adapter.connect({ executable, configDirectory: handle.configDirectory });
       this.checkAccess();
       this.live.set(accountId, adapter);
+      if (!expired) options.onConnected?.(executable);
       return adapter;
     })();
     this.connecting.set(accountId, connection);

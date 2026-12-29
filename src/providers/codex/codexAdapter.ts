@@ -211,6 +211,9 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly streams = new Map<string, TurnStream>();
   private readonly interruptions = new Map<string, Promise<void>>();
   private runtimeCommand?: string;
+  get executable() {
+    return this.runtimeCommand;
+  }
   private readonly threadScopes = new Map<string, string>();
   private readonly loadedThreads = new Set<string>();
   private readonly approvals = new Map<string, ServerRequest>();

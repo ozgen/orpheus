@@ -83,6 +83,7 @@ export class CopilotAdapter implements ProviderAdapter {
     stop: () => Promise<void>;
   }>;
 
+  private readonly onConnected?: (path: string) => void;
   private readonly resolveRuntime?: () => Promise<string>;
 
   constructor(
@@ -95,8 +96,10 @@ export class CopilotAdapter implements ProviderAdapter {
       stop: () => Promise<void>;
     }>,
     resolveRuntime?: () => Promise<string>,
+    onConnected?: (path: string) => void,
   ) {
     this.resolveRuntime = resolveRuntime;
+    this.onConnected = onConnected;
     this.approve = approve;
     this.log = log;
     this.createMcp = createMcp;
@@ -106,18 +109,33 @@ export class CopilotAdapter implements ProviderAdapter {
     const { copilotHome } = accountHandle as CopilotAccountHandle;
     if (!copilotHome) throw new Error('An isolated Copilot runtime home is required');
     const env = copilotEnvironment();
+    const path = this.resolveRuntime
+      ? await this.resolveRuntime()
+      : env.COPILOT_CLI_PATH || resolveCopilotCliBinaryPathForCurrentPlatform();
+    const managed = this.onConnected && !env.COPILOT_CLI_PATH;
+    if (managed) env.COPILOT_AUTO_UPDATE = 'false';
     this.client = new CopilotClient({
       mode: 'coding-agent',
       runtime: RuntimeConnection.forSpawnedStdio({
-        path: this.resolveRuntime
-          ? await this.resolveRuntime()
-          : env.COPILOT_CLI_PATH || resolveCopilotCliBinaryPathForCurrentPlatform(),
+        path,
         baseDirectory: copilotHome,
         env,
       }),
     });
     await this.client.start();
     this.connected = true;
+    if (managed) {
+      const client = this.client;
+      void client
+        .getAuthStatus()
+        .then((status) => {
+          if (this.client === client && this.connected && status.isAuthenticated)
+            this.onConnected?.(path);
+        })
+        .catch(() =>
+          this.log('Copilot runtime cleanup deferred until authentication is verified.'),
+        );
+    }
   }
 
   private requireClient(): CopilotClient {
