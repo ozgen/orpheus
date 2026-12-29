@@ -5,7 +5,7 @@
 [![CI](https://github.com/ozgen/orpheus/actions/workflows/ci.yml/badge.svg)](https://github.com/ozgen/orpheus/actions/workflows/ci.yml)
 [![Release](https://github.com/ozgen/orpheus/actions/workflows/release.yml/badge.svg)](https://github.com/ozgen/orpheus/actions/workflows/release.yml)
 [![codecov](https://codecov.io/gh/ozgen/orpheus/branch/main/graph/badge.svg)](https://codecov.io/gh/ozgen/orpheus)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/orpheus-project.orpheus)](https://marketplace.visualstudio.com/items?itemName=orpheus-project.orpheus)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/ozgen.orpheus)](https://marketplace.visualstudio.com/items?itemName=ozgen.orpheus)
 
 > **Your agents. Your accounts. Your rules.**
 
@@ -21,7 +21,9 @@ Orpheus is free and open source. It coordinates agents locally. Prompts and shar
 
 Use **VS Code 1.106 or later** with a trusted local folder. You need one supported provider account to chat. You can configure multiple agents on the same account.
 
-1. In **Extensions**, choose **… → Install from VSIX…** and select `orpheus-universal.vsix`. The same file works on macOS, Windows and glibc Linux, on x64 and arm64. Reload if prompted.
+If you installed the private beta (`orpheus-project.orpheus`), disable it before enabling this extension. VS Code keeps the two profiles separate. Keep the old installation until you have verified your history. Reauthenticate accounts and review permissions as needed.
+
+1. In **Extensions**, search for `@id:ozgen.orpheus` or choose **… → Install from VSIX…** and select `orpheus-universal.vsix`. The same file works on macOS, Windows and glibc Linux, on x64 and arm64. Reload if prompted.
 2. Run **Orpheus: Sign In**. Choose a provider and approve its download if prompted. Follow the provider's sign-in steps. For Claude, open **Management → Accounts → Authenticate** after creating the account.
 3. Run **Orpheus: Configure Agent**. Give the agent an alias such as `coder`. Add a second alias such as `reviewer` to try the example below.
 4. Run **Orpheus: Open Chat**. Check the workspace, selected agent and permissions above and below the composer.

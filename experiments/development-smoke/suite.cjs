@@ -8,7 +8,7 @@ exports.run = async () => {
   const statePath = process.env.ORPHEUS_SMOKE_STATE;
   if (!statePath) throw new Error('ORPHEUS_SMOKE_STATE must point to a disposable test checkpoint');
   const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
-  const extension = vscode.extensions.getExtension('orpheus-project.orpheus');
+  const extension = vscode.extensions.getExtension('ozgen.orpheus');
   assert.ok(extension, 'development extension is installed');
   await extension.activate();
   assert.ok(extension.isActive);
@@ -19,7 +19,7 @@ exports.run = async () => {
   await vscode.commands.executeCommand('orpheus.manageAgents', 'accounts');
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   await vscode.commands.executeCommand('orpheus.newChat');
-  const storage = path.join(state.profile, 'User', 'globalStorage', 'orpheus-project.orpheus');
+  const storage = path.join(state.profile, 'User', 'globalStorage', 'ozgen.orpheus');
   const sessions = (await fs.readdir(path.join(storage, 'sessions'))).filter((name) =>
     name.endsWith('.json'),
   );

@@ -235,7 +235,7 @@ test('binds successfully even when codexHome is a realistically deep VS Code glo
   const accountId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
   const codexHome = join(
     '/Users/mehmetozgen/Library/Application Support/Code - Insiders/User/globalStorage',
-    'orpheus-project.orpheus',
+    'ozgen.orpheus',
     'codex',
     accountId,
   );

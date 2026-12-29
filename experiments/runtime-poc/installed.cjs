@@ -6,7 +6,7 @@ const { fork } = require('node:child_process');
 
 async function run() {
   const vscode = require('vscode');
-  const ext = vscode.extensions.getExtension('orpheus-project.orpheus');
+  const ext = vscode.extensions.getExtension('ozgen.orpheus');
   assert.ok(ext, 'Universal VSIX must be installed');
   const { realpath } = require('node:fs/promises');
   const installed = await realpath(join(__dirname, '../../.vscode-test/extensions'));

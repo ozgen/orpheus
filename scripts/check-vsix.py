@@ -13,6 +13,11 @@ with zipfile.ZipFile(sys.argv[1]) as archive, tempfile.TemporaryDirectory() as t
         if name.startswith('extension/'):
             archive.extract(name, tmp)
     manifest = json.loads((root / 'package.json').read_text(encoding='utf-8'))
+    from xml.etree import ElementTree
+    identity = ElementTree.fromstring(archive.read('extension.vsixmanifest')).find('.//{*}Identity')
+    if (identity is None or identity.get('Publisher') != 'ozgen' or identity.get('Id') != 'orpheus'
+            or manifest.get('publisher') != 'ozgen' or manifest.get('name') != 'orpheus'):
+        sys.exit('Expected Marketplace extension ozgen.orpheus')
     names = archive.namelist()
     if len(set(names)) != len(names) or b'TargetPlatform=' in archive.read('extension.vsixmanifest'):
         sys.exit('Expected one universal VSIX without duplicate entries')

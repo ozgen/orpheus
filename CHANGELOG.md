@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+- Switch the Marketplace ID to `ozgen.orpheus`. Private beta installs have a separate VS Code storage directory.
+
 ### Runtime delivery
 
 - Install one universal VSIX on Windows, macOS and glibc Linux for x64 and arm64. The earlier `v0.1.3` tag was a release attempt. It did not establish a public release.
