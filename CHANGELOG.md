@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
+- Select conversation text and choose **Add to chat** to quote it in your current draft.
+
 - Remove bundled engineering skills from the extension. The `$` picker continues to discover personally installed skills.
 - When a managed Codex, Claude or Copilot update is needed, Orpheus shows the exact version before downloading it. Your account settings and chats stay in place. Orpheus removes verified older copies only after the new version connects and other windows finish using them.
 

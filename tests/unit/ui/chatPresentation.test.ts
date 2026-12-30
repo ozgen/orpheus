@@ -228,6 +228,7 @@ test('the chat shell retains CSP and uses local Markdown scripts without a top a
   assert.ok(!html.includes('id="approvals"'));
   assert.ok(!html.includes('id="permission-status"'));
   assert.ok(html.includes('id="permissions"'));
+  assert.ok(html.includes('id="add-to-chat" type="button" class="quiet" hidden'));
   assert.ok(html.indexOf('id="agent-select"') < html.indexOf('id="permissions"'));
   assert.ok(html.indexOf('id="permissions"') < html.indexOf('id="model"'));
   assert.ok(html.indexOf('src="local/markdown.js"') < html.indexOf('src="local/chat.js"'));
@@ -236,30 +237,141 @@ test('the chat shell retains CSP and uses local Markdown scripts without a top a
 function mountPresentation(requestAnimationFrame = (run: () => void) => run()) {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];
+  const savedStates: Record<string, unknown>[] = [];
+  const listeners = new Map<string, ((event: unknown) => void)[]>();
   let receive!: (event: unknown) => void;
+  const browser = {
+    requestAnimationFrame,
+    innerWidth: 320,
+    innerHeight: 600,
+    addEventListener: (name: string, handler: (event: unknown) => void) => {
+      if (name === 'message') receive = handler;
+      listeners.set(name, [...(listeners.get(name) || []), handler]);
+    },
+  };
   runInNewContext(source, {
     document: doc,
-    window: {
-      requestAnimationFrame,
-      addEventListener: (_name: string, handler: (event: unknown) => void) => {
-        receive = handler;
-      },
-    },
+    window: browser,
     setInterval: () => 0,
     OrpheusMarkdown: markdown,
     acquireVsCodeApi: () => ({
       getState: () => ({}),
-      setState() {},
+      setState: (state: Record<string, unknown>) => savedStates.push(state),
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
   });
   return {
     doc,
     messages,
+    savedStates,
+    window: browser,
+    fire: (name: string, event: unknown = {}) => {
+      for (const listener of listeners.get(name) || []) listener(event);
+    },
     deliver: (data: unknown) => receive({ data }),
     state: (state: unknown) => receive({ data: { type: 'state', state } }),
   };
 }
+
+function selectChatText(
+  ui: ReturnType<typeof mountPresentation>,
+  text: string,
+  container = ui.doc.getElementById('history'),
+) {
+  const selection = {
+    isCollapsed: false,
+    rangeCount: 1,
+    toString: () => text,
+    getRangeAt: () => ({
+      commonAncestorContainer: container,
+      getBoundingClientRect: () => ({ left: 290, top: 80, bottom: 120 }),
+    }),
+    removeAllRanges: () => {
+      selection.isCollapsed = true;
+    },
+  };
+  Object.assign(ui.window, { getSelection: () => selection });
+  Object.assign(ui.doc.getElementById('add-to-chat'), {
+    getBoundingClientRect: () => ({ width: 110, height: 30 }),
+  });
+  return selection;
+}
+
+test('Add to chat quotes selected text in the existing draft without sending or changing agents', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.state(delegatedState());
+    const prompt = ui.doc.getElementById('prompt');
+    prompt.value = 'Explain this part';
+    const agent = ui.doc.getElementById('agent-select').value;
+    const selection = selectChatText(ui, '  First line\nSecond line  ');
+    ui.doc.getElementById('history').dispatch('pointerup');
+    const popup = ui.doc.getElementById('add-to-chat');
+    assert.equal(popup.hidden, false);
+    assert.equal(popup.style.left, '202px');
+    assert.equal(popup.style.top, '44px');
+    popup.dispatch('click');
+    const expected = 'Explain this part\n\n>   First line\n> Second line  \n\n';
+    assert.equal(prompt.value, expected);
+    assert.equal(prompt.selectionStart, expected.length);
+    assert.equal(ui.savedStates.at(-1)?.draft, expected);
+    assert.equal(ui.doc.getElementById('agent-select').value, agent);
+    assert.equal(selection.isCollapsed, true);
+    assert.equal(popup.hidden, true);
+    assert.equal(ui.messages.filter((m) => m.type === 'submitPrompt').length, 0);
+    ui.doc.getElementById('send').dispatch('click');
+    const submitted = ui.messages.find((m) => m.type === 'submitPrompt');
+    assert.equal(submitted?.text, expected.trim());
+    assert.equal(submitted?.agentAlias, agent);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('Add to chat rejects selections outside the conversation and dismisses on navigation', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = delegatedState();
+    ui.state(state);
+    const popup = ui.doc.getElementById('add-to-chat');
+    selectChatText(ui, 'Outside the conversation', ui.doc.body);
+    ui.doc.getElementById('history').dispatch('pointerup');
+    assert.equal(popup.hidden, true);
+    selectChatText(ui, '   ');
+    ui.doc.getElementById('history').dispatch('pointerup');
+    assert.equal(popup.hidden, true);
+    const selection = selectChatText(ui, 'Quoted text');
+    for (const event of ['scroll', 'resize', 'pointerdown', 'keyup']) {
+      ui.doc.getElementById('history').dispatch('pointerup');
+      assert.equal(popup.hidden, false);
+      ui.fire(event, { key: 'Escape' });
+      assert.equal(popup.hidden, true);
+    }
+    ui.fire('keyup', { key: 'Shift' });
+    assert.equal(popup.hidden, false);
+    selection.isCollapsed = true;
+    ui.fire('selectionchange');
+    assert.equal(popup.hidden, true);
+    selection.isCollapsed = false;
+    ui.doc.getElementById('history').dispatch('pointerup');
+    ui.state({ ...state, workspaceId: 'other-workspace' });
+    assert.equal(popup.hidden, true);
+    popup.dispatch('click');
+    assert.equal(ui.doc.getElementById('prompt').value, '');
+    ui.doc.getElementById('history').dispatch('pointerup');
+    ui.state({ ...state, workspaceId: 'other-workspace', view: 'history' });
+    assert.equal(popup.hidden, true);
+    popup.dispatch('click');
+    assert.equal(ui.doc.getElementById('prompt').value, '');
+    assert.equal(ui.messages.filter((m) => m.type === 'submitPrompt').length, 0);
+  } finally {
+    globalThis.document = previous;
+  }
+});
 
 function delegatedState(): import('../../../src/ui/chatProtocol.ts').ChatRenderState {
   return {

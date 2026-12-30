@@ -114,6 +114,12 @@ For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node 
 
 Use **validate-only** on the branch. This mode skips release commits, tags, environments and publication. After review and merge, **bump-and-release** on main creates a new version. **publish-existing-tag** requires a tag from the universal packaging era. Never retag v0.1.3. Keep the public notes under Unreleased until publication is confirmed, then use the actual version and publication date.
 
+## Add selected text to chat
+
+The selection popup appends an editable Markdown quote to the current draft without submitting it or changing agents. All 174 focused UI and host tests passed, including draft persistence, explicit send, viewport positioning, selection boundaries, dismissal and workspace changes. Typecheck, lint and formatting passed. A live F5 development host verified selecting one sentence, showing the popup, preserving the existing draft and appending only the selection. Escape dismissed the popup. The disposable conversation retained one synthetic reply and zero submitted tasks; no model request was sent.
+
+With unrestricted host access, the full suite passed 780 tests and skipped two. One native filesystem-policy test failed because its macOS sandbox blocked Homebrew Node's `libnode.141.dylib`.
+
 ## Personal skills
 
 Skill discovery reads personal installations only. Engineering skill resources are excluded from the VSIX, and the package check rejects them. F5 previously verified the picker with an offline provider simulator; live verification after removing the bundled catalog remains pending.

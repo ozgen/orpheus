@@ -47,6 +47,7 @@ export function renderChatHtml({
   </section>
 
   <main id="history" aria-label="Conversation"></main>
+  <button id="add-to-chat" type="button" class="quiet" hidden title="Add selected text to your draft">Add to chat</button>
   <section id="welcome">
     <h2>What would you like to work on?</h2>
     <p>Choose an agent below to start a conversation.</p>

@@ -386,3 +386,9 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 - [x] Verify the personal catalog and reject bundled engineering skills in the packaged extension.
 - [ ] Verify activation in the VS Code Extension Development Host after removing the bundled catalog.
 - [ ] Publish the extension without bundled engineering skills through the Release workflow.
+
+### Add selected text to chat
+
+- [x] Add a selection popup that appends an editable quote to the current draft.
+- [x] Verify selection boundaries, draft preservation, dismissal and conversation changes.
+- [x] Verify the popup in a live VS Code webview.

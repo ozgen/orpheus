@@ -230,3 +230,7 @@ Show all conversations in the same profile from any trusted workspace. Let the u
 ### Bundled engineering skills (superseded)
 
 Remove engineering skill copies from the repository and distributed extension. Discover personally installed skills in the existing trusted picker and require explicit selection before sending instructions.
+
+### Add selected text to chat (accepted)
+
+Selecting conversation text shows a small Add to chat popup. Clicking it appends the selection as an editable Markdown quote to the current composer, preserving its draft and selected agent. Sending remains explicit. Dismiss the popup on Escape, scrolling, resizing, clearing the selection or changing conversations.

@@ -33,6 +33,9 @@ export class TestNode {
   get lastElementChild(): TestNode {
     return this.children.at(-1)!;
   }
+  contains(node: TestNode): boolean {
+    return this === node || this.childNodes.some((child) => child.contains(node));
+  }
   get textContent(): string {
     return this.content + this.childNodes.map((node) => node.textContent).join('');
   }

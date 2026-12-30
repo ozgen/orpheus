@@ -57,6 +57,16 @@ header > span:first-child {
   overflow-wrap: anywhere;
   padding: 10px 0;
 }
+#add-to-chat {
+  position: fixed;
+  z-index: 3;
+  padding: 5px 10px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 12px;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
 #history-list {
   flex: 1;
   min-height: 0;

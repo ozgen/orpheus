@@ -397,3 +397,7 @@ Read summaries on opening History. Resolve the opaque History row in the host. F
 ### Personal skill discovery (accepted; supersedes bundled engineering skills)
 
 Read personal installations from the existing Codex and shared agent skill directories. Remove the extension catalog and bundled engineering skill resources. Reject those resources during package verification. Preserve personal skill precedence and digest verification for preview and send.
+
+### Add selected text to chat (accepted)
+
+Use the webview selection range to position one themed button within the viewport. Keep the selection tied to its workspace and session. Append a plain Markdown quote through the existing composer and draft persistence. Reuse normal submission without a new host message or provider behavior.

@@ -73,6 +73,78 @@
     promptEl.style.height = Math.min(240, Math.max(44, promptEl.scrollHeight || 44)) + 'px';
   }
   resizePrompt();
+  const addToChat = byId('add-to-chat');
+  let selectedQuote;
+  function hideSelectedQuote() {
+    selectedQuote = undefined;
+    addToChat.hidden = true;
+  }
+  function showSelectedQuote() {
+    const selection = window.getSelection?.();
+    const text = selection?.toString();
+    if (
+      currentState.view !== 'chat' ||
+      !text?.trim() ||
+      selection.isCollapsed ||
+      !selection.rangeCount
+    ) {
+      hideSelectedQuote();
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (!historyEl.contains(range.commonAncestorContainer)) {
+      hideSelectedQuote();
+      return;
+    }
+    selectedQuote = { text, chat: chatKey(currentState) };
+    addToChat.hidden = false;
+    const rect = range.getBoundingClientRect();
+    const button = addToChat.getBoundingClientRect();
+    addToChat.style.left =
+      Math.max(8, Math.min(rect.left, window.innerWidth - button.width - 8)) + 'px';
+    addToChat.style.top =
+      Math.max(
+        8,
+        Math.min(
+          rect.top >= button.height + 14 ? rect.top - button.height - 6 : rect.bottom + 6,
+          window.innerHeight - button.height - 8,
+        ),
+      ) + 'px';
+  }
+  addToChat.addEventListener('pointerdown', (event) => event.preventDefault());
+  addToChat.addEventListener('click', () => {
+    const quote = selectedQuote;
+    hideSelectedQuote();
+    if (!quote || quote.chat !== chatKey(currentState) || currentState.view !== 'chat') return;
+    const text = quote.text
+      .split(/\r?\n/)
+      .map((line) => '> ' + line)
+      .join('\n');
+    promptEl.value = (promptEl.value ? promptEl.value + '\n\n' : '') + text + '\n\n';
+    promptEl.setSelectionRange(promptEl.value.length, promptEl.value.length);
+    window.getSelection()?.removeAllRanges();
+    renderContext();
+    resizePrompt();
+    save();
+    promptEl.focus?.();
+  });
+  historyEl.addEventListener('pointerup', showSelectedQuote);
+  window.addEventListener('keyup', (event) => {
+    if (event.key === 'Escape') hideSelectedQuote();
+    else showSelectedQuote();
+  });
+  window.addEventListener('pointerdown', (event) => {
+    if (event.target !== addToChat) hideSelectedQuote();
+  });
+  window.addEventListener(
+    'selectionchange',
+    () => {
+      if (window.getSelection()?.isCollapsed) hideSelectedQuote();
+    },
+    true,
+  );
+  window.addEventListener('scroll', hideSelectedQuote, true);
+  window.addEventListener('resize', hideSelectedQuote);
   let pendingPrompt;
   let submissionNumber = 0;
   let submitModeChosen = false;
@@ -3199,6 +3271,7 @@
         (currentState.view === 'history' ||
           (!currentState.sessionId && incoming.sessionId && document.hasFocus?.()));
       const next = chatKey(incoming);
+      if (chatKey(currentState) !== next || incoming.view !== 'chat') hideSelectedQuote();
       if (chatKey(currentState) !== next) {
         const previous = chatKey(currentState) ?? saved.sessionId;
         lastSentComposerAlias = undefined;

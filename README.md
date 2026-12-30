@@ -140,6 +140,8 @@ This works for questions raised inside Orpheus. An ordinary prompt restores defa
 
 ## Discuss a reply with another agent
 
+Select text in the conversation and choose **Add to chat** to append an editable quote to your current draft. Your draft and selected agent stay in place. Add your question and send when ready.
+
 Check the workspace above the chat before sending. With one folder open, Orpheus selects its Git root or the folder itself. To keep the conversation independent of that project, select **Change → General conversation** before the first prompt.
 
 Configure an alias for each account in Management. The agent selector shows the alias, provider and account label. Each agent keeps its own provider thread and context usage in each conversation, even when aliases share an account. Switching back resumes that agent’s thread. The chat view shows messages from multiple agents, and their workspace permissions may allow access to the same files.
