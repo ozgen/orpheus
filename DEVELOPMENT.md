@@ -114,9 +114,11 @@ For Node, run `node --test experiments/runtime-poc/download.test.cjs` and `node 
 
 Use **validate-only** on the branch. This mode skips release commits, tags, environments and publication. After review and merge, **bump-and-release** on main creates a new version. **publish-existing-tag** requires a tag from the universal packaging era. Never retag v0.1.3. Keep the public notes under Unreleased until publication is confirmed, then use the actual version and publication date.
 
-## Local 0.1.8 verification
+## Personal skills
 
-The bundled catalog and picker are covered by offline tests. The package check compares skill resources, including license files, with the source tree. F5 verified the picker, History previews and approval continuation with an offline provider simulator.
+Skill discovery reads personal installations only. Engineering skill resources are excluded from the VSIX, and the package check rejects them. F5 previously verified the picker with an offline provider simulator; live verification after removing the bundled catalog remains pending.
+
+Removal verification: 97 focused tests passed. Typecheck, lint, formatting, compile and VSIX validation passed. The VSIX contains no skill documents, and the package check rejected an archive with a synthetic bundled skill. The full suite and an unchanged HEAD snapshot each passed 738 tests, failed the same 38 tests and skipped two in the managed environment. Publication remains pending.
 
 ## Cross-workspace History edits
 

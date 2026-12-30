@@ -394,6 +394,6 @@ Reuse Codex RPCs and Copilot callbacks. Keep the existing Claude tool approval a
 
 Read summaries on opening History. Resolve the opaque History row in the host. For direct replies, acquire the owner lock before opening workspace services, then route the sidebar to that owner. Keep locks until host exit. Scope drafts and stale message checks by workspace and session. After confirmation, acquire exclusive ownership of the target workspace and verify the snapshot before writing. Reject stale entries and release temporary edit locks after the edit. Keep execution commands, provider threads, attachment paths and approvals local to their owner. Exclude legacy backups after the owning workspace has imported them. Bind continuation to the owning workspace identifier and session ID. Record the original local folder or saved workspace file on activation. For older conversations, use the working folder only if its canonical workspace identifier matches.
 
-### Bundled engineering skills (accepted)
+### Personal skill discovery (accepted; supersedes bundled engineering skills)
 
-Read a pinned copy from the extension installation only. Preserve personal names, deduplicate identical content and expose differing bundled copies with an engineering- prefix. Apply the same digest verification for preview and send.
+Read personal installations from the existing Codex and shared agent skill directories. Remove the extension catalog and bundled engineering skill resources. Reject those resources during package verification. Preserve personal skill precedence and digest verification for preview and send.

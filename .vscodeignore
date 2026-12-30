@@ -18,6 +18,7 @@ coverage.info
 node_modules/**
 AGENTS.md
 CLAUDE.md
+resources/engineering-skills/**
 
 **/*.patch
 **/*.diff

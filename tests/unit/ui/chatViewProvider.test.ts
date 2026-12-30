@@ -3542,20 +3542,26 @@ test('external file previews preserve session scope and require one-time consent
   }
 });
 
-test('the chat picker previews and queues a bundled skill without a personal installation', async () => {
+test('the chat picker previews and queues a personally installed skill', async () => {
   const { dir, host, clipboardReplies, sessions } = await setup(false);
   const original = process.env.CODEX_HOME;
   try {
     process.env.CODEX_HOME = dir;
+    const skill = join(dir, 'skills', 'personal-queue-it');
+    await mkdir(skill, { recursive: true });
+    await writeFile(
+      join(skill, 'SKILL.md'),
+      '---\nname: personal-queue-it\ndescription: Personal workflow\n---\nMy personal instructions',
+    );
     await host.handleMessage({ type: 'listSkills' });
     const catalog = clipboardReplies.at(-1)!;
     assert.ok(catalog.type === 'skillList');
-    const choice = catalog.skills.find((s) => s.name === 'secure-it')!;
+    const choice = catalog.skills.find((s) => s.name === 'personal-queue-it')!;
     assert.ok(choice);
     await host.handleMessage({ type: 'previewSkill', choice });
     const preview = clipboardReplies.at(-1)!;
     assert.ok(preview.type === 'skillPreview');
-    assert.match(preview.instructions, /# Secure It/);
+    assert.equal(preview.instructions, 'My personal instructions');
     await sessions.create('default');
     await sessions.setQueuePaused('default', 'coder', true);
     await host.handleMessage({
@@ -3566,7 +3572,7 @@ test('the chat picker previews and queues a bundled skill without a personal ins
       agentAlias: 'coder',
       skillAccountId: 'account',
       skills: [choice],
-      text: '$secure-it check',
+      text: '$personal-queue-it check',
     });
     const task = (await sessions.get('default'))!.tasks![0];
     assert.deepEqual(

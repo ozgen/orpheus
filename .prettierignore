@@ -16,6 +16,3 @@ THIRD_PARTY_LICENSES.md
 
 # Generated browser bundle.
 media/markdown.js
-
-# Preserve upstream engineering skill files.
-resources/engineering-skills/

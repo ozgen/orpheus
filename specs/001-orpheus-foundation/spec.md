@@ -227,6 +227,6 @@ Before reporting an access blocker, workspace agents should request the narrowes
 
 Show all conversations in the same profile from any trusted workspace. Let the user search by conversation or folder and read another workspace's messages without changing active tasks or access. Allow rename and confirmed deletion from History. Reject changes while another window owns the workspace. Selecting a History row opens the writable chat and focuses its composer in the current sidebar. Keep the editor on its current project and route replies through the original workspace. Never run a reply against the viewing workspace by accident.
 
-### Bundled engineering skills (accepted)
+### Bundled engineering skills (superseded)
 
-Offer all 15 engineering workflows in the existing trusted skill picker. Preserve personal overrides and require explicit selection before sending instructions.
+Remove engineering skill copies from the repository and distributed extension. Discover personally installed skills in the existing trusted picker and require explicit selection before sending instructions.

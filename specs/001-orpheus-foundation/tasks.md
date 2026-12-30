@@ -380,7 +380,9 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 - [x] Test cross-workspace rename, deletion, attachment isolation and simulated ownership conflicts.
 - [x] Verify deletion is blocked with a second live workspace owner and succeeds after it exits.
 
-### Bundled engineering skills
+### Personal skill discovery (supersedes bundled engineering skills)
 
-- [x] Verify the catalog, personal skill precedence, picker preview, queue and packaged assets.
-- [ ] Verify activation in the VS Code Extension Development Host with the new catalog.
+- [x] Remove bundled resources and catalog handling; preserve personal skill precedence, picker preview and queue.
+- [x] Verify the personal catalog and reject bundled engineering skills in the packaged extension.
+- [ ] Verify activation in the VS Code Extension Development Host after removing the bundled catalog.
+- [ ] Publish the extension without bundled engineering skills through the Release workflow.

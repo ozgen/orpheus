@@ -191,7 +191,7 @@ Orpheus checks absolute file paths inside the selected project. Hidden paths, pa
 
 ## Use a skill with any agent
 
-Orpheus includes 15 [engineering skills](https://github.com/ozgen/engineering-skills/tree/92568506e6973ab81479e3e251cf9bf1b9a93364/skills). Try `$review-it`, `$secure-it` or `$explain-it`. Personal skills keep their names. If a personal skill differs from the included copy, select the included version with the `engineering-` prefix, for example `$engineering-review-it`. Identical copies appear once.
+Orpheus discovers your personally installed skills. No engineering skills are bundled with the extension.
 
 Type `$` in the composer, filter by name, and choose a skill with the arrow keys and **Tab** or **Enter**. You can also click a match. For example, choose `@rev`, select `$review-it`, and type “Check this change for regressions.” Expand **Review instructions** to inspect the text or use **×** to remove it. The message header shows the selected skill names and recipient after submission. This records what was attached to the task. The model may still interpret the instructions differently or encounter a permission denial. Only a picker selection attaches instructions. Pasting a dollar-prefixed word alone leaves it as ordinary text in Orpheus.
 

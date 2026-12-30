@@ -1,6 +1,0 @@
-interface:
-  display_name: "Secure It"
-  short_description: "Defensive coding and application security reviews"
-  default_prompt: "Use $secure-it to assess the relevant application security risks and recommend or apply scoped fixes as requested."
-policy:
-  allow_implicit_invocation: false

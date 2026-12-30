@@ -22,6 +22,8 @@ with zipfile.ZipFile(sys.argv[1]) as archive, tempfile.TemporaryDirectory() as t
     if len(set(names)) != len(names) or b'TargetPlatform=' in archive.read('extension.vsixmanifest'):
         sys.exit('Expected one universal VSIX without duplicate entries')
     for name in names:
+        if name.startswith('extension/resources/engineering-skills/'):
+            sys.exit(f'Unexpected bundled engineering skill: {name}')
         if (name.startswith('extension/node_modules/') or 'oneauth' in name.lower()
                 or name.endswith(('.exe', '.node', '.dylib', '.so', '.tgz', '/copilot', '/codex', '/claude'))):
             sys.exit(f'Unexpected runtime file: {name}')
@@ -29,12 +31,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive, tempfile.TemporaryDirectory() as t
                 'media/markdown.js', 'media/chat.js', 'media/chat.css', 'media/management.js',
                 'media/management.css', 'THIRD_PARTY_LICENSES.md', 'LICENSE.txt',
                 'dist/pdfjs-dist/LICENSE', manifest['icon']}
-    skills = Path('resources/engineering-skills')
-    if len(list((skills / 'skills').glob('*/SKILL.md'))) != 15:
-        sys.exit('Expected 15 bundled engineering skills')
-    for source in skills.rglob('*'):
-        if source.is_file() and (root / source).read_bytes() != source.read_bytes():
-            sys.exit(f'Packaged skill resource changed: {source}')
     contributes = manifest['contributes']
     items = list(contributes['commands'])
     for section in ('viewsContainers', 'views'):
