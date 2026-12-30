@@ -385,7 +385,7 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 - [x] Remove bundled resources and catalog handling; preserve personal skill precedence, picker preview and queue.
 - [x] Verify the personal catalog and reject bundled engineering skills in the packaged extension.
 - [ ] Verify activation in the VS Code Extension Development Host after removing the bundled catalog.
-- [ ] Publish the extension without bundled engineering skills through the Release workflow.
+- [x] Publish the extension without bundled engineering skills through the Release workflow.
 
 ### Add selected text to chat
 

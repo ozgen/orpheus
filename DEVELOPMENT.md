@@ -124,7 +124,7 @@ With unrestricted host access, the full suite passed 782 tests and skipped two. 
 
 Skill discovery reads personal installations only. Engineering skill resources are excluded from the VSIX, and the package check rejects them. F5 previously verified the picker with an offline provider simulator; live verification after removing the bundled catalog remains pending.
 
-Removal verification: 97 focused tests passed. Typecheck, lint, formatting, compile and VSIX validation passed. The VSIX contains no skill documents, and the package check rejected an archive with a synthetic bundled skill. The full suite and an unchanged HEAD snapshot each passed 738 tests, failed the same 38 tests and skipped two in the managed environment. Publication remains pending.
+Removal verification: 97 focused tests passed. Typecheck, lint, formatting, compile and VSIX validation passed. The VSIX contains no skill documents, and the package check rejected an archive with a synthetic bundled skill. The full suite and an unchanged HEAD snapshot each passed 738 tests, failed the same 38 tests and skipped two in the managed environment. Published in [0.1.14](https://github.com/ozgen/orpheus/releases/tag/v0.1.14) through the Release workflow.
 
 ## Cross-workspace History edits
 
