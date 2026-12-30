@@ -233,4 +233,4 @@ Remove engineering skill copies from the repository and distributed extension. D
 
 ### Add selected text to chat (accepted)
 
-Selecting conversation text shows a small Add to chat popup. Clicking it appends the selection as an editable Markdown quote to the current composer, preserving its draft and selected agent. Sending remains explicit. Dismiss the popup on Escape, scrolling, resizing, clearing the selection or changing conversations.
+Selecting conversation text shows a small Add to chat popup. Clicking it adds a compact quote card to the current composer, preserving its draft and selected agent. Show a single-line preview with an ellipsis when needed; expand it to review or edit the full selection, or remove it. Preserve quote cards with their conversation drafts and send their full text as Markdown quotes only on explicit send. Dismiss the popup on Escape, scrolling, resizing, clearing the selection or changing conversations.

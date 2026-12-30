@@ -400,4 +400,4 @@ Read personal installations from the existing Codex and shared agent skill direc
 
 ### Add selected text to chat (accepted)
 
-Use the webview selection range to position one themed button within the viewport. Keep the selection tied to its workspace and session. Append a plain Markdown quote through the existing composer and draft persistence. Reuse normal submission without a new host message or provider behavior.
+Use the webview selection range to position one themed button within the viewport. Keep selections tied to their workspace and session. Store full selections alongside the existing composer draft and show collapsed, editable quote cards with CSS ellipsis. Include their Markdown quote blocks in normal submission without a new host message or provider behavior. Compare quote snapshots before clearing an acknowledged draft.

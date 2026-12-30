@@ -234,7 +234,10 @@ test('the chat shell retains CSP and uses local Markdown scripts without a top a
   assert.ok(html.indexOf('src="local/markdown.js"') < html.indexOf('src="local/chat.js"'));
 });
 
-function mountPresentation(requestAnimationFrame = (run: () => void) => run()) {
+function mountPresentation(
+  requestAnimationFrame = (run: () => void) => run(),
+  saved: Record<string, unknown> = {},
+) {
   const doc = testDocument();
   const messages: Record<string, unknown>[] = [];
   const savedStates: Record<string, unknown>[] = [];
@@ -255,7 +258,7 @@ function mountPresentation(requestAnimationFrame = (run: () => void) => run()) {
     setInterval: () => 0,
     OrpheusMarkdown: markdown,
     acquireVsCodeApi: () => ({
-      getState: () => ({}),
+      getState: () => saved,
       setState: (state: Record<string, unknown>) => savedStates.push(state),
       postMessage: (message: Record<string, unknown>) => messages.push(message),
     }),
@@ -313,18 +316,96 @@ test('Add to chat quotes selected text in the existing draft without sending or 
     assert.equal(popup.style.left, '202px');
     assert.equal(popup.style.top, '44px');
     popup.dispatch('click');
-    const expected = 'Explain this part\n\n>   First line\n> Second line  \n\n';
-    assert.equal(prompt.value, expected);
-    assert.equal(prompt.selectionStart, expected.length);
-    assert.equal(ui.savedStates.at(-1)?.draft, expected);
+    const expected = 'Explain this part\n\n>   First line\n> Second line  ';
+    assert.equal(prompt.value, 'Explain this part');
+    assert.equal(ui.savedStates.at(-1)?.draft, 'Explain this part');
+    const card = ui.doc.getElementById('selected-quotes').firstElementChild;
+    const details = card.firstElementChild;
+    assert.equal(details.open, false);
+    assert.equal(details.firstElementChild.textContent, 'First line Second line');
+    assert.equal(details.children[1].value, '  First line\nSecond line  ');
     assert.equal(ui.doc.getElementById('agent-select').value, agent);
     assert.equal(selection.isCollapsed, true);
     assert.equal(popup.hidden, true);
     assert.equal(ui.messages.filter((m) => m.type === 'submitPrompt').length, 0);
     ui.doc.getElementById('send').dispatch('click');
     const submitted = ui.messages.find((m) => m.type === 'submitPrompt');
-    assert.equal(submitted?.text, expected.trim());
+    assert.equal(submitted?.text, expected);
     assert.equal(submitted?.agentAlias, agent);
+    ui.deliver({ type: 'promptAccepted', requestId: submitted?.requestId });
+    assert.equal(prompt.value, '');
+    assert.equal(ui.doc.getElementById('selected-quotes').hidden, true);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('compact quote cards preserve full selections across reload and quote-only conversation drafts', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    const state = { ...delegatedState(), workspaceId: 'original' };
+    ui.state(state);
+    const text = 'Selected evidence '.repeat(50) + '\nLast selected line';
+    selectChatText(ui, text);
+    ui.doc.getElementById('history').dispatch('pointerup');
+    ui.doc.getElementById('add-to-chat').dispatch('click');
+    assert.equal(ui.doc.getElementById('prompt').value, '');
+    const saved = ui.savedStates.at(-1)!;
+    const restored = mountPresentation(undefined, saved);
+    globalThis.document = restored.doc as unknown as Document;
+    restored.state(state);
+    assert.equal(
+      restored.doc.getElementById('selected-quotes').firstElementChild.firstElementChild.children[1]
+        .value,
+      text,
+    );
+    restored.state({ ...state, workspaceId: 'another' });
+    assert.equal(restored.doc.getElementById('selected-quotes').hidden, true);
+    restored.doc.getElementById('send').dispatch('click');
+    assert.equal(restored.messages.filter((m) => m.type === 'submitPrompt').length, 0);
+    restored.state(state);
+    restored.doc.getElementById('send').dispatch('click');
+    const request = restored.messages.find((m) => m.type === 'submitPrompt');
+    assert.equal(request?.text, '> ' + text.replaceAll('\n', '\n> '));
+    assert.equal(request?.workspaceId, 'original');
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test('quote cards can be edited or removed and a late acknowledgement preserves quote edits', () => {
+  const ui = mountPresentation();
+  const previous = globalThis.document;
+  globalThis.document = ui.doc as unknown as Document;
+  try {
+    ui.state(delegatedState());
+    selectChatText(ui, 'Original selection');
+    ui.doc.getElementById('history').dispatch('pointerup');
+    ui.doc.getElementById('add-to-chat').dispatch('click');
+    const list = ui.doc.getElementById('selected-quotes');
+    const editor = list.firstElementChild.firstElementChild.children[1];
+    editor.value = 'Edited selection';
+    editor.dispatch('input');
+    assert.equal(
+      list.firstElementChild.firstElementChild.firstElementChild.textContent,
+      'Edited selection',
+    );
+    ui.doc.getElementById('send').dispatch('click');
+    const request = ui.messages.find((m) => m.type === 'submitPrompt');
+    assert.equal(request?.text, '> Edited selection');
+    editor.value = 'New unsent selection';
+    editor.dispatch('input');
+    ui.deliver({ type: 'promptAccepted', requestId: request?.requestId });
+    assert.equal(list.hidden, false);
+    assert.equal(editor.value, 'New unsent selection');
+    list.firstElementChild.children[1].dispatch('click');
+    assert.equal(list.hidden, true);
+    assert.equal(ui.doc.getElementById('prompt').value, '');
+    const submittedCount = ui.messages.filter((m) => m.type === 'submitPrompt').length;
+    ui.doc.getElementById('send').dispatch('click');
+    assert.equal(ui.messages.filter((m) => m.type === 'submitPrompt').length, submittedCount);
   } finally {
     globalThis.document = previous;
   }

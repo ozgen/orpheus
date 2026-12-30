@@ -83,6 +83,7 @@ export function renderChatHtml({
       </div>
       <div id="selected-skills" hidden></div>
       <div id="attachments" hidden></div>
+      <div id="selected-quotes" hidden aria-label="Quoted selections"></div>
       <section id="discussion" hidden aria-label="Review a reply with another agent">
         <div class="discussion-heading">
           <strong id="discussion-route"></strong>

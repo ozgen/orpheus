@@ -140,7 +140,7 @@ This works for questions raised inside Orpheus. An ordinary prompt restores defa
 
 ## Discuss a reply with another agent
 
-Select text in the conversation and choose **Add to chat** to append an editable quote to your current draft. Your draft and selected agent stay in place. Add your question and send when ready.
+Select text in the conversation and choose **Add to chat** to add a compact quote card above your message. Expand the card to review or edit the full selection, or remove it with **×**. Your draft and selected agent stay in place. The preview is shortened visually; Send includes the full quoted text with your message.
 
 Check the workspace above the chat before sending. With one folder open, Orpheus selects its Git root or the folder itself. To keep the conversation independent of that project, select **Change → General conversation** before the first prompt.
 

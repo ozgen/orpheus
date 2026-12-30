@@ -391,4 +391,6 @@ Verify concurrent hosts, duplicate exclusion, shared identity edits, recovery is
 
 - [x] Add a selection popup that appends an editable quote to the current draft.
 - [x] Verify selection boundaries, draft preservation, dismissal and conversation changes.
-- [x] Verify the popup in a live VS Code webview.
+- [x] Verify the popup and compact quote cards in a live VS Code webview.
+- [x] Show selected text as compact, editable cards and preserve the full selections when sending.
+- [x] Verify quote-only drafts, conversation isolation, reload and send acknowledgement races.

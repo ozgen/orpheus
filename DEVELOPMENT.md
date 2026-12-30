@@ -116,9 +116,9 @@ Use **validate-only** on the branch. This mode skips release commits, tags, envi
 
 ## Add selected text to chat
 
-The selection popup appends an editable Markdown quote to the current draft without submitting it or changing agents. All 174 focused UI and host tests passed, including draft persistence, explicit send, viewport positioning, selection boundaries, dismissal and workspace changes. Typecheck, lint and formatting passed. A live F5 development host verified selecting one sentence, showing the popup, preserving the existing draft and appending only the selection. Escape dismissed the popup. The disposable conversation retained one synthetic reply and zero submitted tasks; no model request was sent.
+The selection popup adds a compact quote card without changing the message field or selected agent. Each card shows an ellipsis when its preview exceeds the available width; expanding it reveals the full editable selection. Sending includes full Markdown quote blocks. All 176 focused UI and host tests passed, including quote-only draft restoration, workspace isolation and edits made before send acknowledgement. Typecheck, lint and formatting passed. A live F5 host verified the single-line preview, full expansion, editing, removal and unchanged message text. No model request was sent.
 
-With unrestricted host access, the full suite passed 780 tests and skipped two. One native filesystem-policy test failed because its macOS sandbox blocked Homebrew Node's `libnode.141.dylib`.
+With unrestricted host access, the full suite passed 782 tests and skipped two. One native filesystem-policy test failed because its macOS sandbox blocked Homebrew Node's `libnode.141.dylib`.
 
 ## Personal skills
 

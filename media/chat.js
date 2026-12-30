@@ -26,6 +26,7 @@
   const saved = vscode.getState() || {};
   promptEl.value = saved.draft || '';
   let selectedSkills = saved.skills || [];
+  let quotedSelections = saved.quotes || [];
   const drafts = new Map(saved.drafts || []);
   let skillCatalog;
   let loadingSkills = false;
@@ -64,6 +65,7 @@
       drafts: [...drafts],
       agent: agentSelect.value,
       skills: selectedSkills,
+      quotes: quotedSelections,
       sessionId: chatKey(currentState),
     });
   }
@@ -73,6 +75,42 @@
     promptEl.style.height = Math.min(240, Math.max(44, promptEl.scrollHeight || 44)) + 'px';
   }
   resizePrompt();
+  function renderQuotedSelections() {
+    const list = byId('selected-quotes');
+    list.hidden = !quotedSelections.length;
+    list.replaceChildren();
+    quotedSelections.forEach((quote, index) => {
+      const card = document.createElement('div');
+      card.className = 'quoted-selection';
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = quote.replace(/\s+/g, ' ').trim() || 'Quoted selection';
+      summary.title = 'Review and edit quoted selection';
+      const input = document.createElement('textarea');
+      input.rows = 4;
+      input.value = quote;
+      input.setAttribute('aria-label', 'Quoted selection ' + (index + 1));
+      input.addEventListener('input', () => {
+        quotedSelections[index] = input.value;
+        summary.textContent = input.value.replace(/\s+/g, ' ').trim() || 'Quoted selection';
+        save();
+      });
+      details.append(summary, input);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'quiet';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove quoted selection ' + (index + 1));
+      remove.addEventListener('click', () => {
+        quotedSelections.splice(index, 1);
+        renderQuotedSelections();
+        save();
+      });
+      card.append(details, remove);
+      list.appendChild(card);
+    });
+  }
+  renderQuotedSelections();
   const addToChat = byId('add-to-chat');
   let selectedQuote;
   function hideSelectedQuote() {
@@ -116,12 +154,8 @@
     const quote = selectedQuote;
     hideSelectedQuote();
     if (!quote || quote.chat !== chatKey(currentState) || currentState.view !== 'chat') return;
-    const text = quote.text
-      .split(/\r?\n/)
-      .map((line) => '> ' + line)
-      .join('\n');
-    promptEl.value = (promptEl.value ? promptEl.value + '\n\n' : '') + text + '\n\n';
-    promptEl.setSelectionRange(promptEl.value.length, promptEl.value.length);
+    quotedSelections.push(quote.text);
+    renderQuotedSelections();
     window.getSelection()?.removeAllRanges();
     renderContext();
     resizePrompt();
@@ -2357,9 +2391,22 @@
   });
 
   function submitComposer(mode) {
-    const text =
+    const comment =
       promptEl.value.trim() ||
       (discussion?.returning ? 'Please give me your revised recommendation.' : '');
+    const text = [
+      comment,
+      ...quotedSelections
+        .filter((quote) => quote.trim())
+        .map((quote) =>
+          quote
+            .split(/\r?\n/)
+            .map((line) => '> ' + line)
+            .join('\n'),
+        ),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     if (!text || !agentSelect.value || pendingPrompt) return;
     const intendedAlias = discussion
       ? agentSelect.value
@@ -2430,6 +2477,7 @@
       requestId,
       text: promptEl.value,
       skills: JSON.stringify(selectedSkills),
+      quotedSelections: JSON.stringify(quotedSelections),
       sessionId: currentState.sessionId,
       agent: agentSelect.value,
       discussion,
@@ -3219,6 +3267,7 @@
           agentSelect.value === pendingPrompt.agent &&
           promptEl.value === pendingPrompt.text &&
           pendingPrompt.skills === JSON.stringify(selectedSkills) &&
+          pendingPrompt.quotedSelections === JSON.stringify(quotedSelections) &&
           pendingPrompt.discussion === discussion &&
           pendingPrompt.contextScope === contextScope &&
           pendingPrompt.contextIds === JSON.stringify([...picked]) &&
@@ -3229,6 +3278,8 @@
           previewSignature = undefined;
           contextPreview.open = false;
           selectedSkills = [];
+          quotedSelections = [];
+          renderQuotedSelections();
           renderSkills();
           renderExecutionControls();
           hideMentions();
@@ -3278,18 +3329,24 @@
         pendingPrompt = undefined;
         if (discussion) clearDiscussion();
         if (previous && previous !== next) {
-          if (promptEl.value)
-            drafts.set(previous, { text: promptEl.value, skills: selectedSkills });
+          if (promptEl.value || quotedSelections.length)
+            drafts.set(previous, {
+              text: promptEl.value,
+              skills: selectedSkills,
+              quotes: quotedSelections,
+            });
           else drafts.delete(previous);
           const draft = drafts.get(next);
           drafts.delete(next);
           promptEl.value = draft?.text || '';
           selectedSkills = draft?.skills || [];
+          quotedSelections = draft?.quotes || [];
           resizePrompt();
         }
         wantsSkills = false;
         hideMentions();
         renderSkills();
+        renderQuotedSelections();
       }
       if (incoming.view === 'history' && currentState.view !== 'history')
         historySearchEl.value = '';
