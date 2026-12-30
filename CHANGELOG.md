@@ -4,12 +4,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## Unreleased
 
-- Show selected chat text as compact, expandable quote cards in the composer while sending the full selections.
-
-- Select conversation text and choose **Add to chat** to quote it in your current draft.
-
+- Select conversation text and choose **Add to chat** to attach a compact quote card. Expand it to review or edit the selection, or remove it before sending. Send includes the full quoted text.
 - Remove bundled engineering skills from the extension. The `$` picker continues to discover personally installed skills.
-- When a managed Codex, Claude or Copilot update is needed, Orpheus shows the exact version before downloading it. Your account settings and chats stay in place. Orpheus removes verified older copies only after the new version connects and other windows finish using them.
+- Review the exact version before downloading a managed Codex, Claude or Copilot update. Account settings and chats stay in place. Orpheus removes verified older runtime copies only after the new version connects and other windows finish using them.
 
 ## 0.1.13 — 2026-12-29
 
